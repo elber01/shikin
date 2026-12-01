@@ -7362,6 +7362,33 @@ pudieran anunciar su `Link` antes del `Sunset`.
   (salvo el test) · los **contratos v1** (`expenses|incomes|summary`: status,
   bodies y códigos; el set de 9 códigos de `v1-contract.test.ts` sin cambios).
 
+### Regresión E2E contra el código refactorizado (30-nov-2026, coordinador)
+
+La Fase 1 tocó **todos** los handlers de `/api/v1/*` y las 4 legacy, pero los dos
+E2E preexistentes **nunca se ejecutaron contra el código refactorizado**. Se
+levantó un `next dev` local contra un **SQLite temporal fuera del repo**
+(`Temp\opencode\shikin-e2e-regress`, DDL de `db/schema.sql`, usuario + 2 API keys
+ficticias sembradas) y se ejecutaron las 3 suites:
+
+| Suite | Resultado |
+|---|---|
+| `scripts/e2e-accounts-v1.js` | **21/21** ✓ |
+| `scripts/e2e-rate-limit-v1.js` | **9/9** ✓ (con key **fresca**) |
+| `scripts/e2e-phase1-services.js` | **20/20** ✓ |
+
+- El **primer** intento del suite de rate limit falló el paso 2 (36/60 en vez de
+  60/60): **no era regresión** — el cubeto es **por key** con ventana fija
+  anclada al primer hit y la key ya había consumido 24 hits en la suite de
+  accounts (36 + 24 = 60). Con una key nueva: **9/9**. Lección registrada en
+  `MEMORY.md` §6 y en la receta `shared_rate_limit` de `skills.md` §6.
+- El log del servidor confirmó los comportamientos nuevos: los 4 sucesores v1
+  responden 200 con key válida, `month=2026-13` → **400** en los 3 que validan
+  el mes, y la legacy `summary` → 200 con **16 claves**.
+- Aislamiento verificado: `db/custom.db` con mtime **14-nov** y
+  `db/placeholder.db` vacío (26-sep) ⇒ **intactos**; BD y servidor temporales
+  eliminados; `next-env.d.ts` regenerado por `next dev` restaurado con
+  `git checkout`; árbol de trabajo limpio.
+
 ### Hallazgos de la revisión 1 (RECHAZA) y su corrección
 
 | # | Bloqueante | Corrección |
