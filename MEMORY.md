@@ -10,7 +10,7 @@
 > Diseño del sistema → `SDD.md` · Protocolo de agentes → `agent.md` ·
 > Catálogo de capacidades → `skills.md`.
 
-**Última actualización:** 14-nov-2026 (10-U2 — command palette (`cmdk`, `⌘K`/`Ctrl+K`), deep-links por vista (`/?view=<viewKey>`) con back/forward del navegador, navegación por teclado (`?` ayuda · `Alt+1..7` vista N · `Alt+N` nueva transacción), `ViewKey` con fuente de verdad única (`src/lib/finzen/views.ts`) y anti-drift por tipos, y foco visible + `prefers-reduced-motion`; 436 claves i18n)
+**Última actualización:** 29-nov-2026 (Fase 1 del bloque de agentes — **capa de servicios**: 5 servicios nuevos (`transactions`/`analytics`/`alerts`/`restore` + `categories`/`budgets` ampliados), motor puro de alertas compartido cliente+servidor, 4 sucesores v1 (`net-worth`/`budget-progress`/`alerts`/`categories`), legacy `/api/agent/summary` corregido con shape **intacto** (16 claves); 316 tests / 26 ficheros)
 
 ---
 
@@ -54,6 +54,8 @@
 | **10-U0 — U0: higiene UI + bug de presupuestos** | Primera fase del programa "mejora UI/UX + agentes dentro de la app" (plan de 5 fases UI U0→U4 + bloque de agentes). Entrega: i18n completo (0 `locale === 'es' ?` en las vistas, 390 claves con paridad es/en), a11y (aria-labels i18n, `<div onClick>`→`<button>`, CTAs ≥44px), export CSV/JSON unificado en 4 sitios con fidelidad de respaldo, botón "Exportar" de Reportes revivido, rango↔gráfico↔totales alineados (`computeMonthlyFlows` como única fuente), drag & drop real en Importar con copy honesto (solo CSV), y **fix del bug real** `addBudgetItem` (no persistía: id `temp_…` en local → se perdía al recargar) con `POST /api/budgets/[budgetId]/items` + `src/lib/services/budgets-service.ts`. Revisor APRUEBA, 0 bloqueantes · harness 3/3 ✓ (node) | 12-nov-2026 |
 | **10-U1 — U1: design system + tokens de categoría + i18n derivado + limpieza** | Segunda fase. (B1) `Category.color` pasa de HEX crudo en BD a **clave de token** `cat-1..cat-12` (tokens `--cat-N` light+dark, módulo puro `category-color.ts` con vecino más cercano en OKLab, servicio `categories-service.ts`, seed y picker migrados, script `scripts/migrate-category-colors.ts` con dry-run/apply/rollback). (B2) design system propio en `src/components/finzen/ui/` (stat-card, stat-grid, empty-state, confirm-delete, icon-button, progress-bar, currency-select, crud-dialog, category-icon + `STAT_SCALE` como fuente única de la escala responsive). (B3) i18n: `TranslationKey` **derivado** del diccionario `es` (paridad es/en garantizada por `tsc`). (B4) borrados 34 ficheros (30 primitivas shadcn sin uso + `use-toast`/`use-mobile`/`mock-data`/`tailwind.config.ts`) y 35 deps; `bun.lock` con 344 eliminaciones y 0 añadidos (salvo el hoists de `uuid@8.3.2` con sha512 idéntico). **Fix del harness**: `bun run verify` era rojo en Windows (`cp -r` en el script `build`) → `scripts/copy-standalone.mjs` portable. Revisor APRUEBA, 0 bloqueantes · `bun run verify` exit 0 | 13-nov-2026 |
 
+| **11-A0 / 11-A1 — Bloque de agentes, Fase 0 y Fase 1** | **Fase 0 (15-16-nov-2026):** rate limit **compartido** sobre Turso (`RateLimitBucket`, 1 fila por principal, `INSERT…ON CONFLICT DO UPDATE…RETURNING` atómico, cubeto `key:<sha256>` ⇒ v1 y legacy comparten cubeto; degradación a memoria, nunca 5xx) + `/api/agent/*` **deprecadas** (auth unificada, errores con shape v1, `success:true` aditivo, **shape de éxito intacto**, headers `Deprecation`/`Sunset`/`Link` en todas las respuestas) + guard de doble entrada extraído a `src/lib/services/double-entry.ts` + purga de 2 deps. **Operación de prod ejecutada y controlada**: tabla creada en Turso, burst 61 → 60×200 + 1×429, la legacy recibe 429 con el mismo cubeto y la tabla registra `hits=62` ⇒ **compartido entre lambdas**. **Fase 1 (29-nov-2026):** **capa de servicios** — `transactions-service`/`analytics-service`/`alerts-service`/`restore-service` (nuevos) + `categories`/`budgets` ampliados; `src/lib/finzen/alerts.ts` = **motor puro** de las 5 reglas compartido cliente+servidor (el legacy proyecta sin cambiar shape); **4 sucesores v1** (`net-worth`/`budget-progress`/`alerts`/`categories`) ⇒ todas las legacy anuncian `Link` y el `Sunset` se confirma sin prórroga; legacy `/api/agent/summary` corregido (baseCurrency + equity en el valor + `month`→400 + periodo del presupuesto) con **16 claves intactas**. 8 decisiones de Edwin. Revisor: 1ª **RECHAZA** (4 bloqueantes de contrato/integridad) → corregidos → 2ª **APRUEBA**. `bun run verify` exit 0 · **316 tests / 26 ficheros** · E2E propio 20/20 | 29-nov-2026 |
+
 ## 3. Decisiones de arquitectura y su porqué
 
 | Decisión | Porqué | Dónde |
@@ -75,9 +77,17 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (15-nov-2026)
+## 4. Estado actual (29-nov-2026)
 
-**Barreras de calidad:** **`bun run verify` VERDE (exit 0)** — lint + typecheck + **test** + build + copia portable a standalone. Desde 10-U4 el harness incluye **Vitest** (`bun run test`): **232 tests / 18 ficheros** (tras la Fase 0 del bloque de agentes; eran 178/14 al cerrar 10-U4). `bun` v1.4.4 disponible en `node_modules\.bin\bun.cmd`. E2E accounts v1 21/21 en dev ✓ · E2E rate limit v1+legacy 9/9 en dev ✓ · fixtures parsers bancarios 33/33 ✓ · smoke rebrand en producción ✓ · **deploy de 10-U0 confirmado en producción** (build id `TalGg…` → `rR0OK7…`) · **10-U1 commiteada y pusheada** (`821ee87`, desplegada: build id `oHDUufpsKCny2Xep00Hs2`).
+**Barreras de calidad:** **`bun run verify` VERDE (exit 0)** — lint + typecheck + **test** + build + copia portable a standalone. Desde 10-U4 el harness incluye **Vitest** (`bun run test`): **316 tests / 26 ficheros** (tras la Fase 1; eran 232/18 tras la Fase 0 y 178/14 al cerrar 10-U4). `bun` v1.4.4 disponible en `node_modules\.bin\bun.cmd`. E2E accounts v1 21/21 en dev ✓ · E2E rate limit v1+legacy 9/9 en dev ✓ · **E2E Fase 1 servicios 20/20** (`scripts/e2e-phase1-services.js`, con SQLite temporal) ✓ · fixtures parsers bancarios 33/33 ✓ · smoke rebrand en producción ✓ · **deploy de 10-U0 confirmado en producción** (build id `TalGg…` → `rR0OK7…`) · **10-U1 commiteada y pusheada** (`821ee87`, desplegada: build id `oHDUufpsKCny2Xep00Hs2`).
+
+**✅ FASE 1 (CAPA DE SERVICIOS) IMPLEMENTADA, VERIFICADA, COMMITEADA, PUSHEADA Y DESPLEGADA — 29-30-nov-2026:** la parte de código del roadmap (`SDD.md` §6, fila Fase 1) está **entregada y revisada** (revisor: **APRUEBA**, 0 bloqueantes; hubo una primera revisión **RECHAZA** con 4 bloqueantes de contrato/integridad, todos corregidos y re-verificados). `bun run verify` → **exit 0** con **316 tests / 26 ficheros**; E2E propio **20/20**. **Commit `c370652`** ("feat(agents): fase 1 - capa de servicios + sucesores v1", 44 ficheros) → `main` (`origin/main` verificado) + commit de docs. **Deploy automático en Vercel verificado por comportamiento** (30-nov-2026): `/login` → 200 · `/api/v1/net-worth` → **401 `missing_api_key`** (la ruta ya existe; antes 404) · `/api/v1/budget-progress` → 401 · `/api/v1/alerts` → 401 · `/api/v1/categories` → 401 · key inválida → **401 `invalid_api_key`** · `GET /api/agent/summary` → 401 con `Deprecation: true` + `Sunset: Sun, 14 Feb 2027 00:00:00 GMT` + **`Link` con los 4 sucesores** (`/api/v1/summary`, `/api/v1/net-worth`, `/api/v1/budget-progress`, `/api/v1/alerts`) · `GET /api/agent/categories` → 401 con **`Link: </api/v1/categories>`** (ya **no** queda ninguna legacy sin sucesor) · **0 5xx**.
+  - **Qué entró:** 4 servicios nuevos (`transactions-service.ts` — alta/edición/borrado/listado de v1 **y** legacy; `analytics-service.ts` — patrimonio, resumen mensual y progreso de presupuesto; `alerts-service.ts` — carga BD → motor puro; `restore-service.ts` — importación masiva idempotente) + `categories-service.ts`/`budgets-service.ts` ampliados. `src/lib/finzen/alerts.ts` = **motor puro** de las 5 reglas de alerta (cero React/Next/Prisma) consumido **a la vez** por el cliente (`use-alerts.ts` → wrapper delgado) y por el servidor; el legacy **proyecta** a su shape histórico `{severity,message}` (2 tipos) **sin cambiarlo**. `finance.ts` solo **añade** `computeTotalEquity`.
+  - **4 sucesores v1 nuevos:** `GET /api/v1/net-worth` · `GET /api/v1/budget-progress` · `GET /api/v1/alerts` · `GET /api/v1/categories` (auth `authenticateV1Request`, cubeto `key:<sha256>` compartido, `403 forbidden`, `400 invalid_month`; `ensureDb()` en el handler). `LEGACY_SUCCESSOR` actualizado ⇒ **las 4 rutas legacy ya anuncian `Link`** y el `Sunset` (`Sun, 14 Feb 2027 00:00:00 GMT`) se **confirma sin prórroga** (el retiro físico es posterior al `Sunset`).
+  - **Correcciones del legacy `/api/agent/summary` (D1, aprobadas por Edwin):** convierte a `baseCurrency`, incluye `equity` **en el valor** de `netWorth` (no como clave nueva), `month` inválido → **400 `invalid_month`** (antes 500 fuera del shape v1) y `budgetProgress` con el **periodo propio** del presupuesto. **Shape de éxito intacto: 16 claves** (lock unitario + E2E).
+  - **Decisiones de Edwin (8):** corregir el legacy en sitio · proyección legacy de las alertas sin cambiar shape · extraer **todo** W1 (POST/GET/PATCH/DELETE v1 + POST/GET legacy) · `Sunset` sin prórroga · **no** tocar `/api/v1/summary` (no convierte) · `reference_month` en cliente/legacy y `budget_period` en v1 · extraer `/api/restore` · **no** corregir los bugs latentes del contrato v1 (deuda).
+  - **Contratos intactos (verificado por el revisor):** los payloads/status/códigos de `/api/v1/expenses|incomes|summary` **no cambian**; el set de 9 códigos de `v1-contract.test.ts` sin cambios; doble entrada, IDOR y anti-drift del `Sunset` verificados; `prisma/schema.prisma`, `package.json`/`bun.lock` (0 deps), `src/components/ui/**`, `src/lib/db.ts` y `src/lib/auth/**` **intactos**.
+  - **Control negativo:** 10+ mutaciones ejecutadas y revertidas (implementador + revisor) → los tests nuevos **atrapan** los bugs que previenen (conversión a moneda base, ownership/IDOR, `budgetScope`, shape del legacy, predicado legacy del `amount`, defaults inventados en `restore-service`, validación de `plannedAmount`).
 
 **✅ MIGRACIÓN DE COLORES EN TURSO EJECUTADA (14-nov-2026):** con el visto bueno del dueño y la `DATABASE_URL` facilitada por él, `scripts/migrate-category-colors.ts` corrió contra producción: dry-run → apply → control. **95/95 categorías migradas** de HEX a claves `cat-N` (13 sin color intactas, 0 ya en token antes). Backup en `db/category-colors.2026-11-14T20-32-27-727Z.backup` (gitignored). Dry-run de control: 0 pendientes. La BD de prod ya cumple la convención 10-U1. **Acción pendiente de Edwin: rotar el token de Turso** (es una credencial de escritura que pasó por el chat).
 
@@ -463,11 +473,14 @@ pendiente de repoint (§5).
    errores con shape v1 (`{success:false,error:<snake_case>,message}`),
    `success:true` **aditivo** con shape de éxito **intacto**, y headers
    `Deprecation`/`Sunset`/`Link` en todas las respuestas. `Sunset` =
-   `Sun, 14 Feb 2027 00:00:00 GMT`. **PENDIENTE (Fase 1):** successors v1
-   para `netWorth`/`budgetProgress`/`alerts` y para `categories` (hoy **sin**
-   sucesor ⇒ sin `Link`); si no llegan antes del `Sunset`, hay que **prorrogar**
-   la constante `LEGACY_API_SUNSET`. La lógica inline de las legacy (net worth,
-   budgets, alerts) aún no está extraída a `src/lib/services/`.
+   `Sun, 14 Feb 2027 00:00:00 GMT`. **CERRADO por la Fase 1 (29-nov-2026):**
+   los 4 sucesores v1 existen (`net-worth`, `budget-progress`, `alerts`,
+   `categories`) ⇒ todas las legacy **anuncian `Link`** y el `Sunset` se
+   **confirma sin prórroga** (la prórroga solo procedía si el sucesor no
+   llegaba). La lógica inline de las legacy **quedó extraída** a
+   `src/lib/services/`. **Pendiente:** el **retiro físico** de las legacy,
+   que es **posterior** al `Sunset` (no está en la Fase 1) — y el
+   **despliegue** de la Fase 1 (hoy está en el working tree, sin commit).
 9. **Módulo Importar — i18n y a11y:** ~~strings inline es/en y `<div>`s
    clickeables sin `role="button"`/teclado~~ **RESUELTO (10-U0, 12-nov-2026):**
    las 3 vistas del módulo (import-view, ocr-flow, bank-import-flow) pasaron a
@@ -638,6 +651,37 @@ pendiente de repoint (§5).
     `computeNetWorth()` para usuarios multi-moneda → Fase 1; (c) las alertas
     del legacy (2 reglas) y las de `use-alerts.ts` (5 reglas) siguen
     desincronizadas → Fase 1.
+33. **🟡 Deuda que abre la Fase 1 (29-nov-2026):**
+    (a) **Bugs latentes del contrato v1, conservados a propósito** (decisión D8
+    de Edwin): `no_account` **inalcanzable** (la cuenta por defecto inexistente
+    devuelve `422 account_not_found` en vez de `no_account`), coerción
+    **silenciosa** de una `currency` inválida a `DOP` en el POST v1 (el PATCH sí
+    la rechaza) y `x_undefined` cuando la categoría no resuelve. **No tocar sin
+    una versión de contrato nueva** (cambiar `no_account` cambiaría el código
+    que un agente puede estar comprobando).
+    (b) **`GET /api/v1/summary` NO convierte a `baseCurrency`** y su `currency`
+    es la **más frecuente** del mes (estadística, no conversión); además
+    `month=2026-13` devuelve 200 (el v1 congelado valida solo el formato). La
+    cifra correcta vive en `/api/v1/net-worth`, `/api/v1/budget-progress` y
+    `/api/v1/alerts`.
+    (c) **`planned` del presupuesto no se convierte** (el modelo `BudgetItem` no
+    tiene moneda) mientras `spent` sí ⇒ `pct` puede ser engañoso si el
+    presupuesto no está en la `baseCurrency`.
+    (d) **`transactionErrorResponse` está duplicado** en 4 rutas v1
+    (`expenses`, `expenses/[id]`, `incomes`, `incomes/[id]`) ⇒ candidata a
+    `src/lib/http/` (riesgo de deriva).
+    (e) **`addBudgetItemForUser` y `deleteBudgetItemForUser` siguen sin test
+    dedicado** (`update`/`list` ya cubiertos).
+    (f) El legacy `POST /api/agent/transactions` con `amount` **no numérico**
+    devuelve **500 `internal_error`** (comportamiento histórico restaurado a
+    propósito para no romper el contrato; el v1 devuelve 422 `invalid_amount`).
+    (g) `/api/restore` es **asimétrico**: una transacción corrupta se omite y
+    el import continúa; una **cuenta** corrupta aborta el import completo.
+    (h) La Fase 1 **quedó commiteada, pusheada y desplegada** el 30-nov-2026
+    (commit `c370652`) ⇒ **cierra** la deuda de "sin commitear ni desplegar".
+    Lo que sigue **pendiente de Edwin**: **rotar el token de Turso** (deuda
+    #31/#30) y **crear una key de demo nueva** en el gestor in-app (la key de
+    prod antigua ya no es recuperable desde los logs).
 
 ## 6. Lecciones aprendidas (para no repetir errores)
 

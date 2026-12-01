@@ -7263,3 +7263,139 @@ bloqueada** por el rate limit compartido.
 legacy con `use-alerts.ts`, corregir que el legacy no convierte a
 `baseCurrency` ni incluye `equity`, y crear los sucesores v1 de
 `netWorth`/`budgetProgress`/`alerts`/`categories`.
+
+---
+
+## PHASE 11 — FASE 1 del bloque de agentes: capa de servicios + sucesores v1
+
+**Task ID:** 11-A1
+**Agent:** Coordinador → Planificador → Implementador → Revisor (2 revisiones)
+**Owner:** Edwin (aprobación: "adelante" + 8 decisiones de criterio, 29-nov-2026)
+**Status:** ✅ Cerrado — revisor **APRUEBA** (0 bloqueantes; hubo una 1ª revisión **RECHAZA** con 4 bloqueantes de contrato/integridad, todos corregidos y re-verificados) · `bun run verify` **exit 0** · **316 tests / 26 ficheros** · E2E propio **20/20**
+**Base:** `ed1fca0` (cierre de docs de la operación de prod de la Fase 0)
+**Commit:** `c370652` ("feat(agents): fase 1 - capa de servicios + sucesores v1", 44 ficheros) → `main` (`origin/main` verificado) + commit de docs — **30-nov-2026**
+**Deploy:** automático en Vercel al pushear a `main`, **verificado por comportamiento** (sin CLI de Vercel local, 30-nov-2026): `/login` → 200 · `/api/v1/net-worth` → **401 `missing_api_key`** (la ruta ya existe; el build anterior daba 404) · `/api/v1/budget-progress` → 401 · `/api/v1/alerts` → 401 · `/api/v1/categories` → 401 · key inválida → **401 `invalid_api_key`** · `GET /api/agent/summary` → 401 con `Deprecation: true` + `Sunset: Sun, 14 Feb 2027 00:00:00 GMT` + **`Link` con los 4 sucesores** · `GET /api/agent/categories` → 401 con **`Link: </api/v1/categories>`** (ya **no** queda ninguna legacy sin sucesor) · **0 5xx**
+
+### Objetivo
+
+Cerrar la **Fase 1** del roadmap (`SDD.md` §6): extraer la lógica de negocio
+inline de `src/app/api/**` a `src/lib/services/` (handlers como adaptadores
+delgados), **unificar** el motor de alertas (5 reglas del cliente vs 2 del
+legacy) en una sola implementación, **corregir** las cifras del legacy
+`/api/agent/summary` y **crear los sucesores v1** que faltaban
+(`netWorth`/`budgetProgress`/`alerts`/`categories`) para que las rutas legacy
+pudieran anunciar su `Link` antes del `Sunset`.
+
+### Decisiones de criterio (aprobadas por Edwin)
+
+| # | Decisión | Respuesta |
+|---|---|---|
+| D1 | ¿Se corrigen en el sitio las cifras del legacy `/api/agent/summary`? | **Sí** (baseCurrency + equity + `month` validado + periodo del presupuesto), **shape intacto** |
+| D2 | ¿El shape `alerts` del legacy pasa a 5 reglas? | **No** → una sola implementación + **proyección** `toLegacyAlerts()` con 2 tipos y mensajes byte a byte |
+| D3 | ¿Alcance de la extracción de transacciones? | **Todo**: POST+GET+PATCH+DELETE de v1 y POST+GET del legacy |
+| D4 | ¿Se prorroga el `Sunset`? | **No** — los 4 sucesores existen ⇒ `Sun, 14 Feb 2027 00:00:00 GMT` se confirma |
+| D5 | ¿Se toca `GET /api/v1/summary` (no convierte)? | **No** — contrato v1 público congelado |
+| D6 | ¿Sobre qué periodo se evalúa el presupuesto en las alertas? | `reference_month` en cliente/legacy · `budget_period` en los sucesores v1 |
+| D7 | ¿Se extrae `/api/restore`? | **Sí**, al final de la fase |
+| D8 | ¿Se corrigen los bugs latentes del contrato v1? | **No** — quedan como deuda documentada |
+
+### Spec primero (coordinador, antes del código)
+
+| Documento | Cambio |
+|---|---|
+| `SDD.md` §2 | 4 rutas v1 nuevas (`net-worth`/`budget-progress`/`alerts`/`categories`) con sus shapes · bloque legacy actualizado (`Sunset` **sin prórroga**, los 4 sucesores) · **Nota Fase 1**: los contratos v1 existentes quedan **CONGELADOS** y el legacy `summary` **sí** se corrige conservando su shape |
+| `SDD.md` §3 | Tabla de tools MCP reescrita (origen = servicio) + fila `list_categories` |
+| `SDD.md` §5 | **Convención 12** (capa de servicios: servicios con BD vs módulos puros; el motor de alertas es único; las extracciones son preservadoras) |
+| `SDD.md` §6 | Fila Fase 1 con el estado real |
+| `SDD.md` §7.5 | Dualidad v1/legacy: sucesores **cerrados**; queda el retiro físico (posterior al `Sunset`) |
+| `skills.md` §1 | `get_net_worth` y `get_financial_summary` reescritas · `list_transactions` ✅ · `budget_progress` y `alerts` **separadas** en 2 entradas · **`list_categories` nueva** · `record_expense`/`record_income`/cuentas → ✅ lista · notas de MCP alineadas |
+| `skills.md` §6 | Recetas nuevas `service_layer` y `shared_alerts_engine` · `add_endpoint_v1` ampliada (params inválidos → `400 <snake>`) · `deprecate_endpoint`/`backup_restore`/budget items con la nota "servicio ya separado" |
+| `agents/orchestrator.md` | Prompt: 3 directivas nuevas (patrimonio/presupuestos/alertas, `list_categories`, "no conviertas dos veces") · tabla de delegación con las skills nuevas y los estados MCP alineados |
+| `AGENTS.md` §5 | **Convención 12** (capa de servicios) · el bloque legacy pasa de "sin sucesor" a "las 4 tienen sucesor" (conserva el literal del `Sunset`) |
+| `AGENTS.md` §6 | Mapa: `alerts.ts`, `alerts-service.ts`, `analytics-service.ts`, `transactions-service.ts` |
+
+### Qué se construyó
+
+- **Servicios nuevos:** `transactions-service.ts` (alta/edición/borrado/listado de
+  v1 **y** legacy; uniones de códigos separadas `ApiTransactionErrorCode` vs
+  `LegacyTransactionErrorCode`), `analytics-service.ts` (`getNetWorthForUser`,
+  `getMonthlySummaryForUser` —legacy, convierte—, `getV1MonthlySummaryForUser`
+  —v1, **no** convierte—, `getBudgetProgressForUser`), `alerts-service.ts`
+  (carga BD → motor puro), `restore-service.ts` (importación masiva idempotente).
+  `categories-service.ts` y `budgets-service.ts` ampliados.
+- **Motor puro de alertas** `src/lib/finzen/alerts.ts`: las 5 reglas **puerto
+  línea a línea** del motor anterior del cliente (ids, tipos, severidades,
+  umbrales y 24 textos **byte a byte**), `budgetScope` como **parámetro**
+  (`reference_month` / `budget_period`), `data` discriminado y
+  `toLegacyAlerts()` (2 tipos, `critical|warning`, mensajes legacy idénticos).
+  `use-alerts.ts` pasa a **wrapper delgado** (cambio visible = 0).
+- **4 sucesores v1:** `GET /api/v1/net-worth` · `GET /api/v1/budget-progress` ·
+  `GET /api/v1/alerts` · `GET /api/v1/categories` — `authenticateV1Request`,
+  cubeto `key:<sha256>` compartido, `403 forbidden`, `400 invalid_month`,
+  `ensureDb()` en el handler.
+- **Legacy corregido (D1):** `/api/agent/summary` convierte a `baseCurrency`,
+  incluye `equity` **en el valor** de `netWorth` (**no** como clave nueva),
+  `month` inválido → **400 `invalid_month`** (antes 500 fuera del shape v1) y
+  `budgetProgress` con el **periodo propio** del presupuesto. **Shape intacto:
+  16 claves** (lock unitario + E2E).
+- **`LEGACY_SUCCESSOR`:** `summary` → 4 sucesores · `categories` →
+  `/api/v1/categories` ⇒ **las 4 legacy anuncian `Link`**. `LEGACY_API_SUNSET`
+  **sin cambios** (anti-drift: el literal sigue en `SDD.md`, `AGENTS.md` y
+  `skills.md`).
+
+### Verificación
+
+- `bun run verify` **exit 0** — lint + typecheck + **316 tests / 26 ficheros** +
+  build (41 rutas) — en el cierre del implementador, en las 2 revisiones y en
+  la verificación final del coordinador.
+- **E2E propio** `scripts/e2e-phase1-services.js`: **20/20** contra un
+  `next dev` real con **SQLite temporal fuera del repo** (la key nunca se
+  loguea; los POST usan payloads rechazados antes de escribir ⇒ no destructivo).
+- **Control negativo:** 10+ mutaciones ejecutadas y revertidas (implementador
+  y revisor) → los tests **atrapan** los bugs que previenen: quitar el
+  `convertAmount` · quitar el filtro `userId` (IDOR) · ignorar `budgetScope` ·
+  cambiar un id de alerta · añadir una clave al body del legacy · reponer el
+  predicado legacy del `amount` · reponer los defaults inventados en
+  `restore-service` · quitar la validación de `plannedAmount`.
+- **Intactos:** `prisma/schema.prisma` · `package.json`/`bun.lock` (**0 deps
+  nuevas**) · `src/components/ui/**` · `src/lib/db.ts` · `src/lib/auth/**`
+  (salvo el test) · los **contratos v1** (`expenses|incomes|summary`: status,
+  bodies y códigos; el set de 9 códigos de `v1-contract.test.ts` sin cambios).
+
+### Hallazgos de la revisión 1 (RECHAZA) y su corrección
+
+| # | Bloqueante | Corrección |
+|---|---|---|
+| B1 | `equity` era una clave **nueva** en el body legacy (17 claves) ⇒ violaba el shape congelado | Clave eliminada; `netWorth` **conserva** el valor corregido (1300 = 1000 + 500 − 200); lock y E2E a 16 claves |
+| B2 | El legacy `POST /api/agent/transactions` cambió **status y código** con `amount` no numérico (500 → 400) | Predicado histórico restaurado (`if (numAmount <= 0)`) ⇒ 500 `internal_error`, 0 escrituras; el v1 conserva su 422 |
+| B3 | `restore-service` inventaba defaults (`?? ''`, `?? 'expense'`, `?? Date.now()`) ⇒ **escribía filas corruptas** que antes se omitían | Defaults eliminados: comportamiento idéntico al handler previo (fila malformada → se omite y no se cuenta) |
+| B4 | Criterio de salida "cobertura de servicios" incumplido | Nuevos `restore-service.db.test.ts` (9 tests, parametrizados **por campo**) y `budgets-service.db.test.ts` (6 tests) |
+
+Avisaos menores corregidos: el `JSDoc` fusionado en `date-utils.ts` · el test
+de `budgetScope` que no discriminaba (fixture multi-mes) · la query extra en
+`GET /api/v1/expenses` (modo parametrizado `'expense'|'income'|'both'`) · el
+literal del `Sunset` duplicado en el E2E (ahora importado) · la cabecera del
+E2E ("18" → 20 checks) · estados MCP desincronizados · el símbolo
+`getV1MonthlySummaryForUser` en la spec · la asimetría conocida del legacy
+(documentada en `SDD.md` §2) · el campo `data` del `Alert` (documentado).
+
+### Deuda que abre la fase
+
+`MEMORY.md` §5 **deuda #33** (8 ítems): bugs latentes del contrato v1 (D8,
+conservados a propósito) · `/api/v1/summary` sin conversión a `baseCurrency` ·
+`planned` del presupuesto sin moneda (el modelo no la tiene) ·
+`transactionErrorResponse` duplicado en 4 rutas v1 ·
+`addBudgetItemForUser`/`deleteBudgetItemForUser` sin test dedicado · el legacy
+con `amount` no numérico devuelve 500 (histórico) · `/api/restore` asimétrico ·
+**la fase sin commitear ni desplegar**.
+
+### Siguiente fase
+
+**Fase 2 — SDD formal** (specs por feature · `skills.md` como catálogo vivo ·
+tipos compartidos generados: fin del drift store↔Prisma), que habilita la
+**Fase 3 — servidor MCP** (tools sobre `src/lib/services/`, que ya tiene la
+capa) y la **Fase 4 — multiagentes** (consola in-app con SSE + aprobación
+humana, clave LLM **por usuario** cifrada en reposo, endpoint compatible con
+OpenAI). Antes de la Fase 3: **rotación del token de Turso** (deuda #31 y #30)
+y **key de demo nueva** en el gestor in-app (la antigua ya no es recuperable
+desde los logs).
