@@ -265,14 +265,45 @@ build) es la barrera de calidad mínima.
   La fecha de `Sunset` es una constante compartida (`LEGACY_API_SUNSET` en
   `src/lib/http/deprecation.ts`) = **`Sun, 14 Feb 2027 00:00:00 GMT`**, y el
   test de contrato verifica que coincide **literalmente** con `SDD.md`,
-  `AGENTS.md` y `skills.md` (anti-drift). Si una ruta no tiene sucesor v1
-  (hoy `categories`), **no se anuncia `Link`** y su retiro queda
-  **condicionado**: la Fase 1 debe entregar el sucesor antes del `Sunset`;
-  si no llega, se **prorroga** la constante (nunca se rompe un agente
-  externo).
+  `AGENTS.md` y `skills.md` (anti-drift). Desde la **Fase 1 (29-nov-2026)** las
+  4 rutas legacy **tienen sucesor v1** (`summary` → `/api/v1/summary`,
+  `/api/v1/net-worth`, `/api/v1/budget-progress`, `/api/v1/alerts`; `transactions`
+  → `/api/v1/expenses`, `/api/v1/incomes`; `accounts` → `/api/v1/accounts`;
+  `categories` → `/api/v1/categories`) ⇒ **todas anuncian `Link`** y la fecha de
+  `Sunset` se **confirma sin prórroga** (el retiro físico es **posterior** al
+  `Sunset`, no en la Fase 1).
 - **Doble entrada también en las rutas legacy:** el `POST /api/agent/transactions`
   valida el par real↔virtual (`x_<categoryId>`) en los casos inequívocos y
   responde `400 invalid_transaction` si no lo respeta.
+
+### Capa de servicios (convención 12 — Fase 1)
+- **Regla:** la lógica de negocio vive en `src/lib/services/`; los route
+  handlers de `src/app/api/**` son **adaptadores delgados** (auth → permiso →
+  parseo del transporte → servicio → status + forma del body). Un handler
+  **no** decide reglas de negocio.
+- **Dos familias:**
+  - **Servicios con BD** (`db` + scoping por `userId`): devuelven la unión
+    discriminada `{ ok: true, … } | { ok: false, code: <snake_case>, message }`.
+    El `code` de error siempre snake_case; el body v1 siempre
+    `{ success: false, error, message }`.
+  - **Módulos puros** (cero React / Next / Prisma) para las reglas que
+    cliente y servidor comparten: `src/lib/finzen/alerts.ts` (motor de las 5
+    reglas de alerta) y `src/lib/services/double-entry.ts`.
+- **Motor de alertas:** una **sola** implementación. El cliente
+  (`src/hooks/use-alerts.ts`) y el servidor
+  (`src/lib/services/alerts-service.ts`) la consumen; la ruta legacy
+  **proyecta** el resultado a su shape histórico (`{ severity, message }`, 2
+  tipos) **sin cambiarlo**. Los ids/títulos/mensajes del cliente son
+  **contrato visible**: solo se cambian con su test de paridad actualizado.
+- **Extracciones preservadoras:** mover lógica a un servicio **no** puede
+  cambiar un status, un payload ni un código de error. El contrato v1
+  existente está **congelado**; cualquier corrección va **documentada** en
+  `SDD.md` §2 antes de codificarse (y la spec precede al código).
+- **Contratos v1 nuevos:** los query params **inválidos se rechazan** con
+  `400 <código_snake>` (`invalid_month` para `YYYY-MM`), nunca se ignoran en
+  silencio; los códigos reutilizan los del set existente del contrato v1.
+- **`ensureDb()`** es transporte/infra: se queda en el handler, no en el
+  servicio.
 
 ### React Compiler (importante)
 El ESLint usa React Compiler. Los `useMemo` cuyas dependencias derivan de
@@ -320,7 +351,11 @@ src/components/finzen/      # vistas del shell + componentes de dominio
 src/components/finzen/ui/   # design system propio (stat-card, empty-state, icon-button…)
 src/components/ui/          # primitivas shadcn/ui (no editar salvo wrapper)
 src/components/auth/        # formulario de login/registro
-src/hooks/use-alerts.ts     # motor de alertas (presupuesto, spikes, forecast)
+src/hooks/use-alerts.ts     # cliente del motor de alertas (wrapper delgado de alerts.ts)
+src/lib/finzen/alerts.ts    # motor PURO de las 5 reglas de alerta (cliente + servidor)
+src/lib/services/alerts-service.ts     # alertas por userId (carga BD → motor puro)
+src/lib/services/analytics-service.ts  # patrimonio, resumen mensual y progreso de presupuesto
+src/lib/services/transactions-service.ts # alta/edición/borrado/listado de transacciones (v1 + legacy)
 src/hooks/use-view-navigation.ts    # navigate(view) — único camino de navegación
 src/hooks/use-global-shortcuts.ts   # atajos globales
 src/hooks/use-undo.ts               # snapshot en memoria + toast + refresh

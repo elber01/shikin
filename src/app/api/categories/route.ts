@@ -1,8 +1,11 @@
 import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/auth-options';
-import { db } from '@/lib/db';
-import { createCategoryForUser, type CategoryInput } from '@/lib/services/categories-service';
+import {
+  createCategoryForUser,
+  listCategoriesForUser,
+  type CategoryInput,
+} from '@/lib/services/categories-service';
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -44,15 +47,9 @@ export async function GET() {
     return NextResponse.json({ error: 'Unauthorized', code: 'unauthorized' }, { status: 401 });
   }
 
-  const categories = await db.category.findMany({
-    where: {
-      OR: [
-        { userId: session.user.id },
-        { userId: null },
-      ],
-    },
-    orderBy: { sortOrder: 'asc' },
-  });
+  // Thin adapter — las categorías del usuario (y las de sistema) las lista
+  // el servicio.
+  const categories = await listCategoriesForUser(session.user.id, { includeSystem: true });
 
   return NextResponse.json(categories);
 }

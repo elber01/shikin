@@ -1,32 +1,42 @@
 import { NextResponse } from 'next/server';
 import { authenticateV1Request, hasPermission } from '@/lib/auth/v1-api';
 import { LEGACY_SUCCESSOR, withLegacyDeprecation } from '@/lib/http/deprecation';
-import { db } from '@/lib/db';
+import { toLegacyAlerts } from '@/lib/finzen/alerts';
+import { parseMonthKey } from '@/lib/finzen/date-utils';
+import { getAlertsForUser } from '@/lib/services/alerts-service';
+import {
+  getBudgetProgressForUser,
+  getMonthlySummaryForUser,
+  getNetWorthForUser,
+} from '@/lib/services/analytics-service';
 
 /**
  * GET /api/agent/summary
  * Returns a financial summary for the authenticated API key user.
  *
- * DEPRECATED (Fase 0): usa `GET /api/v1/summary`.
+ * DEPRECATED (Fase 0): usa `GET /api/v1/summary`, `/api/v1/net-worth`,
+ * `/api/v1/budget-progress` y `/api/v1/alerts`.
  * Auth unificada (`authenticateV1Request`), rate limit compartido con v1 y
  * errores normalizados al shape v1. El shape de ÉXITO no cambia (solo se
  * añade `success: true`).
+ *
+ * ADAPTADOR DELGADO (Fase 1 — SDD §5 convención 12): los cálculos viven en
+ * `src/lib/services/analytics-service.ts` y `alerts-service.ts`; el motor de
+ * alertas es el PURO `src/lib/finzen/alerts.ts` (proyectado a su shape
+ * histórico `{ severity, message }`).
+ *
+ * CORRECCIONES documentadas en SDD §2 (nota Fase 1) — el shape sigue intacto
+ * (16 claves; NO se añade ningún campo nuevo):
+ * - las cifras se CONVIERTEN a la `baseCurrency` del usuario,
+ * - `equity` entra en el VALOR de `netWorth` (assets + equity − liabilities),
+ *   pero NO se expone como clave propia (el shape legacy está congelado),
+ * - `month` inválido → `400 invalid_month` (antes 500),
+ * - `budgetProgress` usa el periodo PROPIO del presupuesto.
  *
  * Headers: X-API-Key: fz_xxxxx  (o Authorization: Bearer fz_xxxxx)
  *
  * Query params:
  *   - month: YYYY-MM (defaults to current month)
- *
- * Response:
- *   - netWorth: total net worth in base currency
- *   - totalAssets: sum of asset accounts
- *   - totalLiabilities: sum of liability accounts
- *   - monthIncome: income for the specified month
- *   - monthExpenses: expenses for the specified month
- *   - savingsRatio: (income - expenses) / income * 100
- *   - recentTransactions: last 10 transactions
- *   - budgetProgress: budget items with spent/planned
- *   - alerts: computed alerts (budget threshold, expense spike, etc.)
  */
 export async function GET(req: Request) {
   const auth = await authenticateV1Request(req);
@@ -43,141 +53,58 @@ export async function GET(req: Request) {
     );
   }
 
+  // 1. Parse + validate `month` (YYYY-MM). Un mes inválido → 400 invalid_month.
   const { searchParams } = new URL(req.url);
-  const monthParam = searchParams.get('month'); // YYYY-MM
-  const now = new Date();
-  const viewDate = monthParam
-    ? new Date(parseInt(monthParam.split('-')[0]), parseInt(monthParam.split('-')[1]) - 1, 1)
-    : now;
-
-  // Get user's base currency
-  const userRecord = await db.user.findUnique({
-    where: { id: user.userId },
-    select: { baseCurrency: true, preferredLang: true },
-  });
-
-  // Accounts
-  const accounts = await db.account.findMany({
-    where: { userId: user.userId },
-  });
-
-  // Compute net worth
-  let totalAssets = 0;
-  let totalLiabilities = 0;
-  accounts.forEach(a => {
-    if (a.accountType === 'liability') {
-      totalLiabilities += Math.abs(a.currentBalance);
-    } else if (a.accountType === 'asset' || a.accountType === 'investment') {
-      totalAssets += a.currentBalance;
+  const monthParam = searchParams.get('month');
+  let viewDate = new Date();
+  if (monthParam) {
+    const parsed = parseMonthKey(monthParam);
+    if (!parsed) {
+      return withLegacyDeprecation(
+        NextResponse.json(
+          {
+            success: false,
+            error: 'invalid_month',
+            message: 'month query param must use the YYYY-MM format (e.g. 2026-09)',
+          },
+          { status: 400 }
+        ),
+        LEGACY_SUCCESSOR.summary
+      );
     }
-  });
-  const netWorth = totalAssets - totalLiabilities;
-
-  // Transactions for the month
-  const monthStart = new Date(viewDate.getFullYear(), viewDate.getMonth(), 1);
-  const monthEnd = new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 0, 23, 59, 59);
-
-  const monthTransactions = await db.transaction.findMany({
-    where: {
-      userId: user.userId,
-      occurredOn: { gte: monthStart, lte: monthEnd },
-    },
-    include: { category: true },
-    orderBy: { occurredOn: 'desc' },
-  });
-
-  let monthIncome = 0;
-  let monthExpenses = 0;
-  monthTransactions.forEach(tx => {
-    if (tx.type === 'income') monthIncome += tx.amount;
-    else if (tx.type === 'expense') monthExpenses += tx.amount;
-  });
-
-  const savings = monthIncome - monthExpenses;
-  const savingsRatio = monthIncome > 0 ? (savings / monthIncome) * 100 : 0;
-
-  // Recent transactions (last 10)
-  const recentTransactions = await db.transaction.findMany({
-    where: { userId: user.userId },
-    orderBy: { occurredOn: 'desc' },
-    take: 10,
-    select: {
-      id: true,
-      type: true,
-      amount: true,
-      currency: true,
-      description: true,
-      occurredOn: true,
-      category: { select: { name: true, nameEs: true, icon: true } },
-    },
-  });
-
-  // Budget progress
-  const budget = await db.budget.findFirst({
-    where: { userId: user.userId },
-    include: { items: { include: { category: true } } },
-  });
-
-  const budgetProgress = budget ? budget.items.map(item => {
-    const spent = monthTransactions
-      .filter(tx => tx.categoryId === item.categoryId && tx.type === 'expense')
-      .reduce((sum, tx) => sum + tx.amount, 0);
-    return {
-      category: item.category?.name || 'Unknown',
-      categoryEs: item.category?.nameEs || item.category?.name || 'Unknown',
-      icon: item.category?.icon || '📦',
-      planned: item.plannedAmount,
-      spent,
-      remaining: item.plannedAmount - spent,
-      pct: item.plannedAmount > 0 ? (spent / item.plannedAmount) * 100 : 0,
-      threshold: item.alertThresholdPct,
-    };
-  }) : [];
-
-  // Simple alerts
-  const alerts: { severity: string; message: string }[] = [];
-  budgetProgress.forEach(bp => {
-    if (bp.pct >= 100) {
-      alerts.push({ severity: 'critical', message: `${bp.category}: budget exceeded (${bp.pct.toFixed(0)}%)` });
-    } else if (bp.pct >= bp.threshold) {
-      alerts.push({ severity: 'warning', message: `${bp.category}: approaching limit (${bp.pct.toFixed(0)}%)` });
-    }
-  });
-  if (monthIncome > 0 && savingsRatio < 10) {
-    alerts.push({ severity: 'warning', message: `Savings ratio is ${savingsRatio.toFixed(1)}% (below 10%)` });
+    viewDate = parsed.date;
   }
+  const monthKey = `${viewDate.getFullYear()}-${String(viewDate.getMonth() + 1).padStart(2, '0')}`;
+
+  // 2. Servicios (patrimonio, resumen mensual, presupuesto y alertas).
+  const [netWorth, summary, budgetProgress, alertsResult] = await Promise.all([
+    getNetWorthForUser(user.userId),
+    getMonthlySummaryForUser(user.userId, monthKey),
+    getBudgetProgressForUser(user.userId, { kind: 'budget_period', now: viewDate }),
+    getAlertsForUser(user.userId, { referenceDate: viewDate, budgetScope: 'reference_month' }),
+  ]);
+
+  // 3. Proyección legacy de las alertas (shape histórico, 2 tipos).
+  const alerts = toLegacyAlerts(alertsResult.alerts);
 
   return withLegacyDeprecation(
     NextResponse.json({
       success: true,
       user: { email: user.email, name: user.name },
-      baseCurrency: userRecord?.baseCurrency || 'USD',
-      language: userRecord?.preferredLang || 'es',
-      period: {
-        month: viewDate.getMonth() + 1,
-        year: viewDate.getFullYear(),
-        label: new Intl.DateTimeFormat(userRecord?.preferredLang === 'es' ? 'es-DO' : 'en-US', { month: 'long', year: 'numeric' }).format(viewDate),
-      },
-      netWorth,
-      totalAssets,
-      totalLiabilities,
-      monthIncome,
-      monthExpenses,
-      savings,
-      savingsRatio: parseFloat(savingsRatio.toFixed(2)),
-      transactionCount: monthTransactions.length,
-      budgetProgress,
+      baseCurrency: netWorth.currency,
+      language: summary.language,
+      period: summary.period,
+      netWorth: netWorth.netWorth,
+      totalAssets: netWorth.assets,
+      totalLiabilities: netWorth.liabilities,
+      monthIncome: summary.income,
+      monthExpenses: summary.expenses,
+      savings: summary.savings,
+      savingsRatio: summary.savingsRatio,
+      transactionCount: summary.transactionCount,
+      budgetProgress: budgetProgress.items,
       alerts,
-      recentTransactions: recentTransactions.map(tx => ({
-        id: tx.id,
-        type: tx.type,
-        amount: tx.amount,
-        currency: tx.currency,
-        description: tx.description,
-        date: tx.occurredOn.toISOString().split('T')[0],
-        category: tx.category?.name || null,
-        categoryEs: tx.category?.nameEs || tx.category?.name || null,
-      })),
+      recentTransactions: summary.recentTransactions,
     }),
     LEGACY_SUCCESSOR.summary
   );

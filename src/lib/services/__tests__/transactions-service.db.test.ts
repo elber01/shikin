@@ -1,0 +1,371 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { db } from '@/lib/db';
+import {
+  deleteApiTransactionForUser,
+  listTransactionsForUser,
+  recordExpenseForUser,
+  recordIncomeForUser,
+  recordRawTransactionForUser,
+  updateExpenseForUser,
+} from '@/lib/services/transactions-service';
+
+/**
+ * Fase 1 — `transactions-service` contra la BD REAL (SQLite TEMPORAL).
+ *
+ * La BD la monta `tests/global-setup.ts` (temporal, borrada al terminar):
+ * nunca `db/custom.db`, nunca Turso.
+ *
+ * Este suite es el LOCK de las reglas que la API v1 y la legacy heredaron:
+ * - la DOBLE ENTRADA por construcción (real ↔ `x_<categoryId>`),
+ * - el SCOPING por `userId` (un usuario NO toca los datos de otro),
+ * - los CÓDIGOS DE ERROR snake_case del contrato v1 congelado,
+ * - los caminos de error NO escriben NADA (0 escrituras).
+ */
+
+const USER_A = 'user-tx-a';
+const USER_B = 'user-tx-b';
+
+const ACC_A = 'acc-tx-a';
+const ACC_B = 'acc-tx-b';
+
+const CAT_A = 'cat-tx-a'; // expense (nameEs 'Comida')
+const CAT_INCOME_A = 'cat-tx-income-a'; // income (name 'Salary')
+
+/** Nº de transacciones del usuario (para afirmar "0 escrituras"). */
+async function countTx(userId: string): Promise<number> {
+  return db.transaction.count({ where: { userId } });
+}
+
+describe('transactions-service — v1 y legacy contra la BD temporal', () => {
+  beforeAll(async () => {
+    await db.user.createMany({
+      data: [
+        { id: USER_A, email: 'tx-a@example.invalid', name: 'TX A', passwordHash: 'not-a-real-hash' },
+        { id: USER_B, email: 'tx-b@example.invalid', name: 'TX B', passwordHash: 'not-a-real-hash' },
+      ],
+    });
+    await db.account.createMany({
+      data: [
+        { id: ACC_A, userId: USER_A, name: 'Cuenta A', accountType: 'asset', currency: 'DOP' },
+        { id: ACC_B, userId: USER_B, name: 'Cuenta B', accountType: 'asset', currency: 'DOP' },
+      ],
+    });
+    await db.category.createMany({
+      data: [
+        {
+          id: CAT_A,
+          userId: USER_A,
+          name: 'Food',
+          nameEs: 'Comida',
+          direction: 'expense',
+          color: 'cat-1',
+        },
+        {
+          id: CAT_INCOME_A,
+          userId: USER_A,
+          name: 'Salary',
+          nameEs: 'Salario',
+          direction: 'income',
+          color: 'cat-2',
+        },
+      ],
+    });
+  });
+
+  afterAll(async () => {
+    await db.user.deleteMany({ where: { id: { in: [USER_A, USER_B] } } });
+    await db.$disconnect();
+    Reflect.deleteProperty(globalThis, 'prisma');
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Alta (API v1)
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('registra un GASTO con doble entrada real → x_<categoryId>', async () => {
+    const result = await recordExpenseForUser(USER_A, {
+      amount: 250,
+      currency: 'DOP',
+      category: 'Comida',
+      description: 'Almuerzo',
+      date: '2026-11-15',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un alta válida');
+
+    const row = await db.transaction.findUnique({ where: { id: result.id } });
+    expect(row).not.toBeNull();
+    expect(row!.userId).toBe(USER_A);
+    expect(row!.type).toBe('expense');
+    expect(row!.amount).toBe(250);
+    expect(row!.fromAccountId).toBe(ACC_A);
+    expect(row!.toAccountId).toBe(`x_${CAT_A}`);
+    expect(row!.categoryId).toBe(CAT_A);
+    expect(row!.tags).toBe('api_v1');
+    expect(row!.importSource).toBe('api_v1');
+
+    // Shape público v1 (CONGELADO).
+    expect(result.transaction.date).toBe('2026-11-15');
+    expect(result.transaction.category).toBe('Comida');
+    expect(result.transaction.account?.id).toBe(ACC_A);
+    expect(result.transaction.account_source).toBe('default');
+  });
+
+  it('registra un INGRESO con doble entrada x_<categoryId> → real', async () => {
+    const result = await recordIncomeForUser(USER_A, {
+      amount: 1000,
+      currency: 'DOP',
+      category: 'Salary',
+      date: '2026-11-01',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un alta válida');
+
+    const row = await db.transaction.findUnique({ where: { id: result.id } });
+    expect(row!.type).toBe('income');
+    expect(row!.fromAccountId).toBe(`x_${CAT_INCOME_A}`);
+    expect(row!.toAccountId).toBe(ACC_A);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Caminos de error: 0 escrituras
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('un amount inválido NO escribe nada (0 escrituras)', async () => {
+    const beforeTx = await countTx(USER_A);
+    const beforeCat = await db.category.count({ where: { userId: USER_A } });
+
+    const result = await recordExpenseForUser(USER_A, {
+      amount: 0,
+      category: 'Categoría Que No Debe Existir',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_amount');
+
+    expect(await countTx(USER_A)).toBe(beforeTx);
+    expect(await db.category.count({ where: { userId: USER_A } })).toBe(beforeCat);
+  });
+
+  it('una cuenta explícita inexistente → account_not_found y 0 escrituras', async () => {
+    const beforeTx = await countTx(USER_A);
+
+    const result = await recordExpenseForUser(USER_A, {
+      amount: 100,
+      category: 'Comida',
+      account_id: 'acc-que-no-existe',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('account_not_found');
+    expect(result.field).toBe('account_id');
+
+    expect(await countTx(USER_A)).toBe(beforeTx);
+  });
+
+  it('una fecha inválida → invalid_date y 0 escrituras', async () => {
+    const beforeTx = await countTx(USER_A);
+
+    const result = await recordExpenseForUser(USER_A, {
+      amount: 100,
+      category: 'Comida',
+      date: 'no-es-una-fecha',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_date');
+
+    expect(await countTx(USER_A)).toBe(beforeTx);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Ownership (IDOR): un usuario NO toca los datos de otro
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('editar una transacción de OTRO usuario → not_found y 0 escrituras', async () => {
+    const created = await recordExpenseForUser(USER_B, {
+      amount: 80,
+      category: 'Comida',
+      date: '2026-11-10',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error('se esperaba un alta válida');
+
+    const before = await db.transaction.findUnique({ where: { id: created.id } });
+
+    const result = await updateExpenseForUser(USER_A, created.id, { amount: 999 });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('not_found');
+
+    const after = await db.transaction.findUnique({ where: { id: created.id } });
+    expect(after!.amount).toBe(before!.amount);
+  });
+
+  it('borrar una transacción de OTRO usuario → not_found y la fila SIGUE', async () => {
+    const created = await recordExpenseForUser(USER_B, {
+      amount: 90,
+      category: 'Comida',
+      date: '2026-11-11',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error('se esperaba un alta válida');
+
+    const result = await deleteApiTransactionForUser(USER_A, created.id, 'expense');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('not_found');
+
+    expect(await db.transaction.findUnique({ where: { id: created.id } })).not.toBeNull();
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Legacy `POST /api/agent/transactions` (raw) — guard de doble entrada
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('el guard de doble entrada rechaza un gasto legacy mal formado (0 escrituras)', async () => {
+    const beforeTx = await countTx(USER_A);
+
+    const result = await recordRawTransactionForUser(USER_A, {
+      type: 'expense',
+      amount: 100,
+      fromAccountId: ACC_A,
+      toAccountId: ACC_A, // ← real → real: NO cumple la convención
+      categoryId: CAT_A,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_transaction');
+    expect(result.message).toContain(`x_${CAT_A}`);
+
+    expect(await countTx(USER_A)).toBe(beforeTx);
+  });
+
+  it('un amount NO numérico en el legacy → internal_error (comportamiento histórico, 0 escrituras)', async () => {
+    const beforeTx = await countTx(USER_A);
+
+    const result = await recordRawTransactionForUser(USER_A, {
+      type: 'expense',
+      amount: 'no-es-un-numero',
+      fromAccountId: ACC_A,
+      categoryId: CAT_A,
+    });
+
+    // El predicado histórico es `Number(amount) <= 0`: con `NaN` NO rechaza,
+    // la escritura falla en Prisma y el `catch` devuelve `internal_error`
+    // (500 en la ruta) — exactamente igual que antes de la Fase 1.
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('internal_error');
+
+    expect(await countTx(USER_A)).toBe(beforeTx);
+  });
+
+  it('un amount ≤ 0 en el legacy → invalid_amount (0 escrituras)', async () => {
+    const beforeTx = await countTx(USER_A);
+
+    const result = await recordRawTransactionForUser(USER_A, {
+      type: 'expense',
+      amount: 0,
+      fromAccountId: ACC_A,
+      categoryId: CAT_A,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_amount');
+
+    expect(await countTx(USER_A)).toBe(beforeTx);
+  });
+
+  it('un payload legacy incompleto → invalid_payload y 0 escrituras', async () => {
+    const beforeTx = await countTx(USER_A);
+
+    const result = await recordRawTransactionForUser(USER_A, { type: 'expense' });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_payload');
+
+    expect(await countTx(USER_A)).toBe(beforeTx);
+  });
+
+  it('un legacy bien formado respeta la convención real ↔ x_<categoryId>', async () => {
+    const result = await recordRawTransactionForUser(USER_A, {
+      type: 'expense',
+      amount: 120,
+      currency: 'DOP',
+      fromAccountId: ACC_A,
+      categoryId: CAT_A,
+      description: 'Legacy',
+      date: '2026-11-20',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un alta válida');
+
+    const row = await db.transaction.findUnique({ where: { id: result.id } });
+    expect(row!.fromAccountId).toBe(ACC_A);
+    expect(row!.toAccountId).toBe(`x_${CAT_A}`);
+    expect(row!.importSource).toBe('api');
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Listado (v1 + legacy) — scoping por usuario
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('el listado respeta el scope: cada usuario ve SOLO lo suyo', async () => {
+    const createdB = await recordExpenseForUser(USER_B, {
+      amount: 77,
+      category: 'Comida',
+      date: '2026-11-12',
+    });
+    expect(createdB.ok).toBe(true);
+    if (!createdB.ok) throw new Error('se esperaba un alta válida');
+
+    const listA = await listTransactionsForUser(USER_A, { mode: 'all' });
+    const listB = await listTransactionsForUser(USER_B, { mode: 'all' });
+
+    expect(listA.expenses.every((t) => t.id !== createdB.id)).toBe(true);
+    expect(listB.expenses.some((t) => t.id === createdB.id)).toBe(true);
+
+    // El listado legacy trae el shape histórico (tags como array).
+    expect(listA.transactions.length).toBeGreaterThan(0);
+    expect(Array.isArray(listA.transactions[0].tags)).toBe(true);
+  });
+
+  it('el listado v1 separa gastos e ingresos', async () => {
+    const list = await listTransactionsForUser(USER_A, { mode: 'both' });
+
+    expect(list.expenses.length).toBeGreaterThan(0);
+    expect(list.incomes.length).toBeGreaterThan(0);
+    expect(list.expenses.every((t) => t.amount > 0)).toBe(true);
+  });
+
+  it('cada modo lista SOLO lo que pide (A5: una query por listado)', async () => {
+    const expenses = await listTransactionsForUser(USER_A, { mode: 'expense' });
+    const incomes = await listTransactionsForUser(USER_A, { mode: 'income' });
+    const legacy = await listTransactionsForUser(USER_A, { mode: 'legacy' });
+
+    expect(expenses.incomes).toEqual([]);
+    expect(expenses.transactions).toEqual([]);
+    expect(incomes.expenses).toEqual([]);
+    expect(incomes.transactions).toEqual([]);
+    expect(legacy.expenses).toEqual([]);
+    expect(legacy.incomes).toEqual([]);
+
+    // El contenido NO cambia respecto al listado completo.
+    const all = await listTransactionsForUser(USER_A, { mode: 'all' });
+    expect(expenses.expenses).toEqual(all.expenses);
+    expect(incomes.incomes).toEqual(all.incomes);
+    expect(legacy.transactions).toEqual(all.transactions);
+  });
+});

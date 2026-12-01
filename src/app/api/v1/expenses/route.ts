@@ -4,6 +4,11 @@
  *
  * Public API for registering expenses from external systems using an API key.
  *
+ * ADAPTADOR DELGADO (Fase 1 — SDD §5 convención 12): la lógica de negocio
+ * vive en `src/lib/services/transactions-service.ts`. Aquí solo hay
+ * auth → permiso → parseo del transporte → servicio → status + body.
+ * El CONTRATO v1 queda CONGELADO (mismos status, payloads y códigos).
+ *
  * POST payload:
  *   {
  *     "amount":      419.99,          // required, > 0
@@ -30,9 +35,44 @@
  */
 
 import { NextResponse } from 'next/server';
-import { db, ensureDb } from '@/lib/db';
+import { ensureDb } from '@/lib/db';
 import { authenticateV1Request, hasPermission } from '@/lib/auth/v1-api';
-import { resolveCategoryByName, getDefaultExpenseAccount, resolveAccountFromPayload } from '@/lib/finzen/v1-helpers';
+import {
+  listTransactionsForUser,
+  recordExpenseForUser,
+  type ApiTransactionErrorCode,
+} from '@/lib/services/transactions-service';
+
+/**
+ * Traduce el código del SERVICIO al status HTTP y al body v1 canónico
+ * (`{ success: false, error, message: msg }`). Es translation de transporte: las
+ * REGLAS viven en el servicio.
+ */
+function transactionErrorResponse(code: ApiTransactionErrorCode, msg: string): NextResponse {
+  switch (code) {
+    case 'not_found':
+      return NextResponse.json({ success: false, error: 'not_found', message: msg }, { status: 404 });
+    case 'invalid_amount':
+      return NextResponse.json(
+        { success: false, error: 'invalid_amount', message: msg },
+        { status: 422 }
+      );
+    case 'invalid_currency':
+      return NextResponse.json(
+        { success: false, error: 'invalid_currency', message: msg },
+        { status: 422 }
+      );
+    case 'invalid_date':
+      return NextResponse.json({ success: false, error: 'invalid_date', message: msg }, { status: 422 });
+    case 'account_not_found':
+      return NextResponse.json(
+        { success: false, error: 'account_not_found', message: msg },
+        { status: 422 }
+      );
+    case 'no_account':
+      return NextResponse.json({ success: false, error: 'no_account', message: msg }, { status: 422 });
+  }
+}
 
 // ─────────────────────────────────────────────────────────────
 // POST — register a new expense
@@ -54,8 +94,8 @@ export async function POST(req: Request) {
     );
   }
 
-  // 3. Parse + validate body
-  let body: any;
+  // 3. Parse body (transporte)
+  let body: unknown;
   try {
     body = await req.json();
   } catch {
@@ -65,118 +105,20 @@ export async function POST(req: Request) {
     );
   }
 
-  const { amount, currency, category, merchant, description, date, account_id, accountId, account } = body || {};
+  const payload = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
 
-  // 3a. amount — required, must be a positive number
-  const numAmount = Number(amount);
-  if (amount === undefined || amount === null || Number.isNaN(numAmount) || numAmount <= 0) {
-    return NextResponse.json(
-      { success: false, error: 'invalid_amount', message: 'amount is required and must be a positive number' },
-      { status: 422 }
-    );
+  // 4. Servicio (reglas: amount, currency, date, categoría, cuenta, doble entrada)
+  const result = await recordExpenseForUser(user.userId, payload);
+  if (!result.ok) {
+    return transactionErrorResponse(result.code, result.message);
   }
 
-  // 3b. currency — DOP or USD, default DOP
-  const cur = (typeof currency === 'string' && ['DOP', 'USD'].includes(currency.toUpperCase()))
-    ? currency.toUpperCase()
-    : 'DOP';
-
-  // 3c. description — combine merchant + description for the stored text
-  const merchantStr = (merchant && String(merchant).trim()) || '';
-  const descStr = (description && String(description).trim()) || '';
-  const fullDescription = [merchantStr, descStr].filter(Boolean).join(' · ') || merchantStr || descStr || 'External expense';
-
-  // 3d. date — ISO date string or today
-  let occurredOn: Date;
-  if (date) {
-    const d = new Date(typeof date === 'string' && !date.includes('T') ? `${date}T12:00:00` : date);
-    if (Number.isNaN(d.getTime())) {
-      return NextResponse.json(
-        { success: false, error: 'invalid_date', message: 'date must be an ISO date string (YYYY-MM-DD)' },
-        { status: 422 }
-      );
-    }
-    occurredOn = d;
-  } else {
-    occurredOn = new Date();
-  }
-
-  // 4. Resolve category by name (auto-create if not found)
-  const cat = await resolveCategoryByName(user.userId, category, 'expense');
-
-  // 5. Resolve account — PRIORITY: account_id > accountId > account > default
-  //    If the user explicitly provided account_id/accountId and it doesn't
-  //    exist, return 422 (do NOT silently fall back to default).
-  const { account: resolvedAcc, source } = await resolveAccountFromPayload(user.userId, {
-    account_id,
-    accountId,
-    account,
-  });
-
-  let acc = resolvedAcc;
-  let usedDefault = false;
-  if (!acc && source === null) {
-    // No account field provided at all — fall back to default
-    acc = await getDefaultExpenseAccount(user.userId, cur);
-    usedDefault = true;
-  }
-  if (!acc) {
-    // User explicitly provided an account_id/account that doesn't exist
-    const field = (account_id && 'account_id') || (accountId && 'accountId') || 'account';
-    return NextResponse.json(
-      {
-        success: false,
-        error: 'account_not_found',
-        message: `The "${field}" you provided doesn't exist or doesn't belong to your user.`,
-      },
-      { status: 422 }
-    );
-  }
-  if (!acc && usedDefault) {
-    return NextResponse.json(
-      { success: false, error: 'no_account', message: 'No asset account found for this user. Open the app and create a checking account first, or pass the "account_id" field.' },
-      { status: 422 }
-    );
-  }
-
-  // 6. Create the transaction — same shape as the in-app POST /api/transactions
-  //    Expense: debit from real account (fromAccountId), credit to virtual
-  //    "x_<categoryId>" (toAccountId).
-  const toAccountId = cat.id ? `x_${cat.id}` : 'x_undefined';
-
-  const tx = await db.transaction.create({
-    data: {
-      userId: user.userId,
-      type: 'expense',
-      amount: numAmount,
-      currency: cur,
-      fromAccountId: acc.id,
-      toAccountId,
-      categoryId: cat.id,
-      description: fullDescription,
-      occurredOn,
-      tags: 'api_v1',
-      importSource: 'api_v1',
-    },
-    include: { category: true },
-  });
-
-  // 7. Return the public expense shape
+  // 5. Shape público (intacto)
   return NextResponse.json(
     {
       success: true,
-      id: tx.id,
-      expense: {
-        id: tx.id,
-        amount: tx.amount,
-        currency: tx.currency,
-        category: tx.category?.nameEs || tx.category?.name || cat.name || null,
-        merchant: merchantStr || null,
-        description: descStr || null,
-        date: occurredOn.toISOString().split('T')[0],
-        account: { id: acc.id, name: acc.name, currency: acc.currency },
-        account_source: usedDefault ? 'default' : source,  // for client debug
-      },
+      id: result.id,
+      expense: result.transaction,
     },
     { status: 201 }
   );
@@ -200,45 +142,13 @@ export async function GET(req: Request) {
   const limit = Number.isNaN(rawLimit) ? 50 : Math.max(1, Math.min(200, rawLimit));
   const month = searchParams.get('month'); // e.g. "2026-09"
 
-  // 3. Build where clause
-  const where: any = { userId: user.userId, type: 'expense' };
-  if (month && /^\d{4}-\d{2}$/.test(month)) {
-    const [y, m] = month.split('-').map(Number);
-    const start = new Date(y, m - 1, 1, 0, 0, 0, 0);
-    const end = new Date(y, m, 1, 0, 0, 0, 0);
-    where.occurredOn = { gte: start, lt: end };
-  }
+  // 3. Servicio
+  const result = await listTransactionsForUser(user.userId, { mode: 'expense', limit, month });
 
-  // 4. Query
-  const txs = await db.transaction.findMany({
-    where,
-    orderBy: { occurredOn: 'desc' },
-    take: limit,
-    include: { category: true },
-  });
-
-  // 5. Resolve account names for nicer output
-  const accountIds = Array.from(new Set(txs.map((t) => t.fromAccountId).filter((id) => !id.startsWith('x_'))));
-  const accounts = accountIds.length
-    ? await db.account.findMany({ where: { id: { in: accountIds } }, select: { id: true, name: true, currency: true } })
-    : [];
-  const acctMap = new Map(accounts.map((a) => [a.id, a]));
-
-  // 6. Shape response
+  // 4. Shape response
   return NextResponse.json({
     success: true,
-    count: txs.length,
-    expenses: txs.map((t) => {
-      const acct = acctMap.get(t.fromAccountId);
-      return {
-        id: t.id,
-        amount: t.amount,
-        currency: t.currency,
-        category: t.category?.nameEs || t.category?.name || null,
-        description: t.description,
-        date: t.occurredOn.toISOString().split('T')[0],
-        account: acct ? { id: acct.id, name: acct.name, currency: acct.currency } : null,
-      };
-    }),
+    count: result.expenses.length,
+    expenses: result.expenses,
   });
 }

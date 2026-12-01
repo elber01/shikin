@@ -58,6 +58,21 @@ export function computeTotalLiabilities(
     .reduce((sum, a) => sum + Math.abs(convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency)), 0);
 }
 
+/**
+ * Compute total equity (only equity accounts).
+ * Equity ADDS to net worth (asset + investment + equity − liability).
+ * Income/expense (virtual category accounts) are ignored, like in the rest
+ * of the net-worth math.
+ */
+export function computeTotalEquity(
+  accounts: { accountType: string; currentBalance: number; currency: string }[],
+  baseCurrency: CurrencyCode
+): number {
+  return accounts
+    .filter(a => a.accountType === 'equity')
+    .reduce((sum, a) => sum + convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency), 0);
+}
+
 // ────────────────────────────────────────────────────────────────────────
 // Flujos mensuales & historia de net worth — datos REALES (sin placeholders)
 // ────────────────────────────────────────────────────────────────────────

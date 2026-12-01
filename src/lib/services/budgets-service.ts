@@ -8,6 +8,7 @@
  */
 
 import { db } from '@/lib/db';
+import type { BudgetItem } from '@prisma/client';
 import type { BudgetItemUndoSnapshot } from '@/lib/finzen/undo';
 import { issueUndoReceipt } from '@/lib/services/undo-receipt';
 
@@ -134,6 +135,95 @@ export async function addBudgetItemForUser(
       },
     },
   };
+}
+
+/**
+ * Lista los presupuestos del usuario (con sus partidas y categorías).
+ * Misma forma que devolvía `GET /api/budgets` antes de la Fase 1.
+ */
+export async function listBudgetsForUser(userId: string) {
+  return db.budget.findMany({
+    where: { userId },
+    include: { items: { include: { category: true } } },
+    orderBy: { createdAt: 'desc' },
+  });
+}
+
+/** Opciones de la actualización de una partida. */
+export interface UpdateBudgetItemInput {
+  plannedAmount?: number;
+  alertThresholdPct?: number;
+}
+
+export type UpdateBudgetItemResult =
+  | { ok: true; item: BudgetItem }
+  | { ok: false; code: BudgetItemErrorCode; message: string; resource: 'budget' | 'item' };
+
+/**
+ * Actualiza una partida de presupuesto del usuario.
+ *
+ * Ownership primero (presupuesto + partida). `plannedAmount` se valida
+ * (finito y ≥ 0) para NO escribir `NaN` en la base de datos.
+ */
+export async function updateBudgetItemForUser(
+  userId: string,
+  budgetId: string,
+  itemId: string,
+  input: UpdateBudgetItemInput
+): Promise<UpdateBudgetItemResult> {
+  const budget = await db.budget.findFirst({
+    where: { id: budgetId, userId },
+    select: { id: true },
+  });
+  if (!budget) {
+    return {
+      ok: false,
+      code: 'not_found',
+      message: 'Budget not found or not owned by your user',
+      resource: 'budget',
+    };
+  }
+
+  const item = await db.budgetItem.findFirst({
+    where: { id: itemId, budgetId },
+  });
+  if (!item) {
+    return {
+      ok: false,
+      code: 'not_found',
+      message: 'Budget item not found',
+      resource: 'item',
+    };
+  }
+
+  const data: { plannedAmount?: number; alertThresholdPct?: number } = {};
+
+  if (input.plannedAmount !== undefined) {
+    const plannedAmount = Number(input.plannedAmount);
+    if (!Number.isFinite(plannedAmount) || plannedAmount < 0) {
+      return {
+        ok: false,
+        code: 'invalid_amount',
+        message: 'plannedAmount must be a finite number greater than or equal to 0',
+        resource: 'item',
+      };
+    }
+    data.plannedAmount = plannedAmount;
+  }
+
+  if (input.alertThresholdPct !== undefined) {
+    data.alertThresholdPct = Math.min(
+      100,
+      Math.max(1, parseInt(String(input.alertThresholdPct), 10) || 80)
+    );
+  }
+
+  const updated = await db.budgetItem.update({
+    where: { id: item.id },
+    data,
+  });
+
+  return { ok: true, item: updated };
 }
 
 /**

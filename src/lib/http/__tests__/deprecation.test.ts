@@ -36,8 +36,8 @@ describe('deprecación legacy — headers', () => {
     );
   });
 
-  it('sin sucesor NO hay header Link (categories no tiene sucesor v1)', () => {
-    const headers = legacyDeprecationHeaders(LEGACY_SUCCESSOR.categories);
+  it('sin sucesor NO hay header Link (array vacío)', () => {
+    const headers = legacyDeprecationHeaders([]);
 
     expect(headers.Deprecation).toBe('true');
     expect(headers.Sunset).toBe(LEGACY_API_SUNSET);
@@ -50,10 +50,23 @@ describe('deprecación legacy — headers', () => {
   });
 
   it('el mapa de sucesores es el aprobado (summary/transactions/accounts/categories)', () => {
-    expect(LEGACY_SUCCESSOR.summary).toEqual(['/api/v1/summary']);
+    expect(LEGACY_SUCCESSOR.summary).toEqual([
+      '/api/v1/summary',
+      '/api/v1/net-worth',
+      '/api/v1/budget-progress',
+      '/api/v1/alerts',
+    ]);
     expect(LEGACY_SUCCESSOR.transactions).toEqual(['/api/v1/expenses', '/api/v1/incomes']);
     expect(LEGACY_SUCCESSOR.accounts).toEqual(['/api/v1/accounts']);
-    expect(LEGACY_SUCCESSOR.categories).toEqual([]);
+    expect(LEGACY_SUCCESSOR.categories).toEqual(['/api/v1/categories']);
+  });
+
+  it('Fase 1: TODAS las rutas legacy tienen al menos un sucesor v1', () => {
+    // Ya existen los 4 sucesores de `summary` y el de `categories`: el
+    // `Sunset` se CONFIRMA (sin prórroga) y ninguna ruta queda huérfana.
+    for (const [route, successors] of Object.entries(LEGACY_SUCCESSOR)) {
+      expect(successors.length, `${route} debe tener al menos un sucesor v1`).toBeGreaterThan(0);
+    }
   });
 });
 

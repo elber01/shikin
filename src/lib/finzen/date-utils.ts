@@ -109,6 +109,52 @@ export function formatRelativeDateSafe(
 }
 
 /**
+ * Mes natural parseado desde su clave `YYYY-MM`.
+ */
+export interface ParsedMonth {
+  /** Clave canónica `YYYY-MM`. */
+  month: string;
+  year: number;
+  /** Índice 0-11 del mes. */
+  monthIndex: number;
+  /** Primer día del mes en hora LOCAL. */
+  date: Date;
+  /** Primer día (`YYYY-MM-DD`). */
+  from: string;
+  /** Último día (`YYYY-MM-DD`). */
+  to: string;
+}
+
+/**
+ * Parsea una clave de mes `YYYY-MM` (p.ej. `2026-11`).
+ *
+ * Función PURA y TOTAL: devuelve `null` si el valor no es un mes válido
+ * (formato incorrecto o mes fuera de 1..12, p.ej. `2026-13`). Los endpoints
+ * que la usan traducen ese `null` a `400 invalid_month`.
+ */
+export function parseMonthKey(value: string | null | undefined): ParsedMonth | null {
+  if (!value) return null;
+  const match = /^(\d{4})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return null;
+
+  const lastDay = new Date(year, month, 0).getDate();
+  const monthKey = `${match[1]}-${match[2]}`;
+
+  return {
+    month: monthKey,
+    year,
+    monthIndex: month - 1,
+    date: new Date(year, month - 1, 1, 0, 0, 0, 0),
+    from: `${monthKey}-01`,
+    to: `${monthKey}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+/**
  * Normalize a category name for matching.
  * - Trims whitespace
  * - Removes extra spaces

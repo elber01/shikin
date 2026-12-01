@@ -1,18 +1,28 @@
 import { NextResponse } from 'next/server';
-import type { Prisma } from '@prisma/client';
 import { authenticateV1Request, hasPermission } from '@/lib/auth/v1-api';
 import { LEGACY_SUCCESSOR, withLegacyDeprecation } from '@/lib/http/deprecation';
-import { validateDoubleEntry } from '@/lib/services/double-entry';
-import { db } from '@/lib/db';
+import {
+  listTransactionsForUser,
+  recordRawTransactionForUser,
+  type LegacyTransactionErrorCode,
+  type RawTransactionPayload,
+} from '@/lib/services/transactions-service';
 
 /**
  * GET /api/agent/transactions
  * Returns transactions for the authenticated API key user.
  *
+ * POST /api/agent/transactions
+ * Creates a new transaction.
+ *
  * DEPRECATED (Fase 0): usa `POST/GET /api/v1/expenses` o `/api/v1/incomes`.
  * Auth unificada (`authenticateV1Request`), rate limit compartido con v1 y
  * errores normalizados al shape v1. El shape de ÉXITO no cambia (solo se
  * añade `success: true`).
+ *
+ * ADAPTADOR DELGADO (Fase 1 — SDD §5 convención 12): la lógica (listado,
+ * escritura y GUARD DE DOBLE ENTRADA) vive en
+ * `src/lib/services/transactions-service.ts`.
  *
  * Headers: X-API-Key: fz_xxxxx  (o Authorization: Bearer fz_xxxxx)
  *
@@ -24,10 +34,7 @@ import { db } from '@/lib/db';
  *   - toDate: YYYY-MM-DD
  *   - search: string (searches description)
  *
- * POST /api/agent/transactions
- * Creates a new transaction.
- *
- * Body:
+ * Body (POST):
  *   - type: income | expense | transfer (required)
  *   - amount: number (required)
  *   - currency: string (default: user's base currency)
@@ -38,6 +45,48 @@ import { db } from '@/lib/db';
  *   - date: YYYY-MM-DD (default: today)
  *   - tags: string[]
  */
+
+/**
+ * Traduce el código del SERVICIO al status HTTP y al body v1 canónico.
+ * La respuesta sale YA con los headers de deprecación (la ruta legacy siempre
+ * los lleva, también en los errores).
+ */
+function legacyErrorResponse(code: LegacyTransactionErrorCode, msg: string): NextResponse {
+  switch (code) {
+    case 'invalid_payload':
+      return withLegacyDeprecation(
+        NextResponse.json(
+          { success: false, error: 'invalid_payload', message: msg },
+          { status: 400 }
+        ),
+        LEGACY_SUCCESSOR.transactions
+      );
+    case 'invalid_amount':
+      return withLegacyDeprecation(
+        NextResponse.json(
+          { success: false, error: 'invalid_amount', message: msg },
+          { status: 400 }
+        ),
+        LEGACY_SUCCESSOR.transactions
+      );
+    case 'invalid_transaction':
+      return withLegacyDeprecation(
+        NextResponse.json(
+          { success: false, error: 'invalid_transaction', message: msg },
+          { status: 400 }
+        ),
+        LEGACY_SUCCESSOR.transactions
+      );
+    case 'internal_error':
+      return withLegacyDeprecation(
+        NextResponse.json(
+          { success: false, error: 'internal_error', message: msg },
+          { status: 500 }
+        ),
+        LEGACY_SUCCESSOR.transactions
+      );
+  }
+}
 
 export async function GET(req: Request) {
   const auth = await authenticateV1Request(req);
@@ -54,6 +103,7 @@ export async function GET(req: Request) {
     );
   }
 
+  // 1. Parse query (transporte)
   const { searchParams } = new URL(req.url);
   const limit = Math.min(parseInt(searchParams.get('limit') || '50'), 500);
   const type = searchParams.get('type');
@@ -62,46 +112,23 @@ export async function GET(req: Request) {
   const toDate = searchParams.get('toDate');
   const search = searchParams.get('search');
 
-  const where: Prisma.TransactionWhereInput = { userId: user.userId };
-  if (type) where.type = type;
-  if (categoryId) where.categoryId = categoryId;
-  if (fromDate || toDate) {
-    where.occurredOn = {};
-    if (fromDate) where.occurredOn.gte = new Date(fromDate + 'T12:00:00');
-    if (toDate) where.occurredOn.lte = new Date(toDate + 'T23:59:59');
-  }
-  if (search) where.description = { contains: search };
-
-  const transactions = await db.transaction.findMany({
-    where,
-    include: {
-      category: { select: { id: true, name: true, nameEs: true, icon: true, color: true } },
-    },
-    orderBy: { occurredOn: 'desc' },
-    take: limit,
+  // 2. Servicio (scoping por userId + filtros legacy)
+  const result = await listTransactionsForUser(user.userId, {
+    mode: 'legacy',
+    limit,
+    type,
+    categoryId,
+    fromDate,
+    toDate,
+    search,
   });
 
+  // 3. Shape intacto
   return withLegacyDeprecation(
     NextResponse.json({
       success: true,
-      count: transactions.length,
-      transactions: transactions.map(tx => ({
-        id: tx.id,
-        type: tx.type,
-        amount: tx.amount,
-        currency: tx.currency,
-        description: tx.description,
-        date: tx.occurredOn.toISOString().split('T')[0],
-        categoryId: tx.categoryId,
-        category: tx.category ? {
-          name: tx.category.name,
-          nameEs: tx.category.nameEs,
-          icon: tx.category.icon,
-          color: tx.category.color,
-        } : null,
-        tags: tx.tags ? tx.tags.split(',') : [],
-        importSource: tx.importSource,
-      })),
+      count: result.transactions.length,
+      transactions: result.transactions,
     }),
     LEGACY_SUCCESSOR.transactions
   );
@@ -145,129 +172,24 @@ export async function POST(req: Request) {
     );
   }
 
-  const {
-    type,
-    amount,
-    currency,
-    fromAccountId,
-    toAccountId,
-    categoryId,
-    description,
-    date,
-    tags,
-  } = body as {
-    type?: string;
-    amount?: number | string;
-    currency?: string;
-    fromAccountId?: string;
-    toAccountId?: string;
-    categoryId?: string;
-    description?: string;
-    date?: string;
-    tags?: string[] | string;
-  };
-
-  // `amount = 0` NO es "ausente": cae en la validación de `invalid_amount`.
-  if (!type || amount === undefined || amount === null || !fromAccountId) {
-    return withLegacyDeprecation(
-      NextResponse.json(
-        { success: false, error: 'invalid_payload', message: 'type, amount and fromAccountId are required' },
-        { status: 400 }
-      ),
-      LEGACY_SUCCESSOR.transactions
-    );
+  // 1. Servicio (incluye el GUARD DE DOBLE ENTRADA y la escritura).
+  const result = await recordRawTransactionForUser(user.userId, body as RawTransactionPayload);
+  if (!result.ok) {
+    return legacyErrorResponse(result.code, result.message);
   }
 
-  if (Number(amount) <= 0) {
-    return withLegacyDeprecation(
-      NextResponse.json(
-        { success: false, error: 'invalid_amount', message: 'amount must be positive' },
-        { status: 400 }
-      ),
-      LEGACY_SUCCESSOR.transactions
-    );
-  }
-
-  // Get user's base currency if not specified
-  const userRecord = await db.user.findUnique({
-    where: { id: user.userId },
-    select: { baseCurrency: true },
-  });
-
-  // Parse date safely (timezone-safe)
-  const dateStr = date || new Date().toISOString().split('T')[0];
-  const occurredOn = dateStr.includes('T')
-    ? new Date(dateStr)
-    : new Date(dateStr + 'T12:00:00');
-
-  const category = categoryId ?? null;
-  const virtualAccountId = category ? `x_${category}` : null;
-  const resolvedToAccountId =
-    toAccountId ||
-    (type === 'expense' && virtualAccountId ? virtualAccountId : fromAccountId);
-
-  // GUARD DE DOBLE ENTRADA (Fase 0) — la REGLA vive en el servicio puro
-  // `src/lib/services/double-entry.ts`; aquí solo se resuelven las
-  // cuentas de entrada (virtualAccountId / resolvedToAccountId).
-  const doubleEntryViolation = validateDoubleEntry({
-    type,
-    categoryId,
-    fromAccountId,
-    toAccountId,
-    resolvedToAccountId,
-  });
-  if (doubleEntryViolation) {
-    return withLegacyDeprecation(
-      NextResponse.json(
-        { success: false, ...doubleEntryViolation },
-        { status: 400 }
-      ),
-      LEGACY_SUCCESSOR.transactions
-    );
-  }
-
-  try {
-    const transaction = await db.transaction.create({
-      data: {
-        userId: user.userId,
-        type,
-        amount: Number(amount),
-        currency: currency || userRecord?.baseCurrency || 'USD',
-        fromAccountId,
-        toAccountId: resolvedToAccountId,
-        categoryId: category || null,
-        description: description || '',
-        occurredOn,
-        tags: Array.isArray(tags) ? tags.join(',') : (typeof tags === 'string' ? tags : ''),
-        importSource: 'api',
-      },
-      include: { category: true },
-    });
-
-    return withLegacyDeprecation(
-      NextResponse.json({
-        success: true,
-        id: transaction.id,
-        type: transaction.type,
-        amount: transaction.amount,
-        currency: transaction.currency,
-        description: transaction.description,
-        date: transaction.occurredOn.toISOString().split('T')[0],
-        category: transaction.category ? {
-          name: transaction.category.name,
-          nameEs: transaction.category.nameEs,
-          icon: transaction.category.icon,
-        } : null,
-      }),
-      LEGACY_SUCCESSOR.transactions
-    );
-  } catch {
-    return withLegacyDeprecation(
-      NextResponse.json(
-        { success: false, error: 'internal_error', message: 'Could not create the transaction' },
-        { status: 500 }
-      ),
-      LEGACY_SUCCESSOR.transactions
-    );
-  }
+  // 2. Shape intacto
+  return withLegacyDeprecation(
+    NextResponse.json({
+      success: true,
+      id: result.id,
+      type: result.type,
+      amount: result.amount,
+      currency: result.currency,
+      description: result.description,
+      date: result.date,
+      category: result.category,
+    }),
+    LEGACY_SUCCESSOR.transactions
+  );
 }

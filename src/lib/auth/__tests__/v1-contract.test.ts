@@ -330,6 +330,18 @@ describe('API v1 — escaneo estático de las rutas', () => {
     expect(routeFiles.map((f) => f.replace(V1_ROOT, '').replace(/\\/g, '/'))).toContain('/summary/route.ts');
   });
 
+  it('existen los 4 sucesores v1 de la Fase 1 (net-worth, budget-progress, alerts, categories)', () => {
+    const rel = routeFiles.map((f) => f.replace(V1_ROOT, '').replace(/\\/g, '/'));
+    expect(rel).toEqual(
+      expect.arrayContaining([
+        '/net-worth/route.ts',
+        '/budget-progress/route.ts',
+        '/alerts/route.ts',
+        '/categories/route.ts',
+      ])
+    );
+  });
+
   it('encuentra la capa de servicios que alimenta las rutas v1', () => {
     expect(serviceFiles.length).toBeGreaterThan(0);
     expect(serviceFiles.map((f) => f.replace(SERVICES_ROOT, '').replace(/\\/g, '/'))).toContain(

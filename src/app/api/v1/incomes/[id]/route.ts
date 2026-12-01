@@ -3,12 +3,46 @@
  * DELETE /api/v1/incomes/:id — delete an income
  *
  * Same auth + shape as /api/v1/expenses/:id, but operates on type='income'.
+ *
+ * ADAPTADOR DELGADO (Fase 1 — SDD §5 convención 12): las reglas viven en
+ * `src/lib/services/transactions-service.ts`. El CONTRATO v1 queda CONGELADO.
  */
 
 import { NextResponse } from 'next/server';
-import { db, ensureDb } from '@/lib/db';
+import { ensureDb } from '@/lib/db';
 import { authenticateV1Request, hasPermission } from '@/lib/auth/v1-api';
-import { resolveCategoryByName, resolveAccountFromPayload } from '@/lib/finzen/v1-helpers';
+import {
+  deleteApiTransactionForUser,
+  updateIncomeForUser,
+  type ApiTransactionErrorCode,
+} from '@/lib/services/transactions-service';
+
+/** Traduce el código del SERVICIO al status HTTP y al body v1 canónico. */
+function transactionErrorResponse(code: ApiTransactionErrorCode, msg: string): NextResponse {
+  switch (code) {
+    case 'not_found':
+      return NextResponse.json({ success: false, error: 'not_found', message: msg }, { status: 404 });
+    case 'invalid_amount':
+      return NextResponse.json(
+        { success: false, error: 'invalid_amount', message: msg },
+        { status: 422 }
+      );
+    case 'invalid_currency':
+      return NextResponse.json(
+        { success: false, error: 'invalid_currency', message: msg },
+        { status: 422 }
+      );
+    case 'invalid_date':
+      return NextResponse.json({ success: false, error: 'invalid_date', message: msg }, { status: 422 });
+    case 'account_not_found':
+      return NextResponse.json(
+        { success: false, error: 'account_not_found', message: msg },
+        { status: 422 }
+      );
+    case 'no_account':
+      return NextResponse.json({ success: false, error: 'no_account', message: msg }, { status: 422 });
+  }
+}
 
 // ─────────────────────────────────────────────────────────────
 // PATCH — update an income
@@ -31,19 +65,8 @@ export async function PATCH(
     );
   }
 
-  const { id } = await params;
-  const existing = await db.transaction.findFirst({
-    where: { id, userId: user.userId, type: 'income' },
-    include: { category: true },
-  });
-  if (!existing) {
-    return NextResponse.json(
-      { success: false, error: 'not_found', message: 'Income not found or not owned by your user' },
-      { status: 404 }
-    );
-  }
-
-  let body: any;
+  // 1. Parse body (transporte)
+  let body: unknown;
   try {
     body = await req.json();
   } catch {
@@ -53,97 +76,20 @@ export async function PATCH(
     );
   }
 
-  const { amount, currency, category, merchant, description, date, account_id, accountId, account } = body || {};
-  const data: any = {};
+  const payload = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>;
 
-  if (amount !== undefined) {
-    const numAmount = Number(amount);
-    if (Number.isNaN(numAmount) || numAmount <= 0) {
-      return NextResponse.json(
-        { success: false, error: 'invalid_amount', message: 'amount must be a positive number' },
-        { status: 422 }
-      );
-    }
-    data.amount = numAmount;
+  // 2. Servicio (ownership + reglas de los campos)
+  const { id } = await params;
+  const result = await updateIncomeForUser(user.userId, id, payload);
+  if (!result.ok) {
+    return transactionErrorResponse(result.code, result.message);
   }
 
-  if (currency !== undefined) {
-    if (typeof currency !== 'string' || !['DOP', 'USD'].includes(currency.toUpperCase())) {
-      return NextResponse.json(
-        { success: false, error: 'invalid_currency', message: 'currency must be "DOP" or "USD"' },
-        { status: 422 }
-      );
-    }
-    data.currency = currency.toUpperCase();
-  }
-
-  if (merchant !== undefined || description !== undefined) {
-    const merchantStr = (merchant !== undefined ? String(merchant).trim() : (existing.description?.split(' · ')[0] || ''));
-    const descStr = (description !== undefined ? String(description).trim() : (existing.description?.split(' · ')[1] || ''));
-    data.description = [merchantStr, descStr].filter(Boolean).join(' · ') || merchantStr || descStr || 'External income';
-  }
-
-  if (date !== undefined) {
-    const d = new Date(typeof date === 'string' && !date.includes('T') ? `${date}T12:00:00` : date);
-    if (Number.isNaN(d.getTime())) {
-      return NextResponse.json(
-        { success: false, error: 'invalid_date', message: 'date must be an ISO date string (YYYY-MM-DD)' },
-        { status: 422 }
-      );
-    }
-    data.occurredOn = d;
-  }
-
-  if (category !== undefined) {
-    const cat = await resolveCategoryByName(user.userId, category, 'income');
-    data.categoryId = cat.id;
-    // For income, the virtual side is `fromAccountId`
-    data.fromAccountId = cat.id ? `x_${cat.id}` : 'x_undefined';
-  }
-
-  if (account_id !== undefined || accountId !== undefined || account !== undefined) {
-    const { account: resolvedAcc, source } = await resolveAccountFromPayload(user.userId, {
-      account_id,
-      accountId,
-      account,
-    });
-    if (!resolvedAcc) {
-      const field = (account_id && 'account_id') || (accountId && 'accountId') || 'account';
-      return NextResponse.json(
-        {
-          success: false,
-          error: 'account_not_found',
-          message: `The "${field}" you provided doesn't exist or doesn't belong to your user.`,
-        },
-        { status: 422 }
-      );
-    }
-    // For income, the real account is `toAccountId`
-    data.toAccountId = resolvedAcc.id;
-  }
-
-  const updated = await db.transaction.update({
-    where: { id: existing.id },
-    data,
-    include: { category: true },
-  });
-
-  const acc = updated.toAccountId && !updated.toAccountId.startsWith('x_')
-    ? await db.account.findFirst({ where: { id: updated.toAccountId }, select: { id: true, name: true, currency: true } })
-    : null;
-
+  // 3. Shape actualizado (intacto)
   return NextResponse.json({
     success: true,
-    id: updated.id,
-    income: {
-      id: updated.id,
-      amount: updated.amount,
-      currency: updated.currency,
-      category: updated.category?.nameEs || updated.category?.name || null,
-      description: updated.description,
-      date: updated.occurredOn.toISOString().split('T')[0],
-      account: acc ? { id: acc.id, name: acc.name, currency: acc.currency } : null,
-    },
+    id: result.id,
+    income: result.transaction,
   });
 }
 
@@ -168,23 +114,17 @@ export async function DELETE(
     );
   }
 
+  // 1. Servicio (ownership + borrado físico)
   const { id } = await params;
-  const existing = await db.transaction.findFirst({
-    where: { id, userId: user.userId, type: 'income' },
-    select: { id: true },
-  });
-  if (!existing) {
-    return NextResponse.json(
-      { success: false, error: 'not_found', message: 'Income not found or not owned by your user' },
-      { status: 404 }
-    );
+  const result = await deleteApiTransactionForUser(user.userId, id, 'income');
+  if (!result.ok) {
+    return transactionErrorResponse(result.code, result.message);
   }
 
-  await db.transaction.delete({ where: { id: existing.id } });
-
+  // 2. Confirmación
   return NextResponse.json({
     success: true,
-    id: existing.id,
+    id: result.id,
     deleted: true,
   });
 }

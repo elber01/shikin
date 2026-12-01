@@ -80,6 +80,37 @@ function resolveColor(
   return normalizeCategoryColor(incoming);
 }
 
+/** Opciones del listado de categorías. */
+export interface ListCategoriesOptions {
+  /**
+   * `true` → categorías propias del usuario **y** las de sistema
+   * (`userId: null`). `false` (por defecto) → solo las propias.
+   */
+  includeSystem?: boolean;
+}
+
+/**
+ * Lista las categorías de un usuario (ordenadas por `sortOrder`).
+ *
+ * - La ruta interna `/api/categories` usa `includeSystem: true` (el store
+ *   necesita las de sistema para pintar los selects).
+ * - La API v1 `/api/v1/categories` y la legacy `/api/agent/categories` usan
+ *   `includeSystem: false`: `resolve_category` solo resuelve las PROPIAS.
+ */
+export async function listCategoriesForUser(
+  userId: string,
+  options: ListCategoriesOptions = {}
+): Promise<Category[]> {
+  const where = options.includeSystem
+    ? { OR: [{ userId }, { userId: null }] }
+    : { userId };
+
+  return db.category.findMany({
+    where,
+    orderBy: { sortOrder: 'asc' },
+  });
+}
+
 /**
  * Creates a category owned by `userId`.
  * The color is normalized to a token key (absent → `cat-12`).

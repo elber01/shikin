@@ -5,6 +5,7 @@ import {
   computeNetWorth,
   computeNetWorthHistory,
   computeTotalAssets,
+  computeTotalEquity,
   computeTotalLiabilities,
 } from '@/lib/finzen/finance';
 
@@ -131,6 +132,55 @@ describe('computeNetWorth', () => {
 
   it('convierte a la moneda base', () => {
     expect(computeNetWorth([account('asset', 60.5, 'DOP')], 'USD')).toBeCloseTo(1, 10);
+  });
+});
+
+describe('computeTotalEquity (Fase 1)', () => {
+  const account = (accountType: string, currentBalance: number, currency = 'USD') => ({
+    accountType,
+    currentBalance,
+    currency,
+  });
+
+  it('suma SOLO las cuentas `equity`', () => {
+    expect(
+      computeTotalEquity(
+        [
+          account('asset', 1000),
+          account('equity', 250),
+          account('equity', 100),
+          account('liability', 300),
+        ],
+        'USD'
+      )
+    ).toBe(350);
+  });
+
+  it('las cuentas virtuales income/expense NO cuentan', () => {
+    expect(
+      computeTotalEquity(
+        [account('income', 9999), account('expense', 9999)],
+        'USD'
+      )
+    ).toBe(0);
+  });
+
+  it('convierte a la moneda base', () => {
+    expect(computeTotalEquity([account('equity', 60.5, 'DOP')], 'USD')).toBeCloseTo(1, 10);
+  });
+
+  it('el patrimonio = activos + patrimonio − pasivos', () => {
+    const accounts = [
+      account('asset', 1000),
+      account('investment', 500),
+      account('equity', 250),
+      account('liability', 300),
+    ];
+    expect(
+      computeTotalAssets(accounts, 'USD') +
+        computeTotalEquity(accounts, 'USD') -
+        computeTotalLiabilities(accounts, 'USD')
+    ).toBe(computeNetWorth(accounts, 'USD'));
   });
 });
 

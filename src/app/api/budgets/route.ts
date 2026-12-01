@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth/auth-options';
 import { db } from '@/lib/db';
+import { listBudgetsForUser } from '@/lib/services/budgets-service';
 
 export async function GET() {
   const session = await getServerSession(authOptions);
@@ -9,11 +10,8 @@ export async function GET() {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const budgets = await db.budget.findMany({
-    where: { userId: session.user.id },
-    include: { items: { include: { category: true } } },
-    orderBy: { createdAt: 'desc' },
-  });
+  // Thin adapter — el listado vive en el servicio.
+  const budgets = await listBudgetsForUser(session.user.id);
 
   return NextResponse.json(budgets);
 }

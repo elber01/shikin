@@ -16,11 +16,10 @@ export const LEGACY_API_SUNSET = 'Sun, 14 Feb 2027 00:00:00 GMT';
 
 /** Sucesores v1 de cada ruta legacy (array vacío = sin sucesor). */
 export const LEGACY_SUCCESSOR: Record<'summary' | 'transactions' | 'accounts' | 'categories', string[]> = {
-  summary: ['/api/v1/summary'],
+  summary: ['/api/v1/summary', '/api/v1/net-worth', '/api/v1/budget-progress', '/api/v1/alerts'],
   transactions: ['/api/v1/expenses', '/api/v1/incomes'],
   accounts: ['/api/v1/accounts'],
-  // No existe sucesor v1 para las categorías (pendiente de Fase 1).
-  categories: [],
+  categories: ['/api/v1/categories'],
 };
 
 /**

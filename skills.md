@@ -28,38 +28,56 @@
 
 ### `get_net_worth`
 - **Descripción:** Calcula el patrimonio neto real del usuario.
-- **Ubicación Backend:** `computeNetWorth()` en `src/lib/finzen/finance.ts` (`:14`; junto a `computeTotalAssets` `:39` y `computeTotalLiabilities` `:52`).
+- **Ubicación Backend:** `GET /api/v1/net-worth` + `getNetWorthForUser()` en `src/lib/services/analytics-service.ts` (sobre `computeNetWorth()`/`computeTotalAssets()`/`computeTotalLiabilities()`/`computeTotalEquity()` de `src/lib/finzen/finance.ts`).
 - **Entrada:** `{ userId: string }`
-- **Salida:** `{ netWorth: number, assets: number, liabilities: number }`
-- **Notas de implementación:** las funciones puras reciben `accounts[]` + `baseCurrency` (cada balance se convierte con `convertAmount`); el scoping por `userId` vive hoy inline en legacy `GET /api/agent/summary` (que retorna `netWorth, totalAssets, totalLiabilities`). El contrato de esta skill (`assets`/`liabilities`) prevalece sobre el naming del legacy al extraer el servicio (Fase 1). Cuentas `income`/`expense` = virtuales → se ignoran. **Fase 0:** la ruta legacy `GET /api/agent/summary` está **deprecada** (rate limit compartido, errores v1, `Sunset: Sun, 14 Feb 2027 00:00:00 GMT`); el servicio con scoping por `userId` es trabajo de Fase 1. Ojo: el legacy **no convierte a `baseCurrency`** y **excluye `equity`** ⇒ sus cifras difieren de `computeNetWorth()` para usuarios multi-moneda; el contrato de la skill prevalece al extraerse el servicio.
-- **Estado MCP:** 🔧 extraer (funciones puras ✅; falta el servicio por `userId`).
-- **Verificación:** test unitario Vitest de las funciones puras (`src/lib/finzen/__tests__/finance.test.ts`, 10-U4) · legacy route en producción.
+- **Salida:** `{ currency: CurrencyCode, netWorth: number, assets: number, equity: number, liabilities: number }` con `netWorth = assets + equity − liabilities` (asset + investment + equity − liability, **convertido a la `baseCurrency` del usuario**).
+- **Notas de implementación:** las funciones puras reciben `accounts[]` + `baseCurrency` (cada balance se convierte con `convertAmount`); el scoping por `userId` vive en `getNetWorthForUser()`. Cuentas `income`/`expense` = virtuales → se ignoran. **Fase 1 (29-nov-2026):** el legacy `GET /api/agent/summary` sigue **deprecado** (rate limit compartido, errores v1, `Sunset: Sun, 14 Feb 2027 00:00:00 GMT`) pero **sus cifras se corrigieron** (convierte a `baseCurrency` e incluye `equity`): su shape de éxito sigue **intacto** y ya anuncia `/api/v1/net-worth` como sucesor.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` (BD temporal) · `src/lib/finzen/__tests__/finance.test.ts` (funciones puras) · `scripts/e2e-phase1-services.js`.
 
 ### `get_financial_summary`
 - **Descripción:** Retorna totales de ingresos, gastos, net y desglose por categorías para un mes.
-- **Ubicación Backend:** `GET /api/v1/summary`.
+- **Ubicación Backend:** `GET /api/v1/summary` + `getV1MonthlySummaryForUser()` en `src/lib/services/analytics-service.ts` (la función **no convierte** a `baseCurrency`; la del legacy, `getMonthlySummaryForUser()`, sí convierte).
 - **Entrada:** `{ month: "YYYY-MM" }`
 - **Salida:** `{ success, month, currency, expenses: { total, count, byCategory: [{ category, total, count }] }, income: { …misma forma que expenses… }, net }`
-- **Notas:** `currency` es la más frecuente entre las transacciones del mes (estadística, NO conversión); `400 invalid_month` si el formato no es `YYYY-MM`.
-- **Estado MCP:** 🔧 extraer.
-- **Verificación:** E2E curl fases 7.5–7.9 en producción ✓.
+- **Notas:** `currency` es la más frecuente entre las transacciones del mes (estadística, NO conversión); `400 invalid_month` si el formato no es `YYYY-MM`. **Fase 1 (29-nov-2026): el contrato queda CONGELADO** — este endpoint **NO** convierte a `baseCurrency` (cambiarlo alteraría todos los números de un contrato público en producción ⇒ exigiría una v2). La cifra convertida vive en `/api/v1/net-worth`, `/api/v1/budget-progress` y `/api/v1/alerts`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** E2E curl fases 7.5–7.9 en producción ✓ · `src/lib/services/__tests__/analytics-service.db.test.ts`.
 
 ### `list_transactions`
 - **Descripción:** Lista transacciones del usuario con filtros opcionales.
-- **Ubicación Backend:** `GET /api/v1/expenses` e `GET /api/v1/incomes` (+ legacy `GET /api/agent/transactions`, **deprecada** en Fase 0; sus filtros legacy no existen en v1).
+- **Ubicación Backend:** `src/lib/services/transactions-service.ts` (`listTransactionsForUser()`) ← `GET /api/v1/expenses` e `GET /api/v1/incomes` (+ legacy `GET /api/agent/transactions`, **deprecada** en Fase 0; sus filtros legacy no existen en v1).
 - **Entrada:** `{ limit?: number (def 50, máx 200), month?: "YYYY-MM" }` — el legacy añade `type`, `categoryId`, `fromDate`, `toDate`, `search`.
 - **Salida:** `{ success, count, expenses|incomes: [{ id, amount, currency, category, description, date, account }] }`
-- **Estado MCP:** 🔧 extraer (unificar v1 + legacy en un solo servicio).
-- **Verificación:** E2E curl fases 7.5–7.9 ✓ · el filtrado equivalente en la UI (`src/lib/finzen/transaction-filters.ts`) está cubierto por `src/lib/finzen/__tests__/transaction-filters.test.ts` (10-U4).
+- **Estado MCP:** ✅ lista (v1 + legacy unificados en un solo servicio; el contrato v1 queda congelado).
+- **Verificación:** E2E curl fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts` · el filtrado equivalente en la UI (`src/lib/finzen/transaction-filters.ts`) está cubierto por `src/lib/finzen/__tests__/transaction-filters.test.ts` (10-U4).
 
-### `budget_progress` y `alerts`
-- **Descripción:** Progreso por categoría contra el presupuesto y alertas derivadas.
-- **Ubicación Backend:** server-side en legacy `GET /api/agent/summary` (**deprecada** en Fase 0); motor cliente en `src/hooks/use-alerts.ts:21` (umbrales de presupuesto, spikes, forecast). La unificación de ambos (5 reglas de alerta en el motor cliente vs 2 en el legacy, con shapes distintos) es trabajo de **Fase 1**.
-- **Entrada:** `{ month?: "YYYY-MM" (def mes actual) }`
-- **Salida:** `budgetProgress: [{ category, categoryEs, icon, planned, spent, remaining, pct, threshold }]` · `alerts: [{ severity: "critical"|"warning", message }]`
-- **Notas:** alertas: categoría ≥ 100% (critical), ≥ threshold (warning), savings ratio < 10% (warning).
-- **Estado MCP:** 🔧 extraer (unificar motor cliente + versión server).
-- **Verificación:** manual UI + respuesta del legacy route.
+### `budget_progress`
+- **Descripción:** Progreso por categoría contra el presupuesto (gastado vs planificado) en un periodo.
+- **Ubicación Backend:** `GET /api/v1/budget-progress` + `getBudgetProgressForUser()` en `src/lib/services/analytics-service.ts`.
+- **Entrada:** `{ userId: string, month?: "YYYY-MM" }` — **sin** `month`: el periodo es el **propio del presupuesto** (`startDate`…`endDate`, `budgetPeriodRange`); **con** `month` válido: el mes natural; `month` inválido → `400 invalid_month`.
+- **Salida:** `{ success, currency, period: { from, to, scope }, count, budgetProgress: [{ category, categoryEs, icon, planned, spent, remaining, pct, threshold }] }` — `spent` convertido a `baseCurrency`; `planned` se devuelve **tal cual** (el modelo `BudgetItem` no tiene moneda).
+- **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`).
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` · `scripts/e2e-phase1-services.js` · paridad con la UI (`budgets-view.tsx` usa el mismo `budgetPeriodRange`).
+
+### `alerts`
+- **Descripción:** Alertas financieras derivadas del presupuesto, el gasto, el ahorro, el flujo de caja y las transacciones inusuales.
+- **Ubicación Backend:** `GET /api/v1/alerts` + motor **puro** `src/lib/finzen/alerts.ts` (`computeAlerts()`) + `src/lib/services/alerts-service.ts` (`getAlertsForUser()`).
+- **Entrada:** `{ userId: string, month?: "YYYY-MM" }` (mes de referencia; default = mes actual; inválido → `400 invalid_month`).
+- **Salida:** `{ success, month, currency, count, alerts: [{ id, type, severity, titleEs, titleEn, messageEs, messageEn, data }] }` — `type ∈ budget_threshold|expense_spike|savings_suggestion|cash_flow_forecast|unusual_transaction`; `severity ∈ info|warning|critical`.
+- **Notas:** **5 reglas, una sola implementación** (el cliente `src/hooks/use-alerts.ts` y el servidor consumen el mismo motor puro). El shape canónico `Alert` incluye `data` (datos estructurados de la regla); el hook del cliente también lo expone, pero ningún componente lo lee ⇒ **cambio visible en el Dashboard = 0**. La política de periodo del presupuesto es un **parámetro** (`budgetScope`): `reference_month` (comportamiento visible actual del cliente) o `budget_period` (`budgetPeriodRange`, usado por los sucesores v1). El legacy `GET /api/agent/summary` **proyecta** este resultado a su shape histórico `{ severity, message }` (2 tipos) **sin cambiarlo**.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `src/lib/finzen/__tests__/alerts.test.ts` (paridad exacta con el motor actual) · `src/lib/services/__tests__/alerts-service.db.test.ts` (paridad servidor ↔ motor) · `scripts/e2e-phase1-services.js`.
+
+### `list_categories`
+- **Descripción:** Lista las clasificaciones del usuario para que el agente sepa qué categorías existen antes de registrar un gasto o un ingreso.
+- **Ubicación Backend:** `GET /api/v1/categories` + `listCategoriesForUser()` en `src/lib/services/categories-service.ts`.
+- **Entrada:** `{ userId: string }`
+- **Salida:** `{ success, count, categories: [{ id, name, nameEs, nameEn, icon, color, direction, isSystem }] }`
+- **Notas:** `color` es una **clave de token** `cat-N` (nunca HEX — `AGENTS.md` §5). Se listan **solo las categorías propias del usuario**: las de sistema (`userId: null`) no se listan porque `resolve_category` solo resuelve las propias.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `src/lib/services/__tests__/v1-endpoints.db.test.ts` · `scripts/e2e-phase1-services.js`.
 
 ## 2. Registro y Transacciones
 
@@ -70,7 +88,7 @@
 - **Salida:** `201 { success, id, expense: { id, amount, currency, category, merchant, description, date, account: { id, name, currency }, account_source } }`
 - **Notas de implementación:** la API acepta además `merchant`, `date` (ISO, def hoy) y alias `accountId`/`account` (nombre). Categoría por fuzzy matching (ver `resolve_category`); cuenta con prioridad `account_id` y **sin fallback silencioso** si la explícita no existe. Asiento double-entry: `fromAccountId` real → `toAccountId = x_<categoryId>`; `tags/importSource = 'api_v1'`.
 - **Errores:** `401 missing_api_key|invalid_api_key` · `403 forbidden` · `422 invalid_json|invalid_amount|invalid_date|account_not_found|no_account` · `429 rate_limited` — siempre `{ success: false, error: snake_case }`.
-- **Estado MCP:** 🔧 extraer.
+- **Estado MCP:** ✅ lista (`recordExpenseForUser()` en `src/lib/services/transactions-service.ts`).
 - **Verificación:** batería E2E curl fases 7.5–7.9 (12+10 tests en producción ✓).
 
 ### `record_income`
@@ -79,7 +97,7 @@
 - **Entrada:** igual que `record_expense`.
 - **Salida:** `201 { success, id, income: { …misma forma que expense… } }`
 - **Notas:** asiento espejo del gasto: `fromAccountId = x_<categoryId>` → `toAccountId` real; `direction: 'income'` en la autocreación de categoría.
-- **Estado MCP:** 🔧 extraer.
+- **Estado MCP:** ✅ lista (`recordIncomeForUser()` en `src/lib/services/transactions-service.ts`).
 - **Verificación:** E2E curl fase 7.9 en producción ✓.
 
 ### Cuentas (CRUD v1 — 8.2)
@@ -91,7 +109,7 @@
 - **Salida:** `201 { success: true, account: { id, name, accountType, subType, currency, currentBalance, institution, lastFour } }`
 - **Errores:** `401 missing_api_key|invalid_api_key` · `403 forbidden` · `422 invalid_json|invalid_name|invalid_account_type|invalid_sub_type|invalid_currency|invalid_balance|invalid_last_four|invalid_institution` · `429 rate_limited`.
 - **Notas:** NO crea cuentas virtuales `income`/`expense` (esas nacen de las categorías); no hay dedup por nombre (el schema no es unique).
-- **Estado MCP:** 🔧 extraer (servicio ya separado).
+- **Estado MCP:** ✅ lista (`createAccountForUser()` en `src/lib/services/accounts-service.ts`).
 - **Verificación:** `scripts/e2e-accounts-v1.js` (dev y prod).
 
 `update_account`
@@ -101,7 +119,7 @@
 - **Salida:** `200 { success: true, account: { …misma forma que create… } }`
 - **Errores:** `401|403` · `404 not_found` · `422 invalid_json|invalid_name|invalid_balance|invalid_sub_type|invalid_last_four|invalid_institution|field_not_editable` (`currency`/`accountType` bloqueados para no romper la semántica del net worth).
 - **Notas:** ajuste DIRECTO de saldo — jamás recalcula desde transacciones.
-- **Estado MCP:** 🔧 extraer.
+- **Estado MCP:** ✅ lista (`updateAccountForUser()` en `src/lib/services/accounts-service.ts`).
 - **Verificación:** `scripts/e2e-accounts-v1.js`.
 
 `delete_account`
@@ -110,7 +128,7 @@
 - **Entrada:** `{ userId, id }` (el id viaja en la URL).
 - **Salida:** `200 { success: true, id, deleted: true }` · si tiene transacciones → `409 { success: false, error: "account_has_transactions", transactionCount }` (sugerir al agente: PATCH del saldo a 0 en lugar de borrar).
 - **Notas:** cierra la deuda SDD §7.7 (DELETE dejaba transacciones huérfanas).
-- **Estado MCP:** 🔧 extraer.
+- **Estado MCP:** ✅ lista (`deleteAccountForUser()` en `src/lib/services/accounts-service.ts`).
 - **Verificación:** `scripts/e2e-accounts-v1.js` (caso 409 incluido).
 
 ### Partidas de presupuesto (10-U0)
@@ -129,17 +147,17 @@ cuando se expongan como tools.
 - **Verificación:** manual en la UI (Presupuestos → añadir partida a un presupuesto existente → recargar → persiste) + harness.
 
 `update_budget_item`
-- **Ubicación Backend:** `PATCH /api/budgets/[budgetId]/items/[itemId]`.
+- **Ubicación Backend:** `PATCH /api/budgets/[budgetId]/items/[itemId]` + `updateBudgetItemForUser()` en `src/lib/services/budgets-service.ts` (Fase 1).
 - **Entrada:** `{ plannedAmount?: number, alertThresholdPct?: number (1..100) }` — ausente = no tocar.
 - **Salida:** `200 { …partida… }` · `404 not_found` · `401 unauthorized`.
-- **Estado MCP:** 🔧 extraer.
-- **Verificación:** manual en la UI + harness.
+- **Estado MCP:** 🔧 extraer (servicio ya separado: `updateBudgetItemForUser()`; falta exponerla como tool).
+- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (ownership → `not_found`; `plannedAmount` inválido → `invalid_amount`, 0 escrituras) + harness.
 
 `delete_budget_item`
-- **Ubicación Backend:** `DELETE /api/budgets/[budgetId]/items/[itemId]`.
+- **Ubicación Backend:** `DELETE /api/budgets/[budgetId]/items/[itemId]` + `deleteBudgetItemForUser()` en `src/lib/services/budgets-service.ts` (Fase 1).
 - **Salida:** `200 { success: true }` · `404 not_found` · `401 unauthorized`.
 - **Notas:** la partida se borra; las transacciones de la categoría **no** se tocan (la categoría es un eje de clasificación, no un asiento).
-- **Estado MCP:** 🔧 extraer.
+- **Estado MCP:** 🔧 extraer (servicio ya separado: `deleteBudgetItemForUser()`; falta exponerla como tool).
 - **Verificación:** manual en la UI + harness.
 
 ## 3. Resolución y Helpers
@@ -198,7 +216,7 @@ cuando se expongan como tools.
 | `parse_receipt` | `src/lib/finzen/ocr.ts` (`runOCR:25`, `parseReceiptText:30`, `scanReceipt:43`) + `ocr-flow.tsx` | `File` (imagen) → `{ merchant?, date?, total?, currency?, rawText, confidence }` | 🔄 migrar a servidor (tesseract.js hoy en navegador, `spa+eng`) |
 | `import_csv` | `src/components/finzen/import-view.tsx` (`parseCSVLine:19`) → `POST /api/restore` | CSV de banco → bulk idempotente `{ restoredAccounts, restoredTransactions }` | 🔄 migrar a servidor (parsing hoy con `FileReader` en cliente) |
 | `import_bank_statement` | `src/lib/finzen/ofx.ts` (`parseOfxStatement`) + `src/lib/finzen/bank-presets.ts` (presets BPD/Banreservas/BHD/APAP/genérico + `parseBankAmount`) + `bank-import-flow.tsx` | Estado de cuenta CSV u OFX/QFX → `{ transactions: [{ date, amount, description, type, fitid? }] }` → wizard con preview, dedup `date\|amount\|desc\|account` y commit con `importSource: 'bank'` | 🔄 migrar a servidor (parsing hoy en cliente) |
-| `backup_restore` | `POST /api/restore` | `{ transactions, accounts }` → salta IDs existentes, preserva IDs, fuerza `userId` de sesión | 🔧 extraer |
+| `backup_restore` | `POST /api/restore` + `restoreForUser()` en `src/lib/services/restore-service.ts` (Fase 1) | `{ transactions, accounts }` → salta IDs existentes, preserva IDs, fuerza `userId` de sesión | 🔧 extraer (servicio ya separado; falta exponerla como tool) |
 
 ## 5. Operación (`scripts/`, ESM + Bun)
 
@@ -222,7 +240,9 @@ cuando se expongan como tools.
 | `shared_rate_limit` | `src/lib/services/rate-limit.ts` (contratos + `createRateLimiter` + store en memoria) + `src/lib/services/rate-limit-store.ts` (store compartido Turso). Todo endpoint autenticado por API key debe llamar a `authenticateV1Request` (v1) o usar el mismo *scope* `key:<sha256>`; **nunca** crear un `Map` en memoria como autoridad (solo como *fallback* degradado). Verificación: `bun run verify` + test de burst 429 (`scripts/e2e-rate-limit-v1.js`). |
 | `deprecate_endpoint` | `src/lib/http/deprecation.ts`: `withLegacyDeprecation(res, successor)` añade `Deprecation: true` + `Sunset` + `Link … rel="successor-version"`; los errores se normalizan al shape `{ success:false, error:<snake_case>, message }` **sin tocar el shape de éxito**; la fecha de `Sunset` es una constante compartida y el test de contrato verifica que coincide literalmente con `SDD.md` (anti-drift). |
 | `add_endpoint_interno` | `getServerSession(authOptions)` + early return 401 sin `session.user.id` |
-| `add_endpoint_v1` | `authenticateV1Request` (`src/lib/auth/v1-api.ts`) + errores `{ success: false, error: snake_case }` |
+| `add_endpoint_v1` | `authenticateV1Request` (`src/lib/auth/v1-api.ts`) + errores `{ success: false, error: snake_case }`. Los query params **inválidos se rechazan** con `400 <código_snake>` (`invalid_month` para `YYYY-MM`), nunca se ignoran en silencio; los errores usan **solo** códigos ya presentes en el set del contrato v1 (`invalid_month`, `not_found`, `forbidden`) para no romper el lock de `v1-contract.test.ts`; todo endpoint v1 nuevo **anuncia** su auth, su rate limit (cubeto `key:<sha256>` compartido) y su skill en `skills.md` antes de codificarse. |
+| `service_layer` | Al añadir lógica de negocio a `src/app/api/**`: (1) si necesita BD → función en `src/lib/services/` con `userId` explícito y retorno `{ ok: true, … } | { ok: false, code: <snake_case>, message }`; (2) si es una regla compartida cliente↔servidor → módulo **puro** (cero React/Next/Prisma) en `src/lib/finzen/`; (3) el route handler queda como adaptador delgado (auth → permiso → parseo → servicio → status/body) y **no** contiene reglas; (4) toda extracción es **preservadora de comportamiento** salvo corrección documentada en `SDD.md` §2; (5) el `code` de error siempre snake_case y el body v1 siempre `{ success: false, error, message }`. |
+| `shared_alerts_engine` | `src/lib/finzen/alerts.ts` es el **único** motor de las 5 reglas (cliente `src/hooks/use-alerts.ts`, servidor `src/lib/services/alerts-service.ts`). Al añadir o cambiar una regla: (1) edita **solo** el motor; (2) actualiza el shape canónico `Alert` + `AlertData`; (3) si la regla debe aparecer en la legacy, añade su proyección a `toLegacyAlerts()` **sin** cambiar el shape `{ severity, message }`; (4) los ids/títulos/mensajes del cliente son **contrato visible**: no se cambian sin actualizar `alerts.test.ts`; (5) `budgetScope` declara la política de periodo (`reference_month` = comportamiento actual del cliente; `budget_period` = `budgetPeriodRange`, usado por los sucesores v1). |
 | `db_schema_change` | Editar `schema.prisma` → `bun run db:generate` → `bun run db:push` → sincronizar interfaces del store (frontera de tipos) |
 | `verify_quality` | `bun run verify` — **lint + typecheck + test + build** (barrera mínima obligatoria); `bun run test` para iterar rápido |
 | `transaction_drilldown` | `src/lib/finzen/transaction-filters.ts` (parse/serialize puros de los filtros) + `src/lib/finzen/view-href.ts` (`buildViewHref`) + `src/hooks/use-transaction-filters.ts` + `src/hooks/use-view-navigation.ts` (`navigate(view, { filters })`): todo drill-down va a `?view=transactions` con filtros en la URL (`category`, `account`, `type`, `from`, `to`, `q`); la **URL es la fuente de verdad**; los parámetros inválidos se descartan (patrón `parseViewKey`); nunca llamar `setActiveView` desde un componente; la affordance es siempre un `<button type="button">` con `aria-label` i18n. Verificación: `bun run verify` + abrir `/?view=transactions&category=<id>&from=YYYY-MM-DD&to=YYYY-MM-DD`. |
