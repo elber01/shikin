@@ -7543,10 +7543,10 @@ gestor in-app. La Fase 2 **queda sin commitear** hasta que Edwin lo pida.
 **Task ID:** 11-A3
 **Agent:** Coordinador → Planificador → Implementador → Revisor (1 revisión + 1 tanda de avisos)
 **Owner:** Edwin (aprobación: "Sí, aprobar tal cual" + 7 decisiones de criterio, 02-dic-2026)
-**Status:** ✅ Cerrado — revisor **APRUEBA** (0 bloqueantes; los **6 avisos** se resolvieron antes de cerrar) · `bun run verify` **exit 0** · **463 tests / 37 ficheros** · E2E MCP **24/24** · regresión v1 **50/50** · **sin commit** (pendiente de Edwin)
+**Status:** ✅ Cerrado — revisor **APRUEBA** (0 bloqueantes; los **6 avisos** se resolvieron antes de cerrar) · `bun run verify` **exit 0** · **463 tests / 37 ficheros** · E2E MCP **24/24** · regresión v1 **50/50** · **commiteada, pusheada y desplegada** (verificado por comportamiento en prod)
 **Base:** `0061c7e` (docs: cierre fase 2)
-**Commit:** ⏳ **pendiente de Edwin** — 11 ficheros modificados + 14 nuevos, sin commitear
-**Deploy:** ⏳ pendiente del push (deploy automático al pushear a `main`)
+**Commit:** `8d3c865` (código + spec + tests) + `27020b5` (memoria) → `main` (`origin/main` verificado, sync 0/0)
+**Deploy:** ✅ automático al pushear a `main` · verificado **por comportamiento** (12 comprobaciones, 0 5xx) — ver "Verificación del deploy"
 
 ### Objetivo
 
@@ -7619,7 +7619,26 @@ El plan pedía `WebStandardStreamableHTTPServerTransport`; el código usa un **a
 
 ### Pendiente de Edwin
 
-**Commit + push + deploy** de la Fase 3 (13 modificados + 14 nuevos, **sin commitear**) · **rotación del token de Turso** (deuda #31/#30) y **key de demo nueva** en el gestor in-app.
+**Rotación del token de Turso** (deuda #31/#30) y **key de demo nueva** en el gestor in-app (la antigua no es recuperable desde los logs ⇒ sin ella no se puede verificar `initialize` → 14 tools en prod).
+
+### Verificación del deploy (03-dic-2026, por comportamiento)
+
+Contra `https://shikin-elber01s-projects.vercel.app` — **12 comprobaciones, 0 5xx**:
+
+| # | Comprobación | Resultado |
+|---|---|---|
+| 1 | `POST /api/mcp` **sin** credencial | **401** `missing_api_key` (envelope JSON-RPC con `data.error` snake_case) |
+| 2 | `POST /api/mcp` con key inválida | **401** `invalid_api_key` |
+| 3 | `GET /api/mcp` | **405** `method_not_allowed` |
+| 4 | `DELETE /api/mcp` | **405** `method_not_allowed` |
+| 5 | `Content-Type` incorrecto | **415** `unsupported_media_type` |
+| 6 | `Accept` sin `text/event-stream` | **406** `not_acceptable` |
+| 7 | `MCP-Protocol-Version` no soportada | **400** `invalid_request` (los 3 límites del transporte, ya activos en prod) |
+| 8 | `/login` | **200** |
+| 9–13 | Los **5** sucesores v1 sin key | **401** (regresión del contrato v1 intacta) |
+| 14 | Legacy `/api/agent/summary` | **401** con `Deprecation: true` + `Sunset: Sun, 14 Feb 2027 00:00:00 GMT` + `Link` con sus **4** sucesores |
+
+*No verificable en prod sin credencial:* `initialize` → 14 tools y `tools/call` ⇒ requiere una **key de demo nueva** (la antigua no es recuperable desde los logs). Cubierto por el E2E local con **API key real** (24/24, cliente oficial del SDK).
 
 ### Decisiones de cierre (Edwin, 03-dic-2026)
 
