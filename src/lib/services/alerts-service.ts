@@ -17,12 +17,7 @@ import {
   type AlertEngineInput,
 } from '@/lib/finzen/alerts';
 import type { CurrencyCode } from '@/lib/finzen/currency';
-
-const CURRENCY_CODES = ['USD', 'DOP', 'EUR', 'USDT', 'BTC'] as const;
-
-function isCurrencyCode(value: string): value is CurrencyCode {
-  return CURRENCY_CODES.includes(value as CurrencyCode);
-}
+import { isCurrencyCode } from '@/lib/finzen/domain';
 
 export interface AlertsForUserOptions {
   /** Fecha de referencia (mes de referencia de las reglas). */

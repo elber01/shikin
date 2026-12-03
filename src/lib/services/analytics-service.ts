@@ -18,6 +18,7 @@
 
 import { db } from '@/lib/db';
 import { convertAmount, type CurrencyCode } from '@/lib/finzen/currency';
+import { isCurrencyCode } from '@/lib/finzen/domain';
 import { toLocalDateString } from '@/lib/finzen/date-utils';
 import { budgetPeriodRange } from '@/lib/finzen/budget-period';
 import {
@@ -26,12 +27,6 @@ import {
   computeTotalEquity,
   computeTotalLiabilities,
 } from '@/lib/finzen/finance';
-
-const CURRENCY_CODES = ['USD', 'DOP', 'EUR', 'USDT', 'BTC'] as const;
-
-function isCurrencyCode(value: string): value is CurrencyCode {
-  return CURRENCY_CODES.includes(value as CurrencyCode);
-}
 
 /** `baseCurrency` del usuario (o la indicada), normalizada a `CurrencyCode`. */
 function resolveBaseCurrency(raw: string | null | undefined): CurrencyCode {

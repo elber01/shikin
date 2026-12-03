@@ -4,6 +4,22 @@ import { authOptions } from '@/lib/auth/auth-options';
 import { db } from '@/lib/db';
 import { listBudgetsForUser } from '@/lib/services/budgets-service';
 
+/** Partida que acepta `POST /api/budgets` (cuerpo de la UI interna). */
+interface BudgetItemInput {
+  categoryId: string;
+  plannedAmount: number;
+  alertThresholdPct?: number;
+}
+
+/** Cuerpo de `POST /api/budgets`. */
+interface BudgetCreateBody {
+  name?: string;
+  period?: string;
+  startDate?: string;
+  endDate?: string;
+  items?: BudgetItemInput[];
+}
+
 export async function GET() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
@@ -22,7 +38,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const body = await req.json();
+  const body = (await req.json()) as BudgetCreateBody;
   const { name, period, startDate, endDate, items } = body;
 
   const now = new Date();
@@ -44,7 +60,7 @@ export async function POST(req: Request) {
       startDate: start,
       endDate: end,
       items: items ? {
-        create: items.map((item: any) => ({
+        create: items.map((item: BudgetItemInput) => ({
           categoryId: item.categoryId,
           plannedAmount: Number(item.plannedAmount),
           alertThresholdPct: item.alertThresholdPct || 80,

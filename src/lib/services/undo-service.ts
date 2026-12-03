@@ -1,6 +1,6 @@
 import { db } from '@/lib/db';
 import { normalizeCategoryColor } from '@/lib/finzen/category-color';
-import type { CurrencyCode } from '@/lib/finzen/currency';
+import { isCurrencyCode, isTransactionType } from '@/lib/finzen/domain';
 import { reportError } from '@/lib/finzen/error-report';
 import { issueUndoReceipt, verifyUndoReceipt } from '@/lib/services/undo-receipt';
 import {
@@ -16,8 +16,6 @@ import {
   type UndoServiceResult,
 } from '@/lib/finzen/undo';
 
-const CURRENCY_CODES: readonly CurrencyCode[] = ['USD', 'DOP', 'EUR', 'USDT', 'BTC'];
-const TRANSACTION_TYPES = ['income', 'expense', 'transfer', 'adjustment'] as const;
 const ACCOUNT_TYPES = ['asset', 'liability', 'investment', 'equity', 'income', 'expense'] as const;
 const CATEGORY_DIRECTIONS = ['income', 'expense', 'transfer'] as const;
 
@@ -41,19 +39,8 @@ function isIntegerNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value);
 }
 
-function isCurrencyCode(value: unknown): value is CurrencyCode {
-  return typeof value === 'string' && CURRENCY_CODES.includes(value as CurrencyCode);
-}
-
 function isIsoDate(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0 && !Number.isNaN(Date.parse(value));
-}
-
-function isTransactionType(value: unknown): value is TransactionUndoSnapshot['type'] {
-  return (
-    typeof value === 'string' &&
-    TRANSACTION_TYPES.includes(value as TransactionUndoSnapshot['type'])
-  );
 }
 
 function isAccountType(value: unknown): value is string {

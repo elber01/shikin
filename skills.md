@@ -11,8 +11,20 @@
 > - 🔧 **extraer** — la lógica existe pero vive inline en handlers; mover a `src/lib/services/` (Fase 1).
 > - 🔄 **migrar a servidor** — hoy solo funciona en el navegador.
 > - 🌐 **requiere fuente externa** — necesita un proveedor externo con caché.
+>
+> **Catálogo vivo (Fase 2 — convención 13 de `SDD.md` §5):** este catálogo es la
+> **fuente de verdad de los contratos Entrada/Salida** de cada skill, y es
+> **verificable por tests** (§7, reglas R1–R10). Cada entrada declara además
+> un campo **`Spec:`** que apunta a la spec de su feature en `docs/specs/` (o
+> marca `*(pendiente)*` — la incompletitud es visible, nunca silenciosa). Un
+> payload de wire vive en **un** sitio: aquí se resume, y la spec lo referencia.
 
 ## Formato de alta (SDD)
+
+> **Fase 2:** el formato pasa de 7 a **9 campos** — se añaden **Errores** y
+> **Spec**. El campo `Spec:` es **obligatorio**; las entradas heredadas
+> migran al formato nuevo en el paso 7 de la Fase 2, **antes** de que la regla
+> R1 (§7) se active (paso 9).
 
 ```markdown
 ### `<nombre_snake_case>`
@@ -20,239 +32,576 @@
 - **Ubicación Backend:** ruta(s) de archivo (y función).
 - **Entrada:** shape tipado.
 - **Salida:** shape tipado.
+- **Notas:** matices, límites conocidos o decisiones de diseño.
+- **Errores:** códigos snake_case + status (o "ninguno — función pura").
 - **Estado MCP:** lista | extraer | migrar a servidor | requiere fuente externa.
 - **Verificación:** cómo se prueba (test, E2E curl, manual).
+- **Spec:** `docs/specs/<feature>.md` | *(pendiente)*
 ```
+
+> Los **9 campos** son obligatorios y en este orden (regla R1 de §7, comprobada
+> por `tests/skills-catalog.test.ts`). `Notas` es de contenido libre pero
+> **obligatorio**: documenta el matiz que el resto del catálogo no cabe.
 
 ## 1. Consultas y Analítica
 
 ### `get_net_worth`
 - **Descripción:** Calcula el patrimonio neto real del usuario.
-- **Ubicación Backend:** `GET /api/v1/net-worth` + `getNetWorthForUser()` en `src/lib/services/analytics-service.ts` (sobre `computeNetWorth()`/`computeTotalAssets()`/`computeTotalLiabilities()`/`computeTotalEquity()` de `src/lib/finzen/finance.ts`).
+- **Ubicación Backend:** `src/app/api/v1/net-worth/route.ts` + `getNetWorthForUser()` en `src/lib/services/analytics-service.ts` (sobre `computeNetWorth()`/`computeTotalAssets()`/`computeTotalLiabilities()`/`computeTotalEquity()` de `src/lib/finzen/finance.ts`).
 - **Entrada:** `{ userId: string }`
 - **Salida:** `{ currency: CurrencyCode, netWorth: number, assets: number, equity: number, liabilities: number }` con `netWorth = assets + equity − liabilities` (asset + investment + equity − liability, **convertido a la `baseCurrency` del usuario**).
-- **Notas de implementación:** las funciones puras reciben `accounts[]` + `baseCurrency` (cada balance se convierte con `convertAmount`); el scoping por `userId` vive en `getNetWorthForUser()`. Cuentas `income`/`expense` = virtuales → se ignoran. **Fase 1 (29-nov-2026):** el legacy `GET /api/agent/summary` sigue **deprecado** (rate limit compartido, errores v1, `Sunset: Sun, 14 Feb 2027 00:00:00 GMT`) pero **sus cifras se corrigieron** (convierte a `baseCurrency` e incluye `equity`): su shape de éxito sigue **intacto** y ya anuncia `/api/v1/net-worth` como sucesor.
+- **Notas:** las funciones puras reciben `accounts[]` + `baseCurrency` (cada balance se convierte con `convertAmount`); el scoping por `userId` vive en `getNetWorthForUser()`. Cuentas `income`/`expense` = virtuales → se ignoran. **Fase 1 (29-nov-2026):** el legacy `GET /api/agent/summary` sigue **deprecado** (rate limit compartido, errores v1, `Sunset: Sun, 14 Feb 2027 00:00:00 GMT`) pero **sus cifras se corrigieron** (convierte a `baseCurrency` e incluye `equity`): su shape de éxito sigue **intacto** y ya anuncia `/api/v1/net-worth` como sucesor.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** ✅ lista.
 - **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` (BD temporal) · `src/lib/finzen/__tests__/finance.test.ts` (funciones puras) · `scripts/e2e-phase1-services.js`.
+- **Spec:** `docs/specs/api-v1.md`
 
 ### `get_financial_summary`
 - **Descripción:** Retorna totales de ingresos, gastos, net y desglose por categorías para un mes.
-- **Ubicación Backend:** `GET /api/v1/summary` + `getV1MonthlySummaryForUser()` en `src/lib/services/analytics-service.ts` (la función **no convierte** a `baseCurrency`; la del legacy, `getMonthlySummaryForUser()`, sí convierte).
+- **Ubicación Backend:** `src/app/api/v1/summary/route.ts` + `getV1MonthlySummaryForUser()` en `src/lib/services/analytics-service.ts` (la función **no convierte** a `baseCurrency`; la del legacy, `getMonthlySummaryForUser()`, sí convierte).
 - **Entrada:** `{ month: "YYYY-MM" }`
 - **Salida:** `{ success, month, currency, expenses: { total, count, byCategory: [{ category, total, count }] }, income: { …misma forma que expenses… }, net }`
 - **Notas:** `currency` es la más frecuente entre las transacciones del mes (estadística, NO conversión); `400 invalid_month` si el formato no es `YYYY-MM`. **Fase 1 (29-nov-2026): el contrato queda CONGELADO** — este endpoint **NO** convierte a `baseCurrency` (cambiarlo alteraría todos los números de un contrato público en producción ⇒ exigiría una v2). La cifra convertida vive en `/api/v1/net-worth`, `/api/v1/budget-progress` y `/api/v1/alerts`.
+- **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** ✅ lista.
 - **Verificación:** E2E curl fases 7.5–7.9 en producción ✓ · `src/lib/services/__tests__/analytics-service.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md`
 
 ### `list_transactions`
 - **Descripción:** Lista transacciones del usuario con filtros opcionales.
-- **Ubicación Backend:** `src/lib/services/transactions-service.ts` (`listTransactionsForUser()`) ← `GET /api/v1/expenses` e `GET /api/v1/incomes` (+ legacy `GET /api/agent/transactions`, **deprecada** en Fase 0; sus filtros legacy no existen en v1).
+- **Ubicación Backend:** `src/app/api/v1/expenses/route.ts` · `src/app/api/v1/incomes/route.ts` + `listTransactionsForUser()` en `src/lib/services/transactions-service.ts` (+ legacy `GET /api/agent/transactions`, **deprecada** en Fase 0; sus filtros legacy no existen en v1).
 - **Entrada:** `{ limit?: number (def 50, máx 200), month?: "YYYY-MM" }` — el legacy añade `type`, `categoryId`, `fromDate`, `toDate`, `search`.
 - **Salida:** `{ success, count, expenses|incomes: [{ id, amount, currency, category, description, date, account }] }`
-- **Estado MCP:** ✅ lista (v1 + legacy unificados en un solo servicio; el contrato v1 queda congelado).
-- **Verificación:** E2E curl fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts` · el filtrado equivalente en la UI (`src/lib/finzen/transaction-filters.ts`) está cubierto por `src/lib/finzen/__tests__/transaction-filters.test.ts` (10-U4).
+- **Notas:** un solo servicio sirve a v1 y legacy ⇒ el contrato v1 queda congelado y el legacy conserva su shape histórico. El filtrado equivalente en la UI (`src/lib/finzen/transaction-filters.ts`) vive aparte (10-U4) y usa la **URL** como fuente de verdad.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** E2E curl fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts` · `src/lib/finzen/__tests__/transaction-filters.test.ts` (el filtrado equivalente en la UI, 10-U4).
+- **Spec:** `docs/specs/api-v1.md`
 
 ### `budget_progress`
 - **Descripción:** Progreso por categoría contra el presupuesto (gastado vs planificado) en un periodo.
-- **Ubicación Backend:** `GET /api/v1/budget-progress` + `getBudgetProgressForUser()` en `src/lib/services/analytics-service.ts`.
+- **Ubicación Backend:** `src/app/api/v1/budget-progress/route.ts` + `getBudgetProgressForUser()` en `src/lib/services/analytics-service.ts`.
 - **Entrada:** `{ userId: string, month?: "YYYY-MM" }` — **sin** `month`: el periodo es el **propio del presupuesto** (`startDate`…`endDate`, `budgetPeriodRange`); **con** `month` válido: el mes natural; `month` inválido → `400 invalid_month`.
 - **Salida:** `{ success, currency, period: { from, to, scope }, count, budgetProgress: [{ category, categoryEs, icon, planned, spent, remaining, pct, threshold }] }` — `spent` convertido a `baseCurrency`; `planned` se devuelve **tal cual** (el modelo `BudgetItem` no tiene moneda).
-- **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`).
+- **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`). `planned` y `spent` son magnitudes **heterogéneas** (el modelo no tiene moneda): es un límite conocido documentado en la spec.
+- **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** ✅ lista.
 - **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` · `scripts/e2e-phase1-services.js` · paridad con la UI (`budgets-view.tsx` usa el mismo `budgetPeriodRange`).
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/budgets.md`
 
 ### `alerts`
 - **Descripción:** Alertas financieras derivadas del presupuesto, el gasto, el ahorro, el flujo de caja y las transacciones inusuales.
-- **Ubicación Backend:** `GET /api/v1/alerts` + motor **puro** `src/lib/finzen/alerts.ts` (`computeAlerts()`) + `src/lib/services/alerts-service.ts` (`getAlertsForUser()`).
+- **Ubicación Backend:** `src/app/api/v1/alerts/route.ts` + motor **puro** `src/lib/finzen/alerts.ts` (`computeAlerts()`) + `src/lib/services/alerts-service.ts` (`getAlertsForUser()`).
 - **Entrada:** `{ userId: string, month?: "YYYY-MM" }` (mes de referencia; default = mes actual; inválido → `400 invalid_month`).
 - **Salida:** `{ success, month, currency, count, alerts: [{ id, type, severity, titleEs, titleEn, messageEs, messageEn, data }] }` — `type ∈ budget_threshold|expense_spike|savings_suggestion|cash_flow_forecast|unusual_transaction`; `severity ∈ info|warning|critical`.
 - **Notas:** **5 reglas, una sola implementación** (el cliente `src/hooks/use-alerts.ts` y el servidor consumen el mismo motor puro). El shape canónico `Alert` incluye `data` (datos estructurados de la regla); el hook del cliente también lo expone, pero ningún componente lo lee ⇒ **cambio visible en el Dashboard = 0**. La política de periodo del presupuesto es un **parámetro** (`budgetScope`): `reference_month` (comportamiento visible actual del cliente) o `budget_period` (`budgetPeriodRange`, usado por los sucesores v1). El legacy `GET /api/agent/summary` **proyecta** este resultado a su shape histórico `{ severity, message }` (2 tipos) **sin cambiarlo**.
+- **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** ✅ lista.
 - **Verificación:** `src/lib/finzen/__tests__/alerts.test.ts` (paridad exacta con el motor actual) · `src/lib/services/__tests__/alerts-service.db.test.ts` (paridad servidor ↔ motor) · `scripts/e2e-phase1-services.js`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/alerts.md`
 
 ### `list_categories`
 - **Descripción:** Lista las clasificaciones del usuario para que el agente sepa qué categorías existen antes de registrar un gasto o un ingreso.
-- **Ubicación Backend:** `GET /api/v1/categories` + `listCategoriesForUser()` en `src/lib/services/categories-service.ts`.
+- **Ubicación Backend:** `src/app/api/v1/categories/route.ts` + `listCategoriesForUser()` en `src/lib/services/categories-service.ts`.
 - **Entrada:** `{ userId: string }`
 - **Salida:** `{ success, count, categories: [{ id, name, nameEs, nameEn, icon, color, direction, isSystem }] }`
 - **Notas:** `color` es una **clave de token** `cat-N` (nunca HEX — `AGENTS.md` §5). Se listan **solo las categorías propias del usuario**: las de sistema (`userId: null`) no se listan porque `resolve_category` solo resuelve las propias.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** ✅ lista.
 - **Verificación:** `src/lib/services/__tests__/v1-endpoints.db.test.ts` · `scripts/e2e-phase1-services.js`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
+
+### `list_accounts`
+- **Descripción:** Lista las cuentas del usuario (reales y virtuales) para que el agente pueda elegir `account_id` antes de registrar un gasto o un ingreso, o auditar el patrimonio. **Sin esta skill un agente puede crear una cuenta pero no descubrirla.**
+- **Ubicación Backend:** `src/app/api/v1/accounts/route.ts` + `listAccountsForUser()` en `src/lib/services/accounts-service.ts` (la query se extrajo del handler en la Fase 2 — extracción **preservadora**: mismo status, mismo payload, mismo orden `accountType ASC, createdAt ASC`).
+- **Entrada:** `{ userId: string, type?: "asset"|"liability"|"income"|"expense", currency?: string }` (filtros opcionales por query param `?type=` / `?currency=`).
+- **Salida:** `200 { success: true, count: number, accounts: [{ id, name, accountType, subType, currency, currentBalance, institution, lastFour }] }`
+- **Notas:** los query params **no se validan** (un `type` desconocido no casa con ninguna cuenta → lista vacía, **sin** 422) y `currency` no se restringe a `DOP|USD` (el schema lo guarda como `String`) ⇒ límites conocidos, documentados en `docs/specs/api-v1.md` §6.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `scripts/e2e-accounts-v1.js` (21/21 — incluye el listado y su cleanup).
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
 ## 2. Registro y Transacciones
 
 ### `record_expense`
 - **Descripción:** Registra un nuevo gasto asociando cuenta real y categoría.
-- **Ubicación Backend:** `POST /api/v1/expenses`.
+- **Ubicación Backend:** `src/app/api/v1/expenses/route.ts` + `recordExpenseForUser()` en `src/lib/services/transactions-service.ts`.
 - **Entrada:** `{ amount: number, currency: "DOP"|"USD", category: string, account_id?: string, description?: string }`
 - **Salida:** `201 { success, id, expense: { id, amount, currency, category, merchant, description, date, account: { id, name, currency }, account_source } }`
-- **Notas de implementación:** la API acepta además `merchant`, `date` (ISO, def hoy) y alias `accountId`/`account` (nombre). Categoría por fuzzy matching (ver `resolve_category`); cuenta con prioridad `account_id` y **sin fallback silencioso** si la explícita no existe. Asiento double-entry: `fromAccountId` real → `toAccountId = x_<categoryId>`; `tags/importSource = 'api_v1'`.
-- **Errores:** `401 missing_api_key|invalid_api_key` · `403 forbidden` · `422 invalid_json|invalid_amount|invalid_date|account_not_found|no_account` · `429 rate_limited` — siempre `{ success: false, error: snake_case }`.
-- **Estado MCP:** ✅ lista (`recordExpenseForUser()` en `src/lib/services/transactions-service.ts`).
-- **Verificación:** batería E2E curl fases 7.5–7.9 (12+10 tests en producción ✓).
+- **Notas:** la API acepta además `merchant`, `date` (ISO, def hoy) y alias `accountId`/`account` (nombre). Categoría por fuzzy matching (ver `resolve_category`); cuenta con prioridad `account_id` y **sin fallback silencioso** si la explícita no existe. Asiento double-entry: `fromAccountId` real → `toAccountId = x_<categoryId>`; `tags/importSource = 'api_v1'`.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `422 invalid_json` · `422 invalid_amount` · `422 invalid_date` · `422 account_not_found` · `422 no_account` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** batería E2E curl fases 7.5–7.9 (12+10 tests en producción ✓) · `src/lib/services/__tests__/transactions-service.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md`
 
 ### `record_income`
 - **Descripción:** Registra un nuevo ingreso especificando la cuenta de destino.
-- **Ubicación Backend:** `POST /api/v1/incomes`.
+- **Ubicación Backend:** `src/app/api/v1/incomes/route.ts` + `recordIncomeForUser()` en `src/lib/services/transactions-service.ts`.
 - **Entrada:** igual que `record_expense`.
 - **Salida:** `201 { success, id, income: { …misma forma que expense… } }`
 - **Notas:** asiento espejo del gasto: `fromAccountId = x_<categoryId>` → `toAccountId` real; `direction: 'income'` en la autocreación de categoría.
-- **Estado MCP:** ✅ lista (`recordIncomeForUser()` en `src/lib/services/transactions-service.ts`).
-- **Verificación:** E2E curl fase 7.9 en producción ✓.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `422 invalid_json` · `422 invalid_amount` · `422 invalid_date` · `422 account_not_found` · `422 no_account` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** E2E curl fase 7.9 en producción ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md`
 
-### Cuentas (CRUD v1 — 8.2)
+### `update_transaction`
+- **Descripción:** Edita parcialmente un gasto o un ingreso ya registrado (importe, categoría, cuenta, fecha, descripción) — por ejemplo, corregir el importe de un recibo mal leído o mover un gasto a otra cuenta.
+- **Ubicación Backend:** `src/app/api/v1/expenses/[id]/route.ts` · `src/app/api/v1/incomes/[id]/route.ts` + `updateExpenseForUser()` / `updateIncomeForUser()` en `src/lib/services/transactions-service.ts`.
+- **Entrada:** `{ id: string (viaja en la URL), amount?, currency?, category?, merchant?, description?, date?, account_id?, account? }` — todos opcionales; ausente = no tocar. `category` por fuzzy matching (autocreación si no existe); `account_id` > `account` (nombre), **sin** fallback silencioso si la cuenta explícita no existe.
+- **Salida:** `200 { success: true, id, expense|income: { id, amount, currency, category, description, date, account } }` — el shape de edición **no** lleva `merchant` ni `account_source` (contrato v1 congelado).
+- **Notas:** ownership estricto (`userId` de la sesión). Al cambiar la categoría se **reescribe el lado virtual** (`x_<categoryId>`) para preservar la doble entrada. La API v1 **no** genera snapshot de undo: el undo es una capacidad de la UI interna (`/api/undo`, con recibo HMAC) y no forma parte del contrato v1.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `422 invalid_json` · `422 invalid_amount` · `422 invalid_currency` · `422 invalid_date` · `422 account_not_found` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `src/lib/services/__tests__/transactions-service.db.test.ts` (ownership → `not_found`, 0 escrituras).
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md`
 
-`create_account`
+### `delete_transaction`
+- **Descripción:** Borra un gasto o un ingreso del usuario (borrado físico) — por ejemplo, una transacción duplicada por una importación.
+- **Ubicación Backend:** `src/app/api/v1/expenses/[id]/route.ts` · `src/app/api/v1/incomes/[id]/route.ts` + `deleteApiTransactionForUser()` en `src/lib/services/transactions-service.ts`.
+- **Entrada:** `{ userId: string, id: string (viaja en la URL), direction: "expense"|"income" }` — la dirección la fija la ruta.
+- **Salida:** `200 { success: true, id, deleted: true }`
+- **Notas:** borrado **físico**; **no** genera snapshot de undo (nota U3 — el undo es de la UI interna). No hay confirmación en dos pasos: la confirmación es del agente. El `type` de la fila debe coincidir con la ruta; si no, `not_found`.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `src/lib/services/__tests__/transactions-service.db.test.ts` (ownership → `not_found`, la fila sigue).
+- **Spec:** `docs/specs/api-v1.md`
+
+### `create_account`
 - **Descripción:** Crea una cuenta real (activo o pasivo) para que el agente mantenga el net worth sin intervención humana (préstamos, inversiones).
-- **Ubicación Backend:** `POST /api/v1/accounts` + `createAccountForUser()` en `src/lib/services/accounts-service.ts`.
+- **Ubicación Backend:** `src/app/api/v1/accounts/route.ts` + `createAccountForUser()` en `src/lib/services/accounts-service.ts`.
 - **Entrada:** `{ name: string (req), accountType?: "asset"|"liability" (def "asset"), subType?: "checking"|"savings"|"credit_card"|"cash"|"crypto_wallet"|"investment"|"loan" (def "checking", alias `credit`→`credit_card`), currency?: "DOP"|"USD" (def "DOP"), currentBalance?: number (def 0, pasivo positivo = deuda), institution?: string, lastFour?: string (2–4 dígitos) }`
 - **Salida:** `201 { success: true, account: { id, name, accountType, subType, currency, currentBalance, institution, lastFour } }`
-- **Errores:** `401 missing_api_key|invalid_api_key` · `403 forbidden` · `422 invalid_json|invalid_name|invalid_account_type|invalid_sub_type|invalid_currency|invalid_balance|invalid_last_four|invalid_institution` · `429 rate_limited`.
-- **Notas:** NO crea cuentas virtuales `income`/`expense` (esas nacen de las categorías); no hay dedup por nombre (el schema no es unique).
-- **Estado MCP:** ✅ lista (`createAccountForUser()` en `src/lib/services/accounts-service.ts`).
-- **Verificación:** `scripts/e2e-accounts-v1.js` (dev y prod).
+- **Notas:** NO crea cuentas virtuales `income`/`expense` (esas nacen de las categorías); no hay dedup por nombre (el schema no es unique). Un pasivo con saldo **positivo** representa deuda.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `422 invalid_json` · `422 invalid_name` · `422 invalid_account_type` · `422 invalid_sub_type` · `422 invalid_currency` · `422 invalid_balance` · `422 invalid_last_four` · `422 invalid_institution` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `scripts/e2e-accounts-v1.js` (dev y prod) · `src/lib/services/__tests__/services.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
-`update_account`
+### `update_account`
 - **Descripción:** Edita campos seguros de una cuenta. Caso de uso principal: actualizar el saldo real de un préstamo/inversión cada mes (viene del banco, no del flujo).
-- **Ubicación Backend:** `PATCH /api/v1/accounts/:id` + `updateAccountForUser()` en `src/lib/services/accounts-service.ts`.
+- **Ubicación Backend:** `src/app/api/v1/accounts/[id]/route.ts` + `updateAccountForUser()` en `src/lib/services/accounts-service.ts`.
 - **Entrada:** `{ name?, currentBalance?, institution?, lastFour?, subType? }` — todos opcionales; ausente = no tocar. `currentBalance` acepta `0` (p. ej. préstamo saldado) y cualquier número finito.
 - **Salida:** `200 { success: true, account: { …misma forma que create… } }`
-- **Errores:** `401|403` · `404 not_found` · `422 invalid_json|invalid_name|invalid_balance|invalid_sub_type|invalid_last_four|invalid_institution|field_not_editable` (`currency`/`accountType` bloqueados para no romper la semántica del net worth).
-- **Notas:** ajuste DIRECTO de saldo — jamás recalcula desde transacciones.
-- **Estado MCP:** ✅ lista (`updateAccountForUser()` en `src/lib/services/accounts-service.ts`).
-- **Verificación:** `scripts/e2e-accounts-v1.js`.
+- **Notas:** ajuste DIRECTO de saldo — jamás recalcula desde transacciones. `currency` y `accountType` son **inmutables** (`field_not_editable`): cambiarlos rompería la semántica del patrimonio; el camino soportado es borrar y recrear. Un patch **vacío** es idempotente (200 sin escritura).
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `422 invalid_json` · `422 invalid_name` · `422 invalid_balance` · `422 invalid_sub_type` · `422 invalid_last_four` · `422 invalid_institution` · `422 field_not_editable` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `scripts/e2e-accounts-v1.js` · `src/lib/services/__tests__/services.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
-`delete_account`
+### `delete_account`
 - **Descripción:** Borra una cuenta SOLO si no tiene historial; protege las transacciones.
-- **Ubicación Backend:** `DELETE /api/v1/accounts/:id` + `deleteAccountForUser()` en `src/lib/services/accounts-service.ts` (el mismo guard protege la ruta interna `/api/accounts/:id`).
+- **Ubicación Backend:** `src/app/api/v1/accounts/[id]/route.ts` + `deleteAccountForUser()` en `src/lib/services/accounts-service.ts` (el mismo guard protege la ruta interna `/api/accounts/[id]/route.ts`).
 - **Entrada:** `{ userId, id }` (el id viaja en la URL).
 - **Salida:** `200 { success: true, id, deleted: true }` · si tiene transacciones → `409 { success: false, error: "account_has_transactions", transactionCount }` (sugerir al agente: PATCH del saldo a 0 en lugar de borrar).
-- **Notas:** cierra la deuda SDD §7.7 (DELETE dejaba transacciones huérfanas).
-- **Estado MCP:** ✅ lista (`deleteAccountForUser()` en `src/lib/services/accounts-service.ts`).
-- **Verificación:** `scripts/e2e-accounts-v1.js` (caso 409 incluido).
+- **Notas:** cierra la deuda SDD §7.7 (DELETE dejaba transacciones huérfanas). El borrado **físico** no genera recibo de undo desde la API v1 (el undo es de la UI interna).
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `409 account_has_transactions` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `scripts/e2e-accounts-v1.js` (caso 409 incluido) · `src/lib/services/__tests__/services.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
-### Partidas de presupuesto (10-U0)
-
-Rutas **internas** (sesión NextAuth), no v1 pública — el agente las consumirá
-cuando se expongan como tools.
-
-`add_budget_item`
+### `add_budget_item`
 - **Descripción:** Añade una partida (categoría + monto planificado + umbral de alerta) a un presupuesto **existente**.
-- **Ubicación Backend:** `POST /api/budgets/[budgetId]/items` + `addBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
+- **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/route.ts` + `addBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
 - **Entrada:** `{ categoryId: string, plannedAmount: number, alertThresholdPct?: number (def 80, clamp 1..100) }`
 - **Salida:** `201 { id, budgetId, categoryId, plannedAmount, alertThresholdPct, category: {…} }`
+- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar. Ruta **interna** (sesión NextAuth), no v1 pública.
 - **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto inexistente o de otro usuario) · `422 invalid_category` (categoría inexistente o de otro usuario) · `422 invalid_amount` (no finito o < 0).
-- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar.
 - **Estado MCP:** 🔧 extraer (servicio ya separado; falta exponerla como tool).
-- **Verificación:** manual en la UI (Presupuestos → añadir partida a un presupuesto existente → recargar → persiste) + harness.
+- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` · manual en la UI (Presupuestos → añadir partida a un presupuesto existente → recargar → persiste).
+- **Spec:** `docs/specs/budgets.md`
 
-`update_budget_item`
-- **Ubicación Backend:** `PATCH /api/budgets/[budgetId]/items/[itemId]` + `updateBudgetItemForUser()` en `src/lib/services/budgets-service.ts` (Fase 1).
+### `update_budget_item`
+- **Descripción:** Edita el monto planificado y/o el umbral de alerta de una partida existente.
+- **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts` + `updateBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
 - **Entrada:** `{ plannedAmount?: number, alertThresholdPct?: number (1..100) }` — ausente = no tocar.
-- **Salida:** `200 { …partida… }` · `404 not_found` · `401 unauthorized`.
+- **Salida:** `200 { …partida… }`
+- **Notas:** el presupuesto y la partida deben pertenecer al usuario (ownership primero); `plannedAmount` se valida (finito y ≥ 0) para **no escribir `NaN`**; el umbral se acota a 1..100. Ruta **interna** (sesión NextAuth).
+- **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto o partida inexistente o ajena) · `422 invalid_amount` (no finito o < 0).
 - **Estado MCP:** 🔧 extraer (servicio ya separado: `updateBudgetItemForUser()`; falta exponerla como tool).
-- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (ownership → `not_found`; `plannedAmount` inválido → `invalid_amount`, 0 escrituras) + harness.
+- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (ownership → `not_found`; `plannedAmount` inválido → `invalid_amount`, 0 escrituras).
+- **Spec:** `docs/specs/budgets.md`
 
-`delete_budget_item`
-- **Ubicación Backend:** `DELETE /api/budgets/[budgetId]/items/[itemId]` + `deleteBudgetItemForUser()` en `src/lib/services/budgets-service.ts` (Fase 1).
-- **Salida:** `200 { success: true }` · `404 not_found` · `401 unauthorized`.
-- **Notas:** la partida se borra; las transacciones de la categoría **no** se tocan (la categoría es un eje de clasificación, no un asiento).
+### `delete_budget_item`
+- **Descripción:** Elimina una partida de un presupuesto propio y devuelve el snapshot que permite restaurarla con su ID original.
+- **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts` + `deleteBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
+- **Entrada:** `{ userId, budgetId, itemId }` (los ids viajan en la URL).
+- **Salida:** `200 { success: true, deleted: {…}, undoReceipt: "…" }`
+- **Notas:** la partida se borra; las transacciones de la categoría **no** se tocan (la categoría es un eje de clasificación, no un asiento). El DELETE **emite recibo HMAC de undo** (ver `docs/specs/undo.md`). Ruta **interna** (sesión NextAuth).
+- **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto o partida inexistente o ajena).
 - **Estado MCP:** 🔧 extraer (servicio ya separado: `deleteBudgetItemForUser()`; falta exponerla como tool).
-- **Verificación:** manual en la UI + harness.
+- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` · manual en la UI + harness.
+- **Spec:** `docs/specs/budgets.md` · `docs/specs/undo.md`
 
 ## 3. Resolución y Helpers
 
 ### `resolve_category`
 - **Descripción:** Mapea el texto ingresado por el usuario a una categoría existente (español e inglés) o la crea si no existe.
-- **Ubicación Backend:** `resolveCategoryByName()` en `src/lib/finzen/v1-helpers.ts:34`.
+- **Ubicación Backend:** `resolveCategoryByName()` en `src/lib/finzen/v1-helpers.ts`.
 - **Entrada:** `{ userId: string, category?: string, direction: "expense"|"income" }`
 - **Salida:** `{ id: string | null, created: boolean, name: string | null }`
-- **Estrategia:** 1) match exacto `name` → 2) exacto `nameEs` → 3) contains case-insensitive (`LIKE` crudo, compatible SQLite) → 4) autocreación user-scoped con el `direction` dado. `category` vacía es válida (→ `id: null`).
-- **Color:** la autocreación deja `color = null` (el color no es parte del contrato v1) → la vista resuelve el token de fallback `cat-12`. Ver `normalize_category_color`.
+- **Notas:** 1) match exacto `name` → 2) exacto `nameEs` → 3) contains case-insensitive (`LIKE` crudo, compatible SQLite) → 4) autocreación user-scoped con el `direction` dado. `category` vacía es válida (→ `id: null`). **Color:** la autocreación deja `color = null` (el color no es parte del contrato v1) → la vista resuelve el token de fallback `cat-12` (ver `normalize_category_color`).
+- **Errores:** ninguno — es una función de servicio que devuelve `id: null` cuando no hay categoría (el llamador decide).
 - **Estado MCP:** ✅ lista.
-- **Verificación:** cubierta por los E2E de `record_*` (autocreación con categoría nueva ✓).
+- **Verificación:** cubierta por los E2E de `record_expense` / `record_income` (autocreación con categoría nueva ✓) · `src/lib/services/__tests__/transactions-service.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
 ### `normalize_category_color`
 - **Descripción:** Convierte cualquier valor de color de categoría (HEX heredado, clave `cat-N`, vacío o inválido) a una **clave de token** válida `cat-1..cat-12`, con fallback determinista.
 - **Ubicación Backend:** `src/lib/finzen/category-color.ts` (`normalizeCategoryColor`, `isCategoryColorKey`, `categoryColorVar`, `categoryColorSoft`, `categoryColorCss`) + `src/lib/services/categories-service.ts` (`createCategoryForUser` / `updateCategoryForUser`, que normalizan al escribir).
 - **Entrada:** `{ color?: string | null }`
 - **Salida:** `{ key: "cat-1".."cat-12", css: "var(--cat-N)", soft: "color-mix(in oklab, var(--cat-N) 15%, transparent)" }`
-- **Estrategia:** clave `cat-N` válida → se respeta · HEX (`#RGB`/`#RRGGBB`) → **vecino más cercano en OKLab** (sRGB→lineal→OKLab, ΔE euclídeo; empate → índice menor) · vacío/ilegible → `cat-12` (fallback). El render **nunca** emite un HEX crudo: el CSS se resuelve siempre a `var(--cat-N)`.
+- **Notas:** clave `cat-N` válida → se respeta · HEX (`#RGB`/`#RRGGBB`) → **vecino más cercano en OKLab** (sRGB→lineal→OKLab, ΔE euclídeo; empate → índice menor) · vacío/ilegible → `cat-12` (fallback). El render **nunca** emite un HEX crudo: el CSS se resuelve siempre a `var(--cat-N)`. `POST /api/restore` preserva el `color` tal cual (fidelidad de respaldo) → acepta HEX y claves sin transformar; el runtime los normaliza al pintar.
 - **Errores:** ninguno — es una función pura y total (nunca crashea).
-- **Notas:** `POST /api/restore` preserva el `color` tal cual (fidelidad de respaldo) → acepta HEX y claves sin transformar; el runtime los normaliza al pintar.
 - **Estado MCP:** ✅ lista (función pura, sin dependencias de BD).
 - **Verificación:** test unitario Vitest del mapeo (vecino OKLab) en `src/lib/finzen/__tests__/category-color.test.ts` (10-U4) + E2E: `POST /api/categories` con `color: "#059669"` persiste `cat-1`; con `color: "basura"` persiste `cat-12`.
-
+- **Spec:** `docs/specs/accounts-categories.md`
 
 ### `resolve_account`
 - **Descripción:** Resuelve una cuenta por ID (cuid) o por nombre (exacto → case-insensitive → contains).
-- **Ubicación Backend:** `resolveAccount()` y `resolveAccountFromPayload()` en `src/lib/finzen/v1-helpers.ts:128`/`:181`.
+- **Ubicación Backend:** `resolveAccount()` y `resolveAccountFromPayload()` en `src/lib/finzen/v1-helpers.ts`.
 - **Entrada:** `{ userId: string, payload: { account_id? | accountId? | account? } }`
 - **Salida:** `{ account: { id, name, currency, accountType, subType } | null, source: "account_id" | "account" | null }`
+- **Notas:** la prioridad es `account_id` > `accountId` > `account` (nombre). Una cuenta explícita que **no existe** NO hace fallback silencioso: el llamador responde `account_not_found`.
+- **Errores:** ninguno — devuelve `account: null`; el código de error lo decide el servicio que la invoca.
 - **Estado MCP:** ✅ lista.
-- **Verificación:** E2E fase 7.9 (`account_id` respetado + `account_source` en respuesta ✓).
+- **Verificación:** E2E fase 7.9 (`account_id` respetado + `account_source` en respuesta ✓) · `src/lib/services/__tests__/transactions-service.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
 ### `get_default_account`
 - **Descripción:** Cuenta por defecto para débito/crédito cuando el payload externo no especifica una.
-- **Ubicación Backend:** `getDefaultExpenseAccount()` en `src/lib/finzen/v1-helpers.ts:91`.
+- **Ubicación Backend:** `getDefaultExpenseAccount()` en `src/lib/finzen/v1-helpers.ts`.
 - **Entrada:** `{ userId: string, preferredCurrency?: string (def "DOP") }`
 - **Salida:** `{ id, name, currency, subType } | null` (null si el usuario no tiene cuentas).
-- **Prioridad:** asset en la moneda preferida → asset cualquiera → cualquier cuenta.
+- **Notas:** **Prioridad:** asset en la moneda preferida → asset cualquiera → cualquier cuenta. El hecho de que la cuenta por defecto se use se refleja en `account_source: "default"` de la respuesta v1.
+- **Errores:** ninguno — devuelve `null` si el usuario no tiene ninguna cuenta (el servicio responde `account_not_found`).
 - **Estado MCP:** ✅ lista.
-- **Verificación:** E2E fases 7.5–7.9 ✓.
+- **Verificación:** E2E fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts`.
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
 ### `convert_currency`
 - **Descripción:** Convierte montos entre `USD|DOP|EUR|USDT|BTC` y formatea dinero por locale.
-- **Ubicación Backend:** `convertAmount()` y `formatMoney()` en `src/lib/finzen/currency.ts:26`/`:36` (`FX_RATES` estáticas en `:18`).
+- **Ubicación Backend:** `convertAmount()` y `formatMoney()` en `src/lib/finzen/currency.ts` (`FX_RATES` estáticas en el mismo fichero).
 - **Entrada:** `{ amount: number, from: CurrencyCode, to: CurrencyCode }` (+ `locale` para `formatMoney`).
 - **Salida:** `number` (convertido) · `string` (formateado).
+- **Notas:** las tasas son **estáticas** (`FX_RATES`): la conversión es una aproximación, no un precio de mercado. La moneda es un enum cerrado con guard canónico en `src/lib/finzen/domain.ts` (re-exportado por `currency.ts`).
+- **Errores:** ninguno — función pura y total; una moneda no canónica se evita por el guard (`isCurrencyCode`).
 - **Estado MCP:** 🌐 requiere fuente externa (tasas estáticas hoy — deuda `MEMORY.md` §5.2).
 - **Verificación:** test unitario Vitest (función pura) en `src/lib/finzen/__tests__/currency.test.ts` (10-U4).
+- **Spec:** `docs/specs/client-data-model.md`
 
 ## 4. Ingesta de Datos
 
-| Skill | Ubicación | Entrada → Salida | Estado MCP |
-|---|---|---|---|
-| `parse_receipt` | `src/lib/finzen/ocr.ts` (`runOCR:25`, `parseReceiptText:30`, `scanReceipt:43`) + `ocr-flow.tsx` | `File` (imagen) → `{ merchant?, date?, total?, currency?, rawText, confidence }` | 🔄 migrar a servidor (tesseract.js hoy en navegador, `spa+eng`) |
-| `import_csv` | `src/components/finzen/import-view.tsx` (`parseCSVLine:19`) → `POST /api/restore` | CSV de banco → bulk idempotente `{ restoredAccounts, restoredTransactions }` | 🔄 migrar a servidor (parsing hoy con `FileReader` en cliente) |
-| `import_bank_statement` | `src/lib/finzen/ofx.ts` (`parseOfxStatement`) + `src/lib/finzen/bank-presets.ts` (presets BPD/Banreservas/BHD/APAP/genérico + `parseBankAmount`) + `bank-import-flow.tsx` | Estado de cuenta CSV u OFX/QFX → `{ transactions: [{ date, amount, description, type, fitid? }] }` → wizard con preview, dedup `date\|amount\|desc\|account` y commit con `importSource: 'bank'` | 🔄 migrar a servidor (parsing hoy en cliente) |
-| `backup_restore` | `POST /api/restore` + `restoreForUser()` en `src/lib/services/restore-service.ts` (Fase 1) | `{ transactions, accounts }` → salta IDs existentes, preserva IDs, fuerza `userId` de sesión | 🔧 extraer (servicio ya separado; falta exponerla como tool) |
+### `parse_receipt`
+- **Descripción:** Extrae merchant, fecha, total y moneda de la foto de un recibo mediante OCR local y propone una transacción.
+- **Ubicación Backend:** `src/lib/finzen/ocr.ts` (`runOCR`, `parseReceiptText`, `scanReceipt`) + `src/components/finzen/ocr-flow.tsx`.
+- **Entrada:** `File` (imagen del recibo) + `locale: "es"|"en"`.
+- **Salida:** `{ merchant?, date?, total?, currency?, rawText, confidence }`.
+- **Notas:** el OCR corre **en el navegador** (tesseract.js, `spa+eng`): no hay endpoint de servidor. La confianza baja obliga a revisión manual antes de crear la transacción.
+- **Errores:** ninguno — el OCR no lanza: devuelve `rawText` y `confidence` y la UI decide.
+- **Estado MCP:** 🔄 migrar a servidor (tesseract.js hoy en navegador, `spa+eng`).
+- **Verificación:** manual en la UI (Importar → recibo → revisar los campos extraídos).
+- **Spec:** *(pendiente)* — la spec de ingesta está declarada como pendiente en `SDD.md` §8.2.
+
+### `import_csv`
+- **Descripción:** Importa un CSV de banco como transacción (parsing + escritura idempotente por id).
+- **Ubicación Backend:** `src/lib/finzen/csv.ts` (`parseCSVLine`) + `src/components/finzen/import-view.tsx` → `POST /api/restore` + `restoreForUser()` en `src/lib/services/restore-service.ts`.
+- **Entrada:** `File` (CSV) → `{ transactions, accounts }` (el `POST /api/restore` fuerza el `userId` de la sesión y salta los ids existentes).
+- **Salida:** `{ restoredAccounts, restoredTransactions }` (conteo de lo importado).
+- **Notas:** el parsing ocurre **en el cliente** (`FileReader`); el servidor solo persiste. La importación preserva `id`, `tags` e `importSource` **verbatim** (los usa el undo de lote).
+- **Errores:** `401 unauthorized` (sin sesión) · `400 invalid_payload` (el restore rechaza un payload inválido).
+- **Estado MCP:** 🔄 migrar a servidor (parsing hoy con `FileReader` en cliente).
+- **Verificación:** `src/lib/services/__tests__/restore-service.db.test.ts` · manual en la UI (Importar → CSV → confirmar).
+- **Spec:** *(pendiente)* — la spec de ingesta está declarada como pendiente en `SDD.md` §8.2.
+
+### `import_bank_statement`
+- **Descripción:** Importa un estado de cuenta (CSV de banco u OFX/QFX) con autodetección de banco, mapeo de columnas y deduplicación.
+- **Ubicación Backend:** `src/lib/finzen/ofx.ts` (`parseOfxStatement`) + `src/lib/finzen/bank-presets.ts` (presets BPD/Banreservas/BHD/APAP/genérico + `parseBankAmount`) + `src/components/finzen/bank-import-flow.tsx`.
+- **Entrada:** estado de cuenta CSV u OFX/QFX (texto) → `{ transactions: [{ date, amount, description, type, fitid? }] }`.
+- **Salida:** wizard con preview, dedup `date|amount|desc|account` y commit con `importSource: 'bank'`.
+- **Notas:** el parsing y el preset de banco viven **en el cliente**; el commit usa `POST /api/restore`. El lote importado es **reversible** (undo de lote con recibo HMAC).
+- **Errores:** `401 unauthorized` (sin sesión) · `400 invalid_payload` (el restore rechaza un payload inválido).
+- **Estado MCP:** 🔄 migrar a servidor (parsing hoy en cliente).
+- **Verificación:** manual en la UI (Importar → estado de cuenta → preview → commit).
+- **Spec:** *(pendiente)* — la spec de ingesta está declarada como pendiente en `SDD.md` §8.2.
+
+### `backup_restore`
+- **Descripción:** Restaura un respaldo completo (transacciones y cuentas) preservando los ids originales.
+- **Ubicación Backend:** `src/app/api/restore/route.ts` + `restoreForUser()` en `src/lib/services/restore-service.ts`.
+- **Entrada:** `{ transactions, accounts }` (el `userId` se fuerza al de la sesión; los ids existentes se saltan).
+- **Salida:** `{ restoredAccounts, restoredTransactions }`.
+- **Notas:** la restauración es **idempotente** (salta los ids existentes) y **preserva** `id`, `tags` e `importSource` verbatim: el color de una categoría se conserva tal cual (HEX incluido) ⇒ el runtime lo normaliza al pintar.
+- **Errores:** `401 unauthorized` (sin sesión) · `400 invalid_payload` (payload mínimo incompleto).
+- **Estado MCP:** 🔧 extraer (servicio ya separado; falta exponerla como tool).
+- **Verificación:** `src/lib/services/__tests__/restore-service.db.test.ts` · E2E de la Fase 1 (importación masiva).
+- **Spec:** *(pendiente)* — la spec de ingesta está declarada como pendiente en `SDD.md` §8.2.
 
 ## 5. Operación (`scripts/`, ESM + Bun)
 
-| Skill | Ubicación | Uso |
-|---|---|---|
-| `gen_api_key` | `scripts/gen-turso-api-key.js` · `gen-readonly-key.js` · `gen-test-apikey.js` | Crear keys contra Turso/prod e imprimir la clave cruda para curl |
-| `migrate_sqlite_turso` | `scripts/migrate-sqlite-to-turso.js` | Migración de datos sandbox → Turso |
-| `reset_password` | `scripts/reset-password.js` | Reset de contraseña de un usuario |
-| `check_db` | `scripts/check-db*.js` · `check-db-stats.js` | Inspección de BD (conteos, salud) |
-| `cleanup_test_data` | `scripts/cleanup-test-data.js` · `cleanup-test-keys.js` | Limpiar keys/datos de test |
+### `gen_api_key`
+- **Descripción:** Crea una API key contra Turso/prod (o local) e imprime la clave cruda **una sola vez** para usarla en `curl`.
+- **Ubicación Backend:** `scripts/gen-turso-api-key.js` · `scripts/gen-readonly-key.js` · `scripts/gen-test-apikey.js`.
+- **Entrada:** argumentos de línea de comandos (usuario, permisos, expiración).
+- **Salida:** la clave cruda `fz_...` (una vez) + su `keyPrefix` (lo que se muestra después).
+- **Notas:** en la BD solo se guarda el **hash SHA-256** de la key; la clave cruda **nunca** se loguea ni se persiste. Los scripts son **ESM** (nunca `require()`).
+- **Errores:** ninguno — el script aborta con un mensaje en stderr si falta `DATABASE_URL` o el usuario.
+- **Estado MCP:** 🔧 extraer (operación de consola; sin tool).
+- **Verificación:** manual (crear una key y usarla en `curl /api/v1/net-worth`).
+- **Spec:** *(pendiente)* — la spec de operaciones está declarada como pendiente en `SDD.md` §8.2.
+
+### `migrate_sqlite_turso`
+- **Descripción:** Migra los datos del SQLite local al Turso de producción.
+- **Ubicación Backend:** `scripts/migrate-sqlite-to-turso.js`.
+- **Entrada:** las variables de entorno de Turso (`DATABASE_URL`, `TURSO_AUTH_TOKEN`).
+- **Salida:** la base de Turso poblada (tablas y filas migradas).
+- **Notas:** operación **destructiva** sobre el destino: nunca se ejecuta "para probar" contra producción sin el flag explícito. El schema se aplica antes de migrar.
+- **Errores:** ninguno — el script aborta con un mensaje en stderr si faltan credenciales.
+- **Estado MCP:** 🔧 extraer (operación de consola; sin tool).
+- **Verificación:** manual (ejecución controlada en el sandbox).
+- **Spec:** *(pendiente)* — la spec de operaciones está declarada como pendiente en `SDD.md` §8.2.
+
+### `reset_password`
+- **Descripción:** Restablece la contraseña de un usuario (hash bcrypt nuevo).
+- **Ubicación Backend:** `scripts/reset-password.js`.
+- **Entrada:** argumentos de línea de comandos (email + nueva contraseña).
+- **Salida:** la contraseña actualizada (confirmación por consola).
+- **Notas:** el hash nuevo se genera con bcrypt en el servidor; la contraseña **en claro** solo existe en el argumento de línea de comandos (no se loguea ni se guarda).
+- **Errores:** ninguno — el script aborta con un mensaje en stderr si el usuario no existe.
+- **Estado MCP:** 🔧 extraer (operación de consola; sin tool).
+- **Verificación:** manual (reset + login).
+- **Spec:** *(pendiente)* — la spec de operaciones está declarada como pendiente en `SDD.md` §8.2.
+
+### `check_db`
+- **Descripción:** Inspecciona la base de datos (conteos, salud, esquema) sin modificarla.
+- **Ubicación Backend:** `scripts/check-db.js` · `scripts/check-db-stats.js` · `scripts/check-db-2.js` · `scripts/check-db-3.js`.
+- **Entrada:** variables de entorno de la BD (`DATABASE_URL`).
+- **Salida:** un informe por consola (conteos por tabla, claves activas, buckets de rate limit).
+- **Notas:** **solo lectura**: nunca escribe en la BD. En producción la URL real la construye el adapter libSQL (`src/lib/db.ts`), no el placeholder del schema.
+- **Errores:** ninguno — el script aborta con un mensaje en stderr si no puede conectar.
+- **Estado MCP:** 🔧 extraer (operación de consola; sin tool).
+- **Verificación:** manual (salida por consola).
+- **Spec:** *(pendiente)* — la spec de operaciones está declarada como pendiente en `SDD.md` §8.2.
+
+### `cleanup_test_data`
+- **Descripción:** Limpia los datos y las keys de prueba del entorno (sandbox).
+- **Ubicación Backend:** `scripts/cleanup-test-data.js` · `scripts/cleanup-test-keys.js`.
+- **Entrada:** argumentos de línea de comandos (usuario/keys objetivo).
+- **Salida:** el entorno limpio (confirmación por consola).
+- **Notas:** operación **destructiva**: solo sobre datos de prueba. Los scripts son **ESM**.
+- **Errores:** ninguno — el script aborta con un mensaje en stderr si no puede conectar.
+- **Estado MCP:** 🔧 extraer (operación de consola; sin tool).
+- **Verificación:** manual (salida por consola).
+- **Spec:** *(pendiente)* — la spec de operaciones está declarada como pendiente en `SDD.md` §8.2.
 
 ## 6. Desarrollo (recetas del repo)
 
-| Skill | Receta |
-|---|---|
-| `add_view` | `AGENTS.md` §6: crear `src/components/finzen/<vista>-view.tsx` → **añadir la clave a `VIEW_KEYS` (`src/lib/finzen/views.ts`)** → registrar el componente en `VIEWS` (`app-shell.tsx`) y el icono/etiqueta en `VIEW_REGISTRY` (`view-registry.tsx`) → `MOBILE_PRIMARY`/`MOBILE_SECONDARY`/`MOBILE_MORE` → claves en `i18n.ts` (es+en). Los mapas son `Record<ViewKey, …>` → `tsc` **falla** si falta una vista (anti-drift). |
-| `view_deep_link` | `src/lib/finzen/views.ts` (`VIEW_KEYS`, `parseViewKey`) + `src/components/finzen/view-route-sync.tsx` (`useSearchParams` **dentro de un `<Suspense>`**) + `src/hooks/use-view-navigation.ts` (`navigate()`): toda vista es direccionable por `/?view=<key>`; el back/forward funciona porque cada cambio de vista hace `router.push`; la canonicalización de `view` **preserva el resto de query params** (filtros). Verificación: `bun run verify` + abrir `/?view=<key>` en el navegador. |
-| `keyboard_shortcuts` | `src/hooks/use-global-shortcuts.ts` + `src/components/finzen/command-palette.tsx` + `src/components/finzen/shortcuts-dialog.tsx`: atajos globales `⌘K`/`Ctrl+K` (paleta), `?` (ayuda), `Alt+1..7` (vista N), `Alt+N` (nueva transacción). Reglas: nunca disparar atajos con el foco en un campo editable ni con un modal abierto; la tabla de atajos se define en **una** constante compartida por el handler y el diálogo de ayuda. Verificación: `bun run verify` + recorrido manual por teclado. |
-| `destructive_undo` | `src/lib/services/undo-service.ts` + `src/app/api/undo/route.ts` + `src/hooks/use-undo.ts`: snapshot en memoria durante 10 s; restore con ID original; **recibo HMAC firmado en el DELETE y validado antes de escribir** (prueba de propiedad: el snapshot viene del cliente); precondición `updatedAt` para lotes importados; no modifica `/api/v1/*`. |
-| `error_boundary` | `src/app/error.tsx` + `src/app/global-error.tsx` + `src/components/finzen/view-error-boundary.tsx`: fallback i18n, retry + dashboard, logging saneado; los errores de acciones siguen mostrándose como toast. |
-| `shared_rate_limit` | `src/lib/services/rate-limit.ts` (contratos + `createRateLimiter` + store en memoria) + `src/lib/services/rate-limit-store.ts` (store compartido Turso). Todo endpoint autenticado por API key debe llamar a `authenticateV1Request` (v1) o usar el mismo *scope* `key:<sha256>`; **nunca** crear un `Map` en memoria como autoridad (solo como *fallback* degradado). Verificación: `bun run verify` + test de burst 429 (`scripts/e2e-rate-limit-v1.js`). **El burst necesita una API key FRESCA**: el cubeto es por key con ventana fija anclada al primer hit ⇒ si la key ya se usó (p. ej. en otra suite de la misma corrida), el burst de 60 falla antes (36/60) **sin regresión**. Encadena las suites con una key distinta por suite. |
-| `deprecate_endpoint` | `src/lib/http/deprecation.ts`: `withLegacyDeprecation(res, successor)` añade `Deprecation: true` + `Sunset` + `Link … rel="successor-version"`; los errores se normalizan al shape `{ success:false, error:<snake_case>, message }` **sin tocar el shape de éxito**; la fecha de `Sunset` es una constante compartida y el test de contrato verifica que coincide literalmente con `SDD.md` (anti-drift). |
-| `add_endpoint_interno` | `getServerSession(authOptions)` + early return 401 sin `session.user.id` |
-| `add_endpoint_v1` | `authenticateV1Request` (`src/lib/auth/v1-api.ts`) + errores `{ success: false, error: snake_case }`. Los query params **inválidos se rechazan** con `400 <código_snake>` (`invalid_month` para `YYYY-MM`), nunca se ignoran en silencio; los errores usan **solo** códigos ya presentes en el set del contrato v1 (`invalid_month`, `not_found`, `forbidden`) para no romper el lock de `v1-contract.test.ts`; todo endpoint v1 nuevo **anuncia** su auth, su rate limit (cubeto `key:<sha256>` compartido) y su skill en `skills.md` antes de codificarse. |
-| `service_layer` | Al añadir lógica de negocio a `src/app/api/**`: (1) si necesita BD → función en `src/lib/services/` con `userId` explícito y retorno `{ ok: true, … } | { ok: false, code: <snake_case>, message }`; (2) si es una regla compartida cliente↔servidor → módulo **puro** (cero React/Next/Prisma) en `src/lib/finzen/`; (3) el route handler queda como adaptador delgado (auth → permiso → parseo → servicio → status/body) y **no** contiene reglas; (4) toda extracción es **preservadora de comportamiento** salvo corrección documentada en `SDD.md` §2; (5) el `code` de error siempre snake_case y el body v1 siempre `{ success: false, error, message }`. |
-| `shared_alerts_engine` | `src/lib/finzen/alerts.ts` es el **único** motor de las 5 reglas (cliente `src/hooks/use-alerts.ts`, servidor `src/lib/services/alerts-service.ts`). Al añadir o cambiar una regla: (1) edita **solo** el motor; (2) actualiza el shape canónico `Alert` + `AlertData`; (3) si la regla debe aparecer en la legacy, añade su proyección a `toLegacyAlerts()` **sin** cambiar el shape `{ severity, message }`; (4) los ids/títulos/mensajes del cliente son **contrato visible**: no se cambian sin actualizar `alerts.test.ts`; (5) `budgetScope` declara la política de periodo (`reference_month` = comportamiento actual del cliente; `budget_period` = `budgetPeriodRange`, usado por los sucesores v1). |
-| `db_schema_change` | Editar `schema.prisma` → `bun run db:generate` → `bun run db:push` → sincronizar interfaces del store (frontera de tipos) |
-| `verify_quality` | `bun run verify` — **lint + typecheck + test + build** (barrera mínima obligatoria); `bun run test` para iterar rápido |
-| `transaction_drilldown` | `src/lib/finzen/transaction-filters.ts` (parse/serialize puros de los filtros) + `src/lib/finzen/view-href.ts` (`buildViewHref`) + `src/hooks/use-transaction-filters.ts` + `src/hooks/use-view-navigation.ts` (`navigate(view, { filters })`): todo drill-down va a `?view=transactions` con filtros en la URL (`category`, `account`, `type`, `from`, `to`, `q`); la **URL es la fuente de verdad**; los parámetros inválidos se descartan (patrón `parseViewKey`); nunca llamar `setActiveView` desde un componente; la affordance es siempre un `<button type="button">` con `aria-label` i18n. Verificación: `bun run verify` + abrir `/?view=transactions&category=<id>&from=YYYY-MM-DD&to=YYYY-MM-DD`. |
-| `unit_test` | `vitest.config.mts` (Node, `environment: 'node'`, alias `@/`, `globals: false`) + tests en `src/**/__tests__/*.test.ts` + `tests/setup.ts`: importar `describe`/`it`/`expect` de `vitest` explícitamente; `vi.mock('@/lib/db')` para no tocar la BD de dev ni Turso (la BD real de test es un SQLite temporal, borrado al final); `NEXTAUTH_SECRET` de pruebas en `tests/setup.ts`; sin `as any`; sin `jsdom` mientras no haya tests de componentes. Comando: `bun run test` (incluido en `bun run verify`). |
+### `add_view`
+- **Descripción:** Añade una vista nueva al shell (ruta, icono, navegación móvil e i18n).
+- **Ubicación Backend:** `src/components/finzen/app-shell.tsx` + `src/lib/finzen/views.ts` (`VIEW_KEYS`) + `src/components/finzen/view-registry.tsx` + `src/components/finzen/bottom-tab-bar.tsx`.
+- **Entrada:** un `ViewKey` nuevo (union de `VIEW_KEYS`).
+- **Salida:** la vista direccionable en `/?view=<viewKey>` y registrada en la navegación.
+- **Notas:** receta de `AGENTS.md` §6: crear `src/components/finzen/<vista>-view.tsx` → **añadir la clave a `VIEW_KEYS`** → registrar el componente en `VIEWS` y el icono/etiqueta en `VIEW_REGISTRY` → `MOBILE_PRIMARY`/`MOBILE_SECONDARY`/`MOBILE_MORE` → claves en `src/lib/finzen/i18n.ts` (es+en). Los mapas son `Record<ViewKey, …>` → `tsc` **falla** si falta una vista (anti-drift).
+- **Errores:** ninguno — falla el **type-check** si falta registrar la vista en un mapa.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + abrir `/?view=<key>` en el navegador.
+- **Spec:** *(pendiente)* — la spec de navegación está declarada como pendiente en `SDD.md` §8.2.
+
+### `view_deep_link`
+- **Descripción:** Hace que cada vista sea direccionable por URL y que el back/forward del navegador funcione.
+- **Ubicación Backend:** `src/lib/finzen/views.ts` (`VIEW_KEYS`, `parseViewKey`) + `src/components/finzen/view-route-sync.tsx` (`useSearchParams` **dentro de un `<Suspense>`**) + `src/hooks/use-view-navigation.ts` (`navigate()`).
+- **Entrada:** un `ViewKey` (y filtros opcionales de transacciones).
+- **Salida:** la URL `/?view=<viewKey>` y el store sincronizado (`activeView`).
+- **Notas:** como `/` se **prerenderiza estáticamente**, `useSearchParams()` solo puede usarse dentro de un límite `<Suspense>` (error de build en caso contrario). La canonicalización de `view` **preserva el resto de query params** (filtros).
+- **Errores:** ninguno — un `view` ausente o inválido cae a `dashboard` (parseo total).
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + abrir `/?view=<key>` en el navegador.
+- **Spec:** *(pendiente)* — la spec de navegación está declarada como pendiente en `SDD.md` §8.2.
+
+### `keyboard_shortcuts`
+- **Descripción:** Atajos globales del shell (paleta de comandos, ayuda, salto de vista, nueva transacción).
+- **Ubicación Backend:** `src/hooks/use-global-shortcuts.ts` + `src/components/finzen/command-palette.tsx` + `src/components/finzen/shortcuts-dialog.tsx` + `src/lib/finzen/shortcuts.ts`.
+- **Entrada:** teclado (`⌘K`/`Ctrl+K`, `?`, `Alt+1..7`, `Alt+N`).
+- **Salida:** la acción correspondiente (paleta, diálogo de ayuda, cambio de vista, alta).
+- **Notas:** los atajos se ignoran con el foco en un campo editable o con un modal abierto (única excepción: `⌘K`/`Ctrl+K`). La tabla de atajos vive en **una** constante compartida por el handler y el diálogo.
+- **Errores:** ninguno — conflicto de foco no produce error visible.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + recorrido manual por teclado.
+- **Spec:** *(pendiente)* — la spec de diseño está declarada como pendiente en `SDD.md` §8.2.
+
+### `destructive_undo`
+- **Descripción:** Permite deshacer un borrado (10 s) restaurando la fila con su id original, con prueba de propiedad por recibo HMAC.
+- **Ubicación Backend:** `src/lib/services/undo-service.ts` + `src/app/api/undo/route.ts` + `src/hooks/use-undo.ts` + `src/lib/services/undo-receipt.ts` (`issueUndoReceipt`, `verifyUndoReceipt`).
+- **Entrada:** `{ kind, snapshot, receipt }` (el `userId` sale de la sesión).
+- **Salida:** `{ success: true, kind, outcome: "restored"|"already_restored", restoredId }` o `{ success: false, error, message }`.
+- **Notas:** snapshot **solo en memoria** (nunca `localStorage`); un solo undo pendiente (no una pila); el recibo ata `userId` + `kind` + `id` + hash del snapshot y se valida **antes de escribir**; las importaciones masivas solo se revierten si ninguna fila cambió; **no** modifica `/api/v1/*`.
+- **Errores:** `401 unauthorized` · `400 invalid_undo_payload` · `404 not_found` · `422 invalid_transaction` · `422 invalid_account` · `422 invalid_category` · `422 invalid_budget_item` · `422 undo_batch_too_large` · `409 undo_conflict` · `409 undo_dependency_missing` · `409 undo_batch_conflict` · `500 undo_failed`.
+- **Estado MCP:** 🔧 extraer (capacidad de la UI interna; sin tool público).
+- **Verificación:** `src/lib/services/__tests__/undo-service.test.ts` · `src/lib/services/__tests__/undo-receipt.test.ts` (0 escrituras en los caminos de error).
+- **Spec:** `docs/specs/undo.md`
+
+### `error_boundary`
+- **Descripción:** Contiene los errores de render/lifecycle del shell con un fallback i18n y logging saneado.
+- **Ubicación Backend:** `src/app/error.tsx` + `src/app/global-error.tsx` + `src/components/finzen/view-error-boundary.tsx` + `src/lib/finzen/error-report.ts`.
+- **Entrada:** un error de render (excepción de React).
+- **Salida:** la pantalla de fallback con reintento + vuelta al dashboard.
+- **Notas:** los errores de **acciones** del usuario (borrar, guardar) se muestran como **toast**, nunca como pantalla completa: los boundaries solo contienen errores de render/lifecycle. El logging es saneado (tipo, digest y stack; nunca datos personales).
+- **Errores:** ninguno — el boundary **contiene** el error.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + provocar un error de render en modo desarrollo.
+- **Spec:** *(pendiente)* — la spec de diseño está declarada como pendiente en `SDD.md` §8.2.
+
+### `shared_rate_limit`
+- **Descripción:** Limita las peticiones por API key con un contador **compartido** entre rutas y lambdas (Turso/libSQL), con fallback degradado en memoria.
+- **Ubicación Backend:** `src/lib/services/rate-limit.ts` (contratos + `createRateLimiter` + store en memoria) + `src/lib/services/rate-limit-store.ts` (store compartido Turso) + `src/lib/auth/v1-api.ts`.
+- **Entrada:** la API key (el cubeto es `key:<sha256>`, **nunca** la key cruda).
+- **Salida:** la decisión de la petición (`allow` o `deny` con `retryAfterMs`).
+- **Notas:** **nunca** un `Map` en memoria como autoridad (solo como *fallback* degradado). El **mismo scope** lo usan `/api/v1/*` y las legacy `/api/agent/*` ⇒ cambiar de ruta no esquiva el límite. Si el store compartido falla se sigue sirviendo con el contador en memoria y se registra un log saneado (`{ scope, reason, name }`, sin key ni hash); el modo `strict` (`FINZEN_RATE_LIMIT_FAIL_MODE=strict`) existe para la exposición MCP.
+- **Errores:** `429 rate_limited` (en la ruta) — el límite no es un error del servicio sino una respuesta HTTP con `Retry-After` + `X-RateLimit-*`.
+- **Estado MCP:** 🔧 extraer (infraestructura; sin tool).
+- **Verificación:** `src/lib/services/__tests__/rate-limit.test.ts` · `src/lib/services/__tests__/rate-limit-store.db.test.ts` · burst 429 con `scripts/e2e-rate-limit-v1.js` (**requiere una API key FRESCA** por suite: el cubeto es por key con ventana fija anclada al primer hit).
+- **Spec:** *(pendiente)* — la spec de rate limit está declarada como pendiente en `SDD.md` §8.2.
+
+### `deprecate_endpoint`
+- **Descripción:** Marca una ruta legacy como deprecada (headers `Deprecation`/`Sunset`/`Link` + errores normalizados) sin tocar su shape de éxito.
+- **Ubicación Backend:** `src/lib/http/deprecation.ts` (`withLegacyDeprecation`, `legacyDeprecationHeaders`, `LEGACY_API_SUNSET`, `LEGACY_SUCCESSOR`).
+- **Entrada:** la respuesta de la ruta legacy + la lista de sucesores v1.
+- **Salida:** la misma respuesta **más** `Deprecation: true`, `Sunset: Sun, 14 Feb 2027 00:00:00 GMT` y `Link … rel="successor-version"`.
+- **Notas:** los errores se normalizan al shape `{ success:false, error:<snake_case>, message }` **sin tocar el shape de éxito**; la fecha de `Sunset` es una constante compartida y el test de contrato verifica que coincide literalmente con `SDD.md` (anti-drift).
+- **Errores:** ninguno — es un envoltorio de respuesta.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `src/lib/http/__tests__/deprecation.test.ts` · `src/lib/services/__tests__/legacy-contract.test.ts`.
+- **Spec:** `docs/specs/legacy-deprecation.md`
+
+### `add_endpoint_interno`
+- **Descripción:** Receta para añadir una ruta interna (con sesión de NextAuth) como adaptador delgado.
+- **Ubicación Backend:** `src/app/api/transactions/route.ts` (patrón de ruta interna) + `src/lib/auth/auth-options.ts` (`authOptions`) + `getServerSession()` de `next-auth`.
+- **Entrada:** el método HTTP y el body del transporte.
+- **Salida:** la respuesta JSON de la ruta (200/201/4xx).
+- **Notas:** receta de `AGENTS.md` §6: `getServerSession(authOptions)` + early return 401 sin `session.user.id` → parseo del transporte → **servicio** con el `userId` de la sesión → status + body. La lógica de negocio **nunca** va en el handler.
+- **Errores:** `401 unauthorized` (sin sesión) — los demás códigos los decide el servicio.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + test de la ruta en `src/lib/services/__tests__/`.
+- **Spec:** `docs/specs/services.md`
+
+### `add_endpoint_v1`
+- **Descripción:** Receta para añadir una ruta pública v1 (con API key) como adaptador delgado.
+- **Ubicación Backend:** `src/app/api/v1/**/route.ts` (patrón) + `src/lib/auth/v1-api.ts` (`authenticateV1Request`, `hasPermission`).
+- **Entrada:** headers (`X-API-Key` / `Authorization: Bearer`), query params y body JSON.
+- **Salida:** `{ success: true, … }` o `{ success: false, error: <snake_case>, message }`.
+- **Notas:** los query params **inválidos se rechazan** con `400 <código_snake>` (`invalid_month` para `YYYY-MM`), nunca se ignoran en silencio; los errores usan **solo** códigos ya presentes en el set del contrato v1 (`invalid_month`, `not_found`, `forbidden`) para no romper el lock de `v1-contract.test.ts`; toda ruta v1 nueva **anuncia** su auth, su rate limit (cubeto `key:<sha256>` compartido) y su skill en este catálogo **antes** de codificarse.
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited` — más los códigos de negocio que devuelva el servicio.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + `src/lib/auth/__tests__/v1-contract.test.ts` (lock del contrato).
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/services.md`
+
+### `service_layer`
+- **Descripción:** Receta para decidir dónde vive la lógica de negocio (servicio con BD vs. módulo puro) y cómo se preserva el contrato al extraer.
+- **Ubicación Backend:** `src/lib/services/` (servicios con BD) + `src/lib/finzen/` (módulos puros) + `docs/specs/services.md`.
+- **Entrada:** una regla de negocio nueva o extraída de un handler.
+- **Salida:** una función en `src/lib/services/<x>-service.ts` (con `userId` explícito y retorno `{ ok: true, … } | { ok: false, code, message }`) o un módulo **puro** (cero React/Next/Prisma).
+- **Notas:** (1) si necesita BD → función en `src/lib/services/` con `userId` explícito y retorno discriminado; (2) si es una regla compartida cliente↔servidor → módulo **puro**; (3) el route handler queda como adaptador delgado (auth → permiso → parseo → servicio → status/body) y **no** contiene reglas; (4) toda extracción es **preservadora de comportamiento** salvo corrección documentada en `SDD.md` §2; (5) el `code` de error siempre snake_case y el body v1 siempre `{ success: false, error, message }`.
+- **Errores:** ninguno — es una receta; el `code` de error del servicio sí es snake_case.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + test del servicio afectado (`src/lib/services/__tests__/`).
+- **Spec:** `docs/specs/services.md`
+
+### `shared_alerts_engine`
+- **Descripción:** Receta para añadir o cambiar una regla de alerta sin duplicar la implementación.
+- **Ubicación Backend:** `src/lib/finzen/alerts.ts` (motor puro) + `src/hooks/use-alerts.ts` (cliente) + `src/lib/services/alerts-service.ts` (servidor).
+- **Entrada:** una regla nueva (o una modificación de una existente).
+- **Salida:** el shape canónico `Alert` + `AlertData` actualizado y la proyección legacy (si aplica).
+- **Notas:** (1) edita **solo** el motor; (2) actualiza el shape canónico `Alert` + `AlertData`; (3) si la regla debe aparecer en la legacy, añade su proyección a `toLegacyAlerts()` **sin** cambiar el shape `{ severity, message }`; (4) los ids/títulos/mensajes del cliente son **contrato visible**: no se cambian sin actualizar `src/lib/finzen/__tests__/alerts.test.ts`; (5) `budgetScope` declara la política de periodo (`reference_month` = comportamiento actual del cliente; `budget_period` = `budgetPeriodRange`, usado por los sucesores v1).
+- **Errores:** ninguno — el motor es una función total (datos ausentes ⇒ regla no disparada).
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `src/lib/finzen/__tests__/alerts.test.ts` · `src/lib/services/__tests__/alerts-service.db.test.ts`.
+- **Spec:** `docs/specs/alerts.md`
+
+### `db_schema_change`
+- **Descripción:** Receta para cambiar el schema de Prisma sin romper la frontera cliente↔servidor.
+- **Ubicación Backend:** `prisma/schema.prisma` + `src/types/db.ts` (DTOs derivados) + `src/types/db.assert.ts` (aserciones de compilación).
+- **Entrada:** el cambio de schema (columna nueva, eliminada o de otro tipo).
+- **Salida:** el cliente regenerado + los DTOs derivados actualizados (automáticos) + las listas de claves de los tests al día.
+- **Notas:** la frontera de tipos se **deriva** (`Prisma.XGetPayload` + `Jsonify`), no se mantiene a mano ⇒ el drift es imposible por construcción. Orden: schema → `bun run db:generate` → `bun run db:push` (o el script de migración con `--dry-run`) → `src/types/db.assert.ts` verifica el ajuste → tests (`T-DMMF`, `T-DTO-KEYS`).
+- **Errores:** ninguno — el **type-check** falla (`TS2344`) si el schema y los DTO divergen, y el test T-DMMF falla si el cliente generado está desfasado.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run db:generate` + `bun run verify`.
+- **Spec:** `docs/specs/client-data-model.md`
+
+### `verify_quality`
+- **Descripción:** Barrera de calidad obligatoria antes de cerrar cualquier tarea (lint + typecheck + test + build).
+- **Ubicación Backend:** `package.json` (scripts `lint`, `typecheck`, `test`, `verify`, `build`) + `vitest.config.mts`.
+- **Entrada:** el árbol de trabajo del repo.
+- **Salida:** un `bun run verify` en verde (o el detalle exacto del fallo).
+- **Notas:** `bun run verify` = **lint + typecheck + test + build**; `bun run test` itera rápido. Los tests **nunca** apuntan a `db/custom.db` ni a Turso: la BD de test es un SQLite temporal que se borra al terminar. No existe cierre con la barrera en rojo.
+- **Errores:** ninguno — el comando falla con el detalle del paso que rompió.
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** es el propio verificador de la receta.
+- **Spec:** *(pendiente)* — la spec de desarrollo está declarada como pendiente en `SDD.md` §8.2.
+
+### `transaction_drilldown`
+- **Descripción:** Receta para que todo drill-down (categoría, cuenta, periodo) vaya a `?view=transactions` con filtros en la URL.
+- **Ubicación Backend:** `src/lib/finzen/transaction-filters.ts` (parse/serialize puros de los filtros) + `src/lib/finzen/view-href.ts` (`buildViewHref`) + `src/hooks/use-transaction-filters.ts` + `src/hooks/use-view-navigation.ts` (`navigate(view, { filters })`).
+- **Entrada:** la acción de drill-down (categoría, cuenta, tipo, rango o texto).
+- **Salida:** la URL `/?view=transactions&category=<id>&account=<id>&type=<income|expense|transfer|adjustment>&from=YYYY-MM-DD&to=YYYY-MM-DD&q=<texto>`.
+- **Notas:** la **URL es la fuente de verdad**; los parámetros inválidos se descartan (patrón `parseViewKey`); nunca llamar `setActiveView` desde un componente; la affordance es siempre un `<button type="button">` con `aria-label` i18n que incluye el dato real. El destino de un presupuesto usa **el mismo periodo** que el cálculo del gasto mostrado.
+- **Errores:** ninguno — un parámetro inválido se ignora (parseo total, sin toast).
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run verify` + abrir `/?view=transactions&category=<id>&from=YYYY-MM-DD&to=YYYY-MM-DD`.
+- **Spec:** *(pendiente)* — la spec de drill-down está declarada como pendiente en `SDD.md` §8.2.
+
+### `unit_test`
+- **Descripción:** Receta para escribir tests unitarios y de integración sobre una BD temporal.
+- **Ubicación Backend:** `vitest.config.mts` (Node, `environment: 'node'`, alias `@/`, `globals: false`) + `tests/setup.ts` + `tests/global-setup.ts` + `src/**/__tests__/*.test.ts`.
+- **Entrada:** el comportamiento a probar (unidades puras o servicios con BD).
+- **Salida:** un test Vitest que pasa (y que **falla** cuando el comportamiento se rompe).
+- **Notas:** importar `describe`/`it`/`expect` de `vitest` explícitamente; `vi.mock('@/lib/db')` para no tocar la BD de dev ni Turso (la BD real de test es un SQLite temporal, borrado al final); `NEXTAUTH_SECRET` de pruebas en `tests/setup.ts`; sin `as any`; sin `jsdom` mientras no haya tests de componentes. `tsconfig.json` no se toca ⇒ los tests entran en `tsc --noEmit` y en el type-check del `next build` (un test no puede mentir sobre los tipos).
+- **Errores:** ninguno — un test que falla **es** el resultado (verificación en rojo = hay que arreglar).
+- **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
+- **Verificación:** `bun run test` (rápido) o `bun run verify` (barrera completa).
+- **Spec:** *(pendiente)* — la spec de desarrollo está declarada como pendiente en `SDD.md` §8.2.
+
+## 7. Catálogo vivo: reglas verificables (R1–R10)
+
+> **Por qué:** el criterio de salida de la Fase 2 es «toda capacidad nueva nace
+> documentada en `skills.md` antes de codificarse». Una frase en un `.md` no
+> es un criterio de salida: tiene que **comprobarse**. Cada regla de abajo
+> tiene un test que **falla** cuando alguien se desincroniza.
+
+| # | Regla | Test | Qué detecta |
+|---|---|---|---|
+| **R1** | Toda entrada de skill tiene los 9 campos obligatorios: **Descripción, Ubicación, Entrada, Salida, Notas, Errores, Estado MCP, Verificación, Spec** | `tests/skills-catalog.test.ts` | Una skill nueva sin contrato ⇒ el test nombra la skill y el campo que falta |
+| **R2** | Todo **fichero** citado en `skills.md`, `SDD.md`, `AGENTS.md`, `agents/orchestrator.md` y `docs/specs/**` **existe en disco** (ruta con raíz conocida + extensión) | `tests/doc-paths.test.ts` | Hoy nadie comprueba que `v1-helpers.ts:128` siga existiendo ⇒ con el test, falla al instante |
+| **R3** | Todo **símbolo** citado (`fn()`) en la «Ubicación Backend» de una skill **existe** en el fichero citado (una función: declarada o importada; una constante o campo: presente) | `tests/skills-catalog.test.ts` | La skill dice `getNetWorthForUser()`; si se renombra, el test falla (no el MCP en runtime) |
+| **R4** | **Bidireccional rutas v1 ↔ skills:** las route files v1 se **escanean del filesystem** (`src/app/api/v1/**` → todo `route.ts`); cada una está citada en ≥1 skill, y toda skill con `Estado MCP: ✅ lista` que declare una ruta v1 la declara de verdad | `tests/skills-catalog.test.ts` | Una ruta v1 **nueva** sin skill = **hueco de capacidad** (hoy: `GET /api/v1/accounts`, `PATCH`/`DELETE` de `/api/v1/expenses|incomes` ⇒ cerradas en la Fase 2 con `list_accounts`, `update_transaction`, `delete_transaction`). El test lo demuestra con un **control negativo**: una ruta v1 inyectada (o creada en un árbol temporal fuera del repo) sin skill ⇒ la aserción falla |
+| **R5** | Toda skill **invocable** del orquestador existe aquí con el mismo nombre y estado MCP; y toda skill `✅ lista` de §1–§3 tiene fila en `agents/orchestrator.md` | `tests/skills-catalog.test.ts` | Un nombre renombrado en un sitio y no en el otro |
+| **R6** | Toda spec de `docs/specs/` tiene las **9 secciones** de la plantilla y referencia ≥1 skill existente; y toda skill con `Spec:` apunta a una spec real (o marca `*(pendiente)*`) | `tests/specs.test.ts` | Una spec a medio escribir, o una spec que cita una skill inexistente |
+| **R7** | **Presupuesto de `any`:** el nº de `: any` / `as any` / `<any>` en `src/**` **no supera el techo actual, que es el recuento EXACTO (11)**, y la **capa API (`src/app/api/**`) está en 0** | `tests/no-any-regression.test.ts` | `AGENTS.md` §5 («sin `as any`») deja de ser una frase: un `any` **nuevo** (en un fichero nuevo incluido) **de esas tres formas** rompe el build. El lint no puede hacerlo (`no-explicit-any` está apagado y `noImplicitAny: false`) ⇒ el techo lo verifica un **test**; el techo se mantiene **igual al recuento real** (lock), de modo que `+1 any` ⇒ **rojo** y `+1 any` en la capa API ⇒ **rojo**. **Límite declarado:** el patrón no cuenta `Record<string, any>` (única forma de evasión verificada) |
+| **R8** | **DMMF ↔ schema:** los 9 modelos de `prisma/schema.prisma` coinciden con `Prisma.dmmf.datamodel.models` | `src/lib/services/__tests__/db-types.db.test.ts` | Alguien edita el schema y olvida `bun run db:generate` ⇒ el test falla diciendo qué ejecutar |
+| **R9** | **Ruta ↔ DTO:** las claves JSON que devuelve cada ruta interna (`/api/transactions`, `/api/accounts`, `/api/categories`, `/api/budgets`) == `keyof` del DTO correspondiente | `src/lib/services/__tests__/db-types.db.test.ts` | La ruta deja de incluir `category` o añade un campo ⇒ el cliente y el DTO divergen (el drift que hoy no se ve) |
+| **R10** | **Fidelidad skill ↔ código** (subconjunto curado: las skills MCP-ready): los **códigos de error** listados en la skill = los `code:` reales del servicio | `tests/skills-catalog.test.ts` | La skill promete `invalid_currency` y el servicio devuelve `invalid_moneda` |
+
+> **R10 es acotado a propósito:** generalizarlo a las ~46 skills exigiría parsear
+> todas las fuentes y su coste de mantenimiento superaría el beneficio. El
+> subconjunto curado se declara explícitamente en el test.
 
 ## Regla de alta de skills
 
 Ninguna capacidad nueva se expone (UI, API v1 ni MCP) sin: (1) entrada en
 este catálogo con el formato de alta, (2) reflejo del contrato en `SDD.md` §3
-si es público, y (3) verificación definida antes de implementar. El
+si es público, (3) **spec de la feature en `docs/specs/`** (o `Spec: *(pendiente)*`
+marcado como tal), y (4) verificación definida antes de implementar. El
 `estado MCP` se actualiza al avanzar las fases del roadmap (`SDD.md` §6).
 Renombrar una skill exige actualizar Orquestador + `SDD.md` §3 en el mismo
 cambio.
+
+**Orden de la alta (convención 13, Fase 2):** *spec* (`docs/specs/`) →
+*catálogo* (`skills.md`) → *código* → *tests* (R1–R10). El catálogo describe
+capacidades; la spec explica la feature; `SDD.md` §8 solo indexa. Un payload de
+wire vive en **un** sitio: si la spec y esta entrada necesitan el mismo shape,
+la spec lo referencia y aquí se resume.
+
+**Alta de una ruta v1 nueva:** además de lo anterior, la ruta debe (a) usar
+`authenticateV1Request`, (b) compartir el cubeto de rate limit `key:<sha256>`,
+(c) devolver `{ success: false, error: <snake_case> }` en **todo** error, y
+(d) tener su skill en este catálogo **antes** de codificarse.

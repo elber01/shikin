@@ -64,13 +64,14 @@ Ver `.env.example`. En Vercel configura como mínimo:
 ## Estructura
 
 ```
-prisma/schema.prisma     # 8 modelos (User, Session, Account, Category, Transaction, Budget, BudgetItem, ApiKey)
+prisma/schema.prisma     # 9 modelos (User, Session, Account, Category, Transaction, Budget, BudgetItem, ApiKey, RateLimitBucket)
 src/app/api/             # API routes (auth, accounts, transactions, budgets, v1/*)
 src/components/finzen/   # Vistas (dashboard, transacciones, cuentas, presupuestos, ...)
 src/lib/db.ts            # PrismaClient: Turso (prod) / file SQLite (dev) con fail-fast
 src/lib/finzen/          # i18n, monedas/FX, categorías seed, OCR, lógica financiera
 src/lib/auth/            # NextAuth options, API keys (SHA-256), verificación v1
-src/store/finzen-store.ts # Estado global (Zustand) — frontera de tipos del cliente
+src/store/finzen-store.ts # Estado global (Zustand) — tipos derivados en src/types/db.ts
+docs/specs/              # Specs por feature (Fase 2) — índice en SDD.md §8
 scripts/                 # Utilidades ESM (migración a Turso, keys, seeds)
 ```
 

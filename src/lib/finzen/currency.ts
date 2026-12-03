@@ -1,5 +1,13 @@
-export type CurrencyCode = 'USD' | 'DOP' | 'EUR' | 'USDT' | 'BTC';
 import { formatRelativeDateSafe } from './date-utils';
+import { type CurrencyCode } from './domain';
+
+/**
+ * `CurrencyCode` y su guard viven en `src/lib/finzen/domain.ts` (FUENTE
+ * CANÓNICA — AGENTS.md §5). Aquí solo se RE-EXPORTAN para no romper los
+ * ficheros que ya importan desde `currency.ts`.
+ */
+export type { CurrencyCode } from './domain';
+export { CURRENCY_CODES, isCurrencyCode } from './domain';
 
 export type Locale = 'es' | 'en';
 

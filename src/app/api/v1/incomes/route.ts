@@ -41,38 +41,11 @@
 import { NextResponse } from 'next/server';
 import { ensureDb } from '@/lib/db';
 import { authenticateV1Request, hasPermission } from '@/lib/auth/v1-api';
+import { transactionErrorResponse } from '@/lib/http/v1-errors';
 import {
   listTransactionsForUser,
   recordIncomeForUser,
-  type ApiTransactionErrorCode,
 } from '@/lib/services/transactions-service';
-
-/** Traduce el código del SERVICIO al status HTTP y al body v1 canónico. */
-function transactionErrorResponse(code: ApiTransactionErrorCode, msg: string): NextResponse {
-  switch (code) {
-    case 'not_found':
-      return NextResponse.json({ success: false, error: 'not_found', message: msg }, { status: 404 });
-    case 'invalid_amount':
-      return NextResponse.json(
-        { success: false, error: 'invalid_amount', message: msg },
-        { status: 422 }
-      );
-    case 'invalid_currency':
-      return NextResponse.json(
-        { success: false, error: 'invalid_currency', message: msg },
-        { status: 422 }
-      );
-    case 'invalid_date':
-      return NextResponse.json({ success: false, error: 'invalid_date', message: msg }, { status: 422 });
-    case 'account_not_found':
-      return NextResponse.json(
-        { success: false, error: 'account_not_found', message: msg },
-        { status: 422 }
-      );
-    case 'no_account':
-      return NextResponse.json({ success: false, error: 'no_account', message: msg }, { status: 422 });
-  }
-}
 
 // ─────────────────────────────────────────────────────────────
 // POST — register a new income

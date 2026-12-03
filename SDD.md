@@ -19,7 +19,7 @@
   - Net worth = `asset + investment + equity − liability` (`src/lib/finzen/finance.ts`); las cuentas virtuales `income`/`expense` NO cuentan como riqueza.
 - **Fail-Fast:** La aplicación exige `DATABASE_URL` válida en producción (Turso via `@prisma/adapter-libsql`) y `NEXTAUTH_SECRET`.
   - `src/lib/db.ts` se rehúsa a servir con SQLite efímero en producción (fix del hallazgo P0-1: cada lambda perdía datos). El `url` de `schema.prisma` es un placeholder de validación; la conexión real la construye el adapter en runtime.
-- **Estado en cliente:** Zustand (`src/store/finzen-store.ts`) es la fuente única del cliente; sus interfaces son la frontera de tipos y deben permanecer sincronizados con `prisma/schema.prisma` (la asignación cruda en `loadData` hace que un drift compile pero rompa en runtime).
+- **Estado en cliente:** Zustand (`src/store/finzen-store.ts`) es la fuente única del cliente. **Fase 2 (✅ 01-dic-2026):** sus tipos **se derivan** de `prisma/schema.prisma` (`src/types/db.ts` → `Prisma.XGetPayload` + `Jsonify`) ⇒ el drift store↔Prisma deja de ser posible **por construcción**; `loadData` valida `currency`/`type` con los guards canónicos (`src/lib/finzen/domain.ts`) en vez de castear a ciegas.
 - **Navegación:** el shell vive en `src/app/page.tsx` (ruta única `/`); las vistas se direccionan con `?view=<viewKey>` y se sincronizan con el store mediante `src/components/finzen/view-route-sync.tsx`. La paleta de comandos (`src/components/finzen/command-palette.tsx`) y el diálogo de atajos (`shortcuts-dialog.tsx`) son UI pura: no alteran ningún contrato de API.
 - **Undo (10-U3):** las eliminaciones iniciadas en la UI conservan un snapshot autoritativo del objeto eliminado en memoria del cliente durante 10 segundos. `POST /api/undo`, autenticado con sesión interna, restaura el registro con su ID original. No existe tabla de undo ni persistencia del snapshot: recargar, cerrar la pestaña o cerrar sesión descarta la posibilidad de deshacer.
 - **Filtros y drill-down (10-U4):** la vista de transacciones es direccionable con filtros en la query: `/?view=transactions&category=<id>&account=<id>&type=<income|expense|transfer|adjustment>&from=YYYY-MM-DD&to=YYYY-MM-DD&q=<texto>`. La **URL es la fuente de verdad** de los filtros; no hay estado de filtros en el store (el único buffer local es el input de búsqueda, que se re-sincroniza con la URL). El parseo es total: un parámetro inválido se descarta sin error visible.
@@ -69,7 +69,9 @@
   |---|---|
   | `record_expense` / `record_income` | Routes v1 + `v1-helpers` (resolución fuzzy de categoría y cuenta) → servicio `src/lib/services/transactions-service.ts` |
   | `create_account` / `update_account` / `delete_account` | Routes v1 `POST /api/v1/accounts` + `PATCH`/`DELETE /api/v1/accounts/:id` + servicio `src/lib/services/accounts-service.ts` |
+  | `list_accounts` | `GET /api/v1/accounts` + servicio `src/lib/services/accounts-service.ts` (`listAccountsForUser`) — **descubre el `account_id`** antes de registrar un gasto o un ingreso |
   | `list_transactions` | `GET /api/v1/expenses|incomes` + legacy `/api/agent/transactions` → servicio `src/lib/services/transactions-service.ts` |
+  | `update_transaction` / `delete_transaction` | `PATCH`/`DELETE /api/v1/expenses|incomes/:id` → servicio `src/lib/services/transactions-service.ts` (borrado **físico**, sin snapshot de undo: el undo es capacidad de la UI interna) |
   | `get_financial_summary` | `GET /api/v1/summary` → servicio `src/lib/services/analytics-service.ts` (`getV1MonthlySummaryForUser`; **no convierte** a `baseCurrency`) |
   | `get_net_worth` | `GET /api/v1/net-worth` + `analytics-service.ts` (`getNetWorthForUser`, sobre `computeNetWorth`/`computeTotalAssets`/`computeTotalLiabilities`/`computeTotalEquity`) |
   | `budget_progress` | `GET /api/v1/budget-progress` + `analytics-service.ts` (`getBudgetProgressForUser`, con `budgetPeriodRange`) |
@@ -105,7 +107,7 @@
 
 ## 5. Convenciones Transversales (resumen; detalle en `AGENTS.md` §5)
 
-1. Monedas: siempre `CurrencyCode` (`USD|DOP|EUR|USDT|BTC`) + utilidades de `src/lib/finzen/currency.ts`; montos con `tabular-nums`.
+1. Monedas: siempre `CurrencyCode` (`USD|DOP|EUR|USDT|BTC`) + utilidades de `src/lib/finzen/currency.ts`; montos con `tabular-nums`. **Fase 2:** la **fuente canónica** de los enums y sus guards pasa a `src/lib/finzen/domain.ts` (`CURRENCY_CODES`, `TRANSACTION_TYPES`, `isCurrencyCode`, `isTransactionType`); `currency.ts` los **re-exporta** ⇒ los imports existentes no cambian, pero las **copias** de los guards quedan prohibidas (verificable por test: reglas R3/R7 de `skills.md` §7).
 2. i18n: toda string visible en `src/lib/finzen/i18n.ts` (es + en), consumida con `translations[locale]`.
 3. UI: solo tokens semánticos (`bg-surface`, `var(--income)`, …). Prohibidos colores crudos y datos decorativos falsos (deltas/sparklines sin base real no se muestran).
 4. Seguridad: keys solo hasheadas; jamás loguear la clave cruda; secrets fuera del código; `.env` gitignored.
@@ -117,6 +119,12 @@
 10. **Drill-down y filtros en URL (convención 10-U4):** los agregados de Dashboard, Reportes, Presupuestos y Cuentas son navegables: el destino es siempre `?view=transactions` con filtros (`category`, `account`, `type`, `from`, `to`, `q`). La **URL es la fuente de verdad** de los filtros (compartible, con back/forward del navegador); la vista de transacciones los parsea, los canonicaliza y los escribe de vuelta por `useViewNavigation().navigate('transactions', { filters })`. Los parámetros inválidos se descartan de forma silenciosa y determinista (mismo patrón total que `parseViewKey`: `type` fuera de enum, fecha inexistente o id malformado → se ignoran; `from > to` → se normaliza). Un filtro que apunta a una categoría o cuenta que ya no existe muestra un aviso i18n y una acción de "quitar filtros", y ese filtro se trata como inactivo. Toda acción de drill-down es un `<button type="button">` real con `aria-label` i18n que incluye el dato real (categoría/cuenta + importe + periodo); los gráficos de `recharts` se exponen como `role="img"` + `aria-label` i18n y **nunca** son la única vía a una acción. Los agregados compuestos (patrimonio neto, ratio de ahorro, ahorro neto, total del presupuesto) **no** son clicables: no se crea una acción sin resultado real.
 11. **Rate limit compartido y rutas legacy (convención 11-A0):** todo limitador nuevo usa `src/lib/services/rate-limit.ts` (interfaz `RateLimitStore` enchufable: hoy Turso/libSQL); un `Map` en memoria **nunca** es la autoridad (solo *fallback* degradado). El identificador del cubeto es el **hash SHA-256 de la key** (`key:<hash>`), nunca la key cruda, y el **mismo scope** lo usan v1 y legacy. Las rutas deprecadas responden `Deprecation: true` + `Sunset` + `Link … rel="successor-version"`, normalizan sus errores al shape v1 **sin cambiar su shape de éxito**, y su fecha de retiro se prorroga si el sucesor aún no existe.
 12. **Capa de servicios (convención 12 — Fase 1):** la lógica de negocio vive en `src/lib/services/`; los route handlers de `src/app/api/**` son **adaptadores delgados** (auth + permiso + parseo del transporte + status + forma del body). Dos familias: (a) **servicios con BD** (`db` + scoping por `userId`), que devuelven la unión discriminada `{ ok: true, … } | { ok: false, code: <snake_case>, message }`; (b) **módulos puros** (cero React / Next / Prisma) para las reglas que cliente y servidor comparten — hoy `src/lib/finzen/alerts.ts` (motor de las 5 reglas) y `src/lib/services/double-entry.ts`. El motor de alertas tiene **una sola implementación**: el cliente (`src/hooks/use-alerts.ts`) y el servidor (`src/lib/services/alerts-service.ts`) la consumen; la ruta legacy **proyecta** el resultado a su shape histórico (`{ severity, message }`, 2 tipos) **sin cambiarlo**. Toda extracción a un servicio es **preservadora de comportamiento**, salvo corrección explícita documentada en esta spec.
+13. **SDD formal (convención 13 — Fase 2):** la documentación del sistema tiene **tres capas y ninguna repite un payload**:
+    - **`skills.md`** = **catálogo vivo**: una entrada por capacidad invocable con los campos obligatorios **Descripción · Ubicación · Entrada · Salida · Notas · Errores · Estado MCP · Verificación · Spec**.
+    - **`docs/specs/<feature>.md`** = **la spec de la feature**: por qué existe, contrato de entrada/salida, errores, doble entrada, reglas de dominio, i18n/a11y y verificación (plantilla: `docs/specs/_template.md`).
+    - **`SDD.md`** = **el sistema**: contratos v1 (§2), MCP (§3), modelo de datos (§4), convenciones (§5), roadmap (§6) y el **§8 = índice de specs** (enlaces, sin reescribir contratos).
+
+    Reglas: (a) un payload de wire vive en **un** sitio (la spec lo referencia; `skills.md` resume + enlaza); (b) toda capacidad nueva nace **documentada** (`skills.md` + spec) **antes** de codificarse; (c) el catálogo es **verificable por tests** (reglas R1–R10 en `skills.md` §7), no por una frase; (d) los tipos de la frontera cliente↔servidor se **derivan** de `prisma/schema.prisma` (`src/types/db.ts`) — nunca se escriben a mano.
 
 ## 6. Roadmap de Migración (SDD → Servicios → MCP → Multiagentes)
 
@@ -124,7 +132,7 @@
 |---|---|---|
 | **0 — Consolidación** | Deprecar `/api/agent/*` (o redirigir a v1) · rate limit sobre almacén compartido · limpiar dependencias muertas (`z-ai-web-dev-sdk`) · Vitest para `lib/finzen/` (finance, currency, date-utils — funciones puras) — **la parte de Vitest se adelanta a 10-U4**; quedan pendientes la deprecación de `/api/agent/*`, el rate limit compartido y la limpieza de `z-ai-web-dev-sdk` | Triple verificación ✓ · tests de dominio ✓ · E2E curl v1 ✓ · **Estado (16-nov-2026):** Vitest adelantado a 10-U4 ✓ · rate limit compartido **implementado y verificado en producción** (`RateLimitBucket` creada en Turso + control: 60×200 → 61ª 429, legacy con el mismo cubeto, `hits=62` en la tabla ⇒ compartido entre lambdas) ✓ · `/api/agent/*` **deprecadas** (normalizadas, con rate limit compartido y headers; no se borran) · auditoría de dependencias: `@radix-ui/react-progress` y `@types/bcryptjs` eliminados; `zod` **se conserva** (reservada al bloque de agentes) |
 | **1 — Capa de servicios** | Extraer la lógica de `src/app/api/**` a `src/lib/services/` (transactions, accounts, budgets, alerts); los routes quedan como adaptadores delgados | Contratos v1 intactos (E2E existentes como red de seguridad) · cobertura de servicios · **Estado (29-nov-2026):** servicios nuevos `transactions-service` / `analytics-service` / `alerts-service` + motor puro `src/lib/finzen/alerts.ts`; sucesores v1 `net-worth`, `budget-progress`, `alerts`, `categories`; motor de alertas unificado (5 reglas, cliente + servidor, proyección legacy sin cambio de shape); legacy `/api/agent/summary` corregido (baseCurrency + equity + `month` + periodo del presupuesto) con shape intacto; `LEGACY_SUCCESSOR.categories = ['/api/v1/categories']`; `Sunset` **sin prórroga**; retiro físico de las legacy **posterior** al `Sunset` |
-| **2 — SDD formal** | Specs por feature · `skills.md` como catálogo vivo · tipos compartidos generados (fin del drift store↔Prisma) | Toda capacidad nueva nace documentada en `skills.md` antes de codificarse |
+| **2 — SDD formal** | Specs por feature · `skills.md` como catálogo vivo · tipos compartidos generados (fin del drift store↔Prisma) | Toda capacidad nueva nace documentada en `skills.md` antes de codificarse · **Estado (01-dic-2026):** ✅ **implementada y verificada** — *spec primero* (Paso 0: convención 13 + §8 índice de specs + formato del catálogo de 9 campos + 3 skills nuevas `list_accounts` / `update_transaction` / `delete_transaction`); guards canónicos en `src/lib/finzen/domain.ts` (las copias prohibidas); tipos **derivados** del cliente de Prisma (`src/types/db.ts` + `src/types/db.assert.ts`, 0 deps, 0 ficheros generados que puedan quedar obsoletos) y store normalizado (`src/lib/finzen/dto-normalize.ts`); snapshots de undo derivados con `Pick<Dto, …>` (hash HMAC intacto); **9 specs** en `docs/specs/`; `skills.md` migrado al formato de 9 campos (46 entradas) y **10 reglas verificables (R1–R10) por test** (`tests/skills-catalog.test.ts`, `tests/doc-paths.test.ts`, `tests/specs.test.ts`, `tests/no-any-regression.test.ts`); orquesta y catálogo sincronizados con el catálogo. **Fuera de alcance:** bugs latentes del contrato v1 (exigen v2), MCP (Fase 3) y CI |
 | **3 — Servidor MCP** | Tools MCP sobre `src/lib/services/` con `@modelcontextprotocol/sdk`, auth por `ApiKey`, transporte HTTP | E2E MCP con API key real · rate limit compartido operativo |
 | **4 — Multiagentes** | Roles definidos en `agent.md` (arquitecto, implementador, verificador, ops) operando con skills + MCP | Un flujo completo ejecutado por agentes con verificación automática |
 
@@ -138,5 +146,50 @@
 3. ~~**Rate limit en memoria**~~ **RESUELTO (Fase 0, 16-nov-2026):** limitador compartido sobre Turso implementado, probado y **verificado en producción** (tabla `RateLimitBucket` creada y controlada: 60×200 → 61ª 429 con `Retry-After`/`X-RateLimit-*`, la legacy recibe 429 con el mismo cubeto y la tabla registra `hits=62` ⇒ el contador es compartido entre lambdas). **La Fase 3 (MCP) deja de estar bloqueada por este punto.**
 4. **Secreto NextAuth en historial de git** — rotar en Vercel si aún coincide.
 5. **Dualidad `/api/v1` vs `/api/agent`** — **RESUELTO en Fase 0 (deprecación)**; **Fase 1 (29-nov-2026) cierra los sucesores**: `netWorth` → `/api/v1/net-worth`, `budgetProgress` → `/api/v1/budget-progress`, `alerts` → `/api/v1/alerts`, `categories` → `/api/v1/categories` (las 4 legacy ya anuncian `Link` a su sucesor; `summary` anuncia 4 sucesores). **Pendiente:** el **retiro físico** de las legacy, que es **posterior** al `Sunset` (`Sun, 14 Feb 2027 00:00:00 GMT`, sin prórroga porque los sucesores existen).
-6. **Drift de tipos store↔Prisma** — asignación `any` en `loadData`; resolver con generación de tipos (Fase 2).
+6. **Drift de tipos store↔Prisma** — ~~asignación `any` en `loadData`~~ **RESUELTO (Fase 2, 01-dic-2026):** los tipos se **derivan** del cliente de Prisma (`src/types/db.ts` → `Prisma.XGetPayload` + `Jsonify`) en vez de *generar* un fichero propio: el drift deja de ser posible por construcción y el único caso residual (schema editado sin `bun run db:generate`) lo detectan el test **R8/T-DMMF** y la **lista de claves** comparada en `src/lib/services/__tests__/db-types.db.test.ts` (compile-time) y **R9** (runtime: claves de la ruta interna == `keyof` del DTO). Las aserciones de `src/types/db.assert.ts` cubren un **DTO escrito a mano** que diverja del **conjunto de claves** (un cambio de **tipo** o de **nullabilidad** de una clave existente **no** las activa, y mientras los DTOs se deriven son tautológicas: límite declarado, no fallo silencioso). La frontera pasa a ser **derivada**, no *mantenida a mano*; `loadData` valida `currency`/`type` con los guards canónicos (`src/lib/finzen/domain.ts`) en vez de castear a ciegas.
 7. **DELETE de cuentas sin verificar referencias** — ~~deja transacciones huérfanas~~ **RESUELTO (8.2, 22-oct-2026)**: guard en el servicio compartido `accounts-service.ts`; las rutas v1 e interna `/api/accounts/:id` rechazan con `409 account_has_transactions` cuando la cuenta tiene transacciones.
+
+## 8. Índice de Specs (Fase 2)
+
+> **Qué es una spec:** la documentación canónica de **una feature** — por qué
+> existe, contratos de entrada/salida, errores, doble entrada, reglas de
+> dominio, i18n/a11y y verificación. Plantilla: `docs/specs/_template.md`.
+> Este §8 es **solo el índice**: los contratos viven en su spec (o en
+> `skills.md` para la capacidad), **nunca se reescriben aquí** (una verdad por
+> hecho — ver §5 convención 13).
+
+### 8.1 Primera tanda (Fase 2 — 9 specs)
+
+> **Actualizado 01-dic-2026.** La columna «Skills cubiertas» refleja lo que
+> declara cada spec en su §9 (la spec manda; este §8 es **solo el índice**).
+
+| Spec | Feature | Skills cubiertas | Contratos v1 relacionados |
+|---|---|---|---|
+| `docs/specs/api-v1.md` | API pública v1 (11 rutas) | `record_expense`, `record_income`, `update_transaction`, `delete_transaction`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `list_categories`, `create_account`, `update_account`, `delete_account`, `list_accounts` | §2 completo (auth, rate limit) · la spec §4 detaila los **21 códigos reales** y §4.2 el **lock de 9** |
+| `docs/specs/legacy-deprecation.md` | Rutas legacy `/api/agent/*` + su deprecación | `get_financial_summary` (legacy), `list_transactions` (legacy) + sus sucesores v1 | §2 "Rutas legacy" |
+| `docs/specs/services.md` | Capa de servicios (`src/lib/services/`) | transversal (toda skill §1–§3 con `Ubicación Backend: src/lib/services/…`) | §5 convención 12 |
+| `docs/specs/alerts.md` | Motor de las 5 reglas de alerta | `alerts`, `shared_alerts_engine`, `budget_progress`, `get_financial_summary` | §2 `GET /api/v1/alerts` |
+| `docs/specs/double-entry.md` | Guard real↔virtual y efecto en el patrimonio | transversal (`record_expense`, `record_income`, `update_transaction`, `delete_transaction` + el `POST` legacy) | §1 "Modelo Contable" |
+| `docs/specs/undo.md` | Undo con recibo HMAC (UI interna) | `destructive_undo`, `delete_transaction`, `delete_account` | — (interno, no v1) |
+| `docs/specs/budgets.md` | Presupuestos y sus partidas | `budget_progress`, `add_budget_item`, `update_budget_item`, `delete_budget_item`, `alerts` | §2 `GET /api/v1/budget-progress` |
+| `docs/specs/accounts-categories.md` | CRUD de cuentas y de categorías | `create_account`, `update_account`, `delete_account`, `list_accounts`, `list_categories`, `normalize_category_color`, `resolve_category`, `resolve_account` | §2 cuentas |
+| `docs/specs/client-data-model.md` | Frontera cliente↔servidor (DTOs derivados) | transversal (`list_transactions`, `list_accounts`, `list_categories`, `budget_progress`, `add_budget_item`, `update_budget_item`, `delete_budget_item`, `destructive_undo`) | §1 "Estado en cliente" |
+
+### 8.2 Segunda tanda (pendientes — visibles, no silenciosas)
+
+`docs/specs/drilldown-filters.md` · `docs/specs/navigation-deep-links.md` ·
+`docs/specs/ingest.md` (CSV/OFX/OCR/restore) · `docs/specs/design-system-i18n.md` ·
+`docs/specs/rate-limit.md`.
+
+### 8.3 Reglas del índice
+
+1. **Una verdad por hecho:** un payload de wire vive en **un** sitio. Si la spec
+   y `skills.md` necesitan el mismo shape, la spec lo referencia y `skills.md`
+   resume + enlaza.
+2. **Toda spec tiene las 9 secciones** de `docs/specs/_template.md` y
+   referencia ≥1 skill existente (verificable por test: regla R6 de
+   `skills.md` §7).
+3. **Toda skill con campo `Spec:`** apunta a la spec de su feature, o marca
+   `*(pendiente)*` — la incompletitud es **visible**, nunca silenciosa.
+4. **Índice ≠ contrato:** al cambiar un contrato v1 se actualizan su spec y
+   el §2 de este documento; el §8 solo **añade o quita filas**.

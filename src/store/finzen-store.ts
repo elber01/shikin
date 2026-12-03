@@ -2,7 +2,14 @@
 
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import type { Locale, CurrencyCode } from '@/lib/finzen/currency';
+import type { Locale } from '@/lib/finzen/currency';
+import { isCurrencyCode, type CurrencyCode } from '@/lib/finzen/domain';
+import {
+  normalizeAccounts,
+  normalizeBudgets,
+  normalizeCategories,
+  normalizeTransactions,
+} from '@/lib/finzen/dto-normalize';
 import type { ViewKey } from '@/lib/finzen/views';
 import type {
   AccountUndoSnapshot,
@@ -13,123 +20,57 @@ import type {
   UndoDeletion,
   ImportBatchUndoSnapshot,
 } from '@/lib/finzen/undo';
+import type {
+  AccountDto,
+  AccountInput,
+  AccountPatch,
+  BudgetDto,
+  BudgetItemDto,
+  BudgetItemPatch,
+  CategoryDto,
+  CategoryInput,
+  CategoryPatch,
+  TransactionDto,
+  TransactionInput,
+  TransactionPatch,
+} from '@/types/db';
 
 // La fuente de verdad del union de vistas es `src/lib/finzen/views.ts`
 // (convención 10-U2). Aquí solo se re-exporta para no romper los imports
 // existentes (`@/store/finzen-store`).
 export type { ViewKey } from '@/lib/finzen/views';
 
-export type TransactionType = 'income' | 'expense' | 'transfer' | 'adjustment';
+/**
+ * El tipo de transacción es el enum canónico del dominio
+ * (`src/lib/finzen/domain.ts`); se re-exporta para no romper los imports.
+ */
+export type { TransactionType } from '@/lib/finzen/domain';
 
-// Types matching the database schema
-// NOTE: `loadData` asigna JSON crudo de la API (unknown), por eso estos
-// interfaces son la frontera de tipos del cliente — mantenerlos
-// sincronizados con prisma/schema.prisma.
-export interface Category {
-  id: string;
-  name: string;
-  nameEs: string | null;
-  nameEn: string | null;
-  icon: string | null;
-  color: string | null;
-  direction: string;
-  isSystem: boolean;
-  sortOrder: number;
-}
-
-export interface Account {
-  id: string;
-  name: string;
-  accountType: string;
-  subType: string | null;
-  currency: CurrencyCode;
-  currentBalance: number;
-  institution: string | null;
-  lastFour: string | null;
-}
-
-export interface Transaction {
-  id: string;
-  type: TransactionType;
-  amount: number;
-  currency: CurrencyCode;
-  fromAccountId: string;
-  toAccountId: string;
-  categoryId: string | null;
-  description: string | null;
-  occurredOn: string;
-  tags: string;
-  importSource: string | null;
-  createdAt: string;
-  updatedAt: string;
-  category?: Category | null;
-  fromAccount?: { id: string; name: string } | null;
-  toAccount?: { id: string; name: string } | null;
-}
-
-export interface BudgetItem {
-  id: string;
-  categoryId: string;
-  plannedAmount: number;
-  alertThresholdPct: number;
-  category?: Category | null;
-}
-
-export interface Budget {
-  id: string;
-  name: string;
-  period: string;
-  startDate: string;
-  endDate: string;
-  items: BudgetItem[];
-}
-
-export interface TransactionInput {
-  type: TransactionType;
-  amount: number;
-  currency: CurrencyCode;
-  fromAccountId: string;
-  toAccountId: string;
-  categoryId?: string | null;
-  description?: string | null;
-  occurredOn: string;
-  tags?: string | string[];
-  importSource?: string | null;
-}
-
-export type TransactionPatch = Partial<Omit<TransactionInput, 'type'>> & {
-  type?: TransactionType;
+// ─────────────────────────────────────────────────────────────────────────────
+// Frontera de tipos cliente↔servidor (Fase 2 — convención 13)
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Los tipos del store son ALIAS de los DTOs DERIVADOS de `prisma/schema.prisma`
+// (`src/types/db.ts` → `Prisma.XGetPayload` + `Jsonify`). El drift
+// store↔Prisma deja de ser posible por construcción: `src/types/db.assert.ts`
+// hace fallar `tsc --noEmit` si el schema y los DTO divergen.
+//
+// Se re-exportan con los MISMOS nombres públicos para no romper los 28
+// ficheros que importan desde `@/store/finzen-store`.
+export type Category = CategoryDto;
+export type Account = AccountDto;
+export type Transaction = TransactionDto;
+export type BudgetItem = BudgetItemDto;
+export type Budget = BudgetDto;
+export type {
+  AccountInput,
+  AccountPatch,
+  BudgetItemPatch,
+  CategoryInput,
+  CategoryPatch,
+  TransactionInput,
+  TransactionPatch,
 };
-
-type NormalizedTransactionPatch = Omit<TransactionPatch, 'tags'> & { tags?: string };
-
-export interface AccountInput {
-  name: string;
-  accountType?: string;
-  subType?: string | null;
-  currency?: CurrencyCode;
-  currentBalance?: number;
-  institution?: string | null;
-  lastFour?: string | null;
-}
-
-export type AccountPatch = Partial<AccountInput>;
-
-export interface CategoryInput {
-  name?: string | null;
-  nameEs?: string | null;
-  nameEn?: string | null;
-  icon?: string | null;
-  color?: string | null;
-  direction?: string | null;
-}
-
-export type CategoryPatch = CategoryInput;
-
-export interface BudgetItemPatch {
-  plannedAmount?: number;
-  alertThresholdPct?: number;
-}
 
 export interface UserPreferences {
   preferredLang?: Locale;
@@ -144,6 +85,8 @@ export interface PendingUndo {
   expiresAt: number;
   status: 'ready' | 'restoring';
 }
+
+type NormalizedTransactionPatch = Omit<TransactionPatch, 'tags'> & { tags?: string };
 
 interface FinZenState {
   // User settings
@@ -276,16 +219,6 @@ function isLocale(value: unknown): value is Locale {
   return value === 'es' || value === 'en';
 }
 
-function isCurrencyCode(value: unknown): value is CurrencyCode {
-  return (
-    value === 'USD' ||
-    value === 'DOP' ||
-    value === 'EUR' ||
-    value === 'USDT' ||
-    value === 'BTC'
-  );
-}
-
 function isTheme(value: unknown): value is 'light' | 'dark' | 'system' {
   return value === 'light' || value === 'dark' || value === 'system';
 }
@@ -353,19 +286,47 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   loadData: async () => {
     set({ loading: true });
     try {
-      const [accounts, transactions, categories, budgets, me] = await Promise.all([
-        apiFetch<Account[]>('/api/accounts'),
-        apiFetch<Transaction[]>('/api/transactions'),
-        apiFetch<Category[]>('/api/categories'),
-        apiFetch<Budget[]>('/api/budgets'),
-        apiFetch<MeResponse>('/api/me'),
-      ]);
+      // El JSON de las rutas internas llega como `unknown`: se NORMALIZA con
+      // los guards canónicos (`src/lib/finzen/domain.ts`) en vez de castear a
+      // ciegas. Una `currency` inválida en BD cae a 'USD' (nunca `undefined`
+      // ⇒ nunca `NaN` en `formatMoney`).
+      const [rawAccounts, rawTransactions, rawCategories, rawBudgets, me] =
+        await Promise.all([
+          apiFetch<unknown>('/api/accounts'),
+          apiFetch<unknown>('/api/transactions'),
+          apiFetch<unknown>('/api/categories'),
+          apiFetch<unknown>('/api/budgets'),
+          apiFetch<MeResponse>('/api/me'),
+        ]);
+
+      const accounts = normalizeAccounts(rawAccounts);
+      const transactions = normalizeTransactions(rawTransactions);
+      const categories = normalizeCategories(rawCategories);
+      const budgets = normalizeBudgets(rawBudgets);
+
+      // Log SANEADO: solo el número de filas descartadas (sin datos personales).
+      //
+      // ⚠️ El descarte es SILENCIOSO para el usuario: una fila inválida (p. ej.
+      // una transacción con `type` fuera del dominio) **no entra en el estado**
+      // y no produce toast, aviso ni error visible — solo este contador. Las
+      // rutas internas `POST /api/transactions`, `PATCH /api/transactions/[id]`
+      // y `POST /api/restore` no validan el `type` al escribir, así que pueden
+      // persistir una fila que aquí se descarta (límite conocido; el root cause
+      // queda fuera de la Fase 2 — ver `docs/specs/client-data-model.md` §6).
+      const discarded =
+        accounts.discarded +
+        transactions.discarded +
+        categories.discarded +
+        budgets.discarded;
+      if (discarded > 0) {
+        console.warn('[finzen] Filas descartadas por formato inválido:', discarded);
+      }
 
       set({
-        accounts,
-        transactions,
-        categories,
-        budget: budgets[0] || null,
+        accounts: accounts.items,
+        transactions: transactions.items,
+        categories: categories.items,
+        budget: budgets.items[0] || null,
         locale: isLocale(me.preferredLang) ? me.preferredLang : 'es',
         baseCurrency: isCurrencyCode(me.baseCurrency) ? me.baseCurrency : 'USD',
         themePref: isTheme(me.theme) ? me.theme : 'system',

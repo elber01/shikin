@@ -59,9 +59,12 @@
  */
 
 import { NextResponse } from 'next/server';
-import { db, ensureDb } from '@/lib/db';
+import { ensureDb } from '@/lib/db';
 import { authenticateV1Request, hasPermission } from '@/lib/auth/v1-api';
-import { createAccountForUser } from '@/lib/services/accounts-service';
+import {
+  createAccountForUser,
+  listAccountsForUser,
+} from '@/lib/services/accounts-service';
 
 export async function GET(req: Request) {
   // 1. Auth
@@ -71,46 +74,19 @@ export async function GET(req: Request) {
 
   await ensureDb();
 
-  // 2. Parse query
+  // 2. Parse query (transporte: los filtros NO se validan — ver la spec)
   const { searchParams } = new URL(req.url);
   const type = searchParams.get('type') || undefined;
   const currency = searchParams.get('currency') || undefined;
 
-  // 3. Build where
-  const where: any = { userId: user.userId };
-  if (type) where.accountType = type;
-  if (currency) where.currency = currency;
+  // 3. Servicio (scoping por userId + orden estable)
+  const accounts = await listAccountsForUser(user.userId, { type, currency });
 
-  // 4. Query
-  const accounts = await db.account.findMany({
-    where,
-    orderBy: [{ accountType: 'asc' }, { createdAt: 'asc' }],
-    select: {
-      id: true,
-      name: true,
-      accountType: true,
-      subType: true,
-      currency: true,
-      currentBalance: true,
-      institution: true,
-      lastFour: true,
-    },
-  });
-
-  // 5. Shape response
+  // 4. Shape response
   return NextResponse.json({
     success: true,
     count: accounts.length,
-    accounts: accounts.map((a) => ({
-      id: a.id,
-      name: a.name,
-      accountType: a.accountType,
-      subType: a.subType,
-      currency: a.currency,
-      currentBalance: a.currentBalance,
-      institution: a.institution,
-      lastFour: a.lastFour,
-    })),
+    accounts,
   });
 }
 

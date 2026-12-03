@@ -1,4 +1,9 @@
-import type { CurrencyCode } from './currency';
+import type {
+  AccountDto,
+  BudgetItemDto,
+  CategoryDto,
+  TransactionDto,
+} from '@/types/db';
 
 /** Tipos de eliminación que pueden deshacerse desde la UI. */
 export type UndoKind = 'transaction' | 'account' | 'category' | 'budget_item' | 'import_batch';
@@ -9,61 +14,70 @@ export const UNDO_WINDOW_MS = 10_000;
 /** Cota máxima de filas que puede revertir una importación masiva. */
 export const UNDO_MAX_BATCH = 500;
 
-export interface TransactionUndoSnapshot {
-  id: string;
-  type: 'income' | 'expense' | 'transfer' | 'adjustment';
-  amount: number;
-  currency: CurrencyCode;
-  fromAccountId: string;
-  toAccountId: string;
-  categoryId: string | null;
-  description: string | null;
-  occurredOn: string;
-  tags: string;
-  importSource: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
+/**
+ * Los snapshots de undo se DERIVAN de los DTOs (`src/types/db.ts`) con
+ * `Pick<Dto, …>` sobre EXACTAMENTE los mismos campos que antes ⇒
+ *
+ * - el **hash del recibo HMAC no cambia** (mismos nombres de campo, mismos
+ *   valores ⇒ mismo `stableStringify` ⇒ misma firma), y
+ * - el snapshot queda atado al DTO: si el schema cambia, el snapshot cambia
+ *   con él (nunca se desincroniza).
+ */
+export type TransactionUndoSnapshot = Pick<
+  TransactionDto,
+  | 'id'
+  | 'type'
+  | 'amount'
+  | 'currency'
+  | 'fromAccountId'
+  | 'toAccountId'
+  | 'categoryId'
+  | 'description'
+  | 'occurredOn'
+  | 'tags'
+  | 'importSource'
+  | 'createdAt'
+  | 'updatedAt'
+>;
 
-export interface AccountUndoSnapshot {
-  id: string;
-  name: string;
-  accountType: string;
-  subType: string | null;
-  currency: CurrencyCode;
-  currentBalance: number;
-  institution: string | null;
-  lastFour: string | null;
-}
+export type AccountUndoSnapshot = Pick<
+  AccountDto,
+  | 'id'
+  | 'name'
+  | 'accountType'
+  | 'subType'
+  | 'currency'
+  | 'currentBalance'
+  | 'institution'
+  | 'lastFour'
+>;
 
-export interface CategoryUndoSnapshot {
-  id: string;
-  name: string;
-  nameEs: string | null;
-  nameEn: string | null;
-  icon: string | null;
-  color: string | null;
-  direction: string;
-  isSystem: boolean;
-  sortOrder: number;
-}
+export type CategoryUndoSnapshot = Pick<
+  CategoryDto,
+  | 'id'
+  | 'name'
+  | 'nameEs'
+  | 'nameEn'
+  | 'icon'
+  | 'color'
+  | 'direction'
+  | 'isSystem'
+  | 'sortOrder'
+>;
 
-export interface BudgetItemUndoSnapshot {
-  id: string;
-  budgetId: string;
-  categoryId: string;
-  plannedAmount: number;
-  alertThresholdPct: number;
-}
+export type BudgetItemUndoSnapshot = Pick<
+  BudgetItemDto,
+  'id' | 'budgetId' | 'categoryId' | 'plannedAmount' | 'alertThresholdPct'
+>;
+
+/** Fila mínima de un lote importado (para poder revertirla). */
+export type ImportBatchUndoRow = Pick<TransactionDto, 'id' | 'updatedAt' | 'tags'> & {
+  importSource: 'csv' | 'bank';
+};
 
 export interface ImportBatchUndoSnapshot {
   batchId: string;
-  transactions: Array<{
-    id: string;
-    updatedAt: string;
-    tags: string;
-    importSource: 'csv' | 'bank';
-  }>;
+  transactions: ImportBatchUndoRow[];
 }
 
 export type UndoCommand =

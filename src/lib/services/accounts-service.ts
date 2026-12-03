@@ -17,7 +17,7 @@
  * (field_not_editable). Delete + recreate is the supported path.
  */
 
-import type { Account } from '@prisma/client';
+import type { Account, Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import type { CurrencyCode } from '@/lib/finzen/currency';
 import type { AccountUndoSnapshot } from '@/lib/finzen/undo';
@@ -201,6 +201,70 @@ function toPublic(a: Account): AccountPublic {
     institution: a.institution,
     lastFour: a.lastFour,
   };
+}
+
+// ─────────────────────────────────────────────────────────────
+// A0) LIST — listado de cuentas del usuario
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Filtros opcionales del listado de cuentas (query params de
+ * `GET /api/v1/accounts`).
+ */
+export interface ListAccountsFilters {
+  /**
+   * `accountType` exacto. **NO se valida**: un valor desconocido simply lista 0
+   * cuentas (límite conocido, documentado en `docs/specs/api-v1.md` §6).
+   */
+  type?: string;
+  /**
+   * `currency` exacto. **NO se restringe** a `DOP|USD` (el schema lo guarda
+   * como `String`).
+   */
+  currency?: string;
+}
+
+/**
+ * Lista las cuentas del usuario (reales **y** virtuales).
+ *
+ * Extracción **preservadora** de `GET /api/v1/accounts` (Fase 2 · paso 10 de
+ * la convención 13): mismo `where`, mismo orden (`accountType ASC,
+ * createdAt ASC`), mismos campos y mismo payload. La query deja de vivir
+ * inline en el route handler (AGENTS.md §5 — "adaptadores delgados").
+ */
+export async function listAccountsForUser(
+  userId: string,
+  filters: ListAccountsFilters = {}
+): Promise<AccountPublic[]> {
+  const where: Prisma.AccountWhereInput = { userId };
+  if (filters.type) where.accountType = filters.type;
+  if (filters.currency) where.currency = filters.currency;
+
+  const accounts = await db.account.findMany({
+    where,
+    orderBy: [{ accountType: 'asc' }, { createdAt: 'asc' }],
+    select: {
+      id: true,
+      name: true,
+      accountType: true,
+      subType: true,
+      currency: true,
+      currentBalance: true,
+      institution: true,
+      lastFour: true,
+    },
+  });
+
+  return accounts.map((a) => ({
+    id: a.id,
+    name: a.name,
+    accountType: a.accountType,
+    subType: a.subType,
+    currency: a.currency,
+    currentBalance: a.currentBalance,
+    institution: a.institution,
+    lastFour: a.lastFour,
+  }));
 }
 
 // ─────────────────────────────────────────────────────────────

@@ -64,6 +64,18 @@ const { authenticateV1Request } = await import('@/lib/auth/v1-api');
 const V1_ROOT = resolve(process.cwd(), 'src', 'app', 'api', 'v1');
 const SERVICES_ROOT = resolve(process.cwd(), 'src', 'lib', 'services');
 
+/**
+ * Módulos de **TRANSPORTE v1** compartidos por las rutas (Fase 2 · paso 10).
+ *
+ * `transactionErrorResponse` se extrajo de las 4 rutas de transacciones a
+ * `src/lib/http/v1-errors.ts`: los códigos públicos que antes vivían como
+ * literales en cada ruta ahora se traducen en un único sitio (la extracción es
+ * **preservadora**: mismos status, mismo body, mismos 9 códigos públicos).
+ * El escaneo estático de este suite sigue cubriéndolos: ahora incluye el
+ * módulo compartido y las uniones de códigos del servicio.
+ */
+const V1_TRANSPORT_FILES = [resolve(process.cwd(), 'src', 'lib', 'http', 'v1-errors.ts')];
+
 /** Snake_case: minúsculas, dígitos y guiones bajos; nada más. */
 const SNAKE_CASE = /^[a-z0-9_]+$/;
 
@@ -352,16 +364,31 @@ describe('API v1 — escaneo estático de las rutas', () => {
   it('todo literal error: es snake_case (comillas simples, dobles y backticks)', () => {
     const offenders: string[] = [];
     const found = new Set<string>();
-    for (const file of routeFiles) {
+    for (const file of [...routeFiles, ...V1_TRANSPORT_FILES]) {
       const src = stripComments(readFileSync(file, 'utf8'));
-      const rel = file.replace(V1_ROOT, '').replace(/\\/g, '/');
+      const rel = file.replace(process.cwd(), '').replace(/\\/g, '/');
       for (const value of extractKeyLiterals(src, 'error')) {
         found.add(value);
         if (!SNAKE_CASE.test(value)) offenders.push(`${rel} -> error: '${value}'`);
       }
     }
+    // Códigos públicos que el TRANSPORTE v1 puede emitir y que NO viven como
+    // literales en la ruta: los declara la unión `Api*ErrorCode` del servicio
+    // y los traduce `src/lib/http/v1-errors.ts`.
+    for (const file of serviceFiles) {
+      const src = stripComments(readFileSync(file, 'utf8'));
+      const rel = file.replace(process.cwd(), '').replace(/\\/g, '/');
+      for (const match of src.matchAll(/\bApi\w*ErrorCode\b\s*=\s*([^;]+);/g)) {
+        for (const literal of match[1].matchAll(/(['"`])([^'"`]*)\1/g)) {
+          const value = literal[2];
+          found.add(value);
+          if (!SNAKE_CASE.test(value)) offenders.push(`${rel} -> error: '${value}'`);
+        }
+      }
+    }
     expect(offenders).toEqual([]);
     // Guarda contra un escaneo vacío: los códigos públicos deben estar todos.
+    // El LOCK es el mismo de antes de la extracción (9 códigos v1 congelados).
     expect([...found].sort()).toEqual([
       'account_not_found',
       'forbidden',
@@ -425,9 +452,9 @@ describe('API v1 — escaneo estático de las rutas', () => {
   it('toda respuesta de error incluye success:false y message', () => {
     const offenders: string[] = [];
     let errorResponses = 0;
-    for (const file of routeFiles) {
+    for (const file of [...routeFiles, ...V1_TRANSPORT_FILES]) {
       const src = stripComments(readFileSync(file, 'utf8'));
-      const rel = file.replace(V1_ROOT, '').replace(/\\/g, '/');
+      const rel = file.replace(process.cwd(), '').replace(/\\/g, '/');
       for (const arg of extractJsonArgs(src)) {
         if (!/error\s*:/.test(arg)) continue;
         errorResponses++;
@@ -437,14 +464,19 @@ describe('API v1 — escaneo estático de las rutas', () => {
     }
     expect(offenders).toEqual([]);
     // Guarda contra un escaneo vacío: hay respuestas de error que auditar.
-    expect(errorResponses).toBeGreaterThanOrEqual(30);
+    // (El suelo bajó al extraer el traductor compartido: cada ruta ya no
+    // repite las 6 respuestas del `switch` de códigos. El valor 28 es el
+    // **recuento real** medido sobre las 11 rutas v1 + `src/lib/http/
+    // v1-errors.ts`: con un suelo menor se podrían borrar varias respuestas
+    // de error sin que el guard lo notase.)
+    expect(errorResponses).toBeGreaterThanOrEqual(28);
   });
 
   it('toda respuesta de éxito declara success:true', () => {
     const offenders: string[] = [];
-    for (const file of routeFiles) {
+    for (const file of [...routeFiles, ...V1_TRANSPORT_FILES]) {
       const src = stripComments(readFileSync(file, 'utf8'));
-      const rel = file.replace(V1_ROOT, '').replace(/\\/g, '/');
+      const rel = file.replace(process.cwd(), '').replace(/\\/g, '/');
       for (const arg of extractJsonArgs(src)) {
         if (/error\s*:/.test(arg)) continue;
         if (!/success\s*:\s*true/.test(arg)) offenders.push(`${rel} -> sin success:true`);

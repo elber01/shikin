@@ -85,12 +85,26 @@ build) es la barrera de calidad mínima.
   (`src/lib/auth/api-key.ts`).
 
 ### Frontera de tipos cliente↔servidor
-- Los interfaces del store (`Transaction`, `Account`, `Category`, `Budget`) son
-  la frontera de tipos del cliente y **deben mantenerse sincronizados** con
-  `prisma/schema.prisma`. `loadData` asigna JSON crudo (`any`), por lo que un
-  drift aquí compila pero rompe en runtime.
+- Los tipos del cliente (store + DTOs) son **DERIVADOS** de
+  `prisma/schema.prisma` en `src/types/db.ts` (`Prisma.XGetPayload` + `Jsonify`
+  — Date → ISO string). **Nunca se escriben a mano**: el drift store↔Prisma
+  deja de ser posible por construcción (Fase 2).
+- `src/types/db.assert.ts` contiene las **aserciones de compilación**
+  (`Assert<Equals<keyof Dto, keyof Row>>`): cubren un **DTO escrito a mano**
+  que diverja del **conjunto de claves** de la fila ⇒ `tsc --noEmit` falla
+  (no hace falta esperar a un test). **Límites declarados:** (a) mientras los
+  DTOs se **derivan** son **tautológicas** (el guard de deriva de schema es la
+  lista de claves de `db-types.db.test.ts` + los tests R8/R9); (b) un cambio del
+  **tipo** o de la **nullabilidad** de una clave que sigue existiendo **no**
+  las activa.
+- `loadData` **no castea a ciegas**: valida `currency` y `type` con los guards
+  canónicos de `src/lib/finzen/domain.ts` (una `currency` inválida en BD ⇒
+  fallback `'USD'`, nunca `undefined` ⇒ nunca `NaN` en `formatMoney`).
 - Monedas: SIEMPRE `CurrencyCode` (`'USD'|'DOP'|'EUR'|'USDT'|'BTC'`) y las
   utilidades de `src/lib/finzen/currency.ts` (`convertAmount`, `formatMoney`).
+  La **fuente canónica** de los enums y sus guards es
+  `src/lib/finzen/domain.ts` (`currency.ts` los re-exporta) ⇒ **prohibido**
+  copiar `isCurrencyCode` / `isTransactionType` a otro fichero.
 
 ## 5. Convenciones de código
 
@@ -305,6 +319,26 @@ build) es la barrera de calidad mínima.
 - **`ensureDb()`** es transporte/infra: se queda en el handler, no en el
   servicio.
 
+### SDD formal (convención 13 — Fase 2)
+- **Tres capas, una verdad por hecho:**
+  - `skills.md` = **catálogo vivo** (una entrada por capacidad invocable;
+    campos obligatorios: Descripción · Ubicación · Entrada · Salida · **Notas** ·
+    Errores · Estado MCP · Verificación · **Spec**).
+  - `docs/specs/<feature>.md` = **la spec de la feature** (por qué existe,
+    contratos, errores, doble entrada, reglas, i18n/a11y, verificación).
+    Plantilla: `docs/specs/_template.md`.
+  - `SDD.md` = **el sistema** (§2 contratos v1, §3 MCP, §4 datos, §5
+    convenciones, §6 roadmap) y su **§8 = índice de specs** (enlaces, sin
+    reescribir contratos).
+- **Reglas:** (a) un payload de wire vive en **un** sitio; (b) toda capacidad
+  nueva nace documentada (`skills.md` + spec) **antes** de codificarse; (c) el
+  catálogo es **verificable por tests** (R1–R10 en `skills.md` §7), no por una
+  frase; (d) los tipos de la frontera cliente↔servidor se **derivan** de
+  `prisma/schema.prisma` (`src/types/db.ts`), nunca a mano.
+- **Orden de la alta:** spec → catálogo → código → tests. Actualizar un
+  contrato v1 obliga a actualizar su spec **y** `SDD.md` §2 en el mismo
+  cambio.
+
 ### React Compiler (importante)
 El ESLint usa React Compiler. Los `useMemo` cuyas dependencias derivan de
 `new Date()` (impuro) no se pueden preservar y generan el error
@@ -345,7 +379,7 @@ El ESLint usa React Compiler. Los `useMemo` cuyas dependencias derivan de
 ## 6. Mapa del repo
 
 ```
-prisma/schema.prisma        # 8 modelos — fuente de verdad de datos
+prisma/schema.prisma        # 9 modelos — fuente de verdad de datos
 src/app/api/                # rutas internas (sesión) + /api/v1 (API keys)
 src/components/finzen/      # vistas del shell + componentes de dominio
 src/components/finzen/ui/   # design system propio (stat-card, empty-state, icon-button…)
@@ -353,6 +387,9 @@ src/components/ui/          # primitivas shadcn/ui (no editar salvo wrapper)
 src/components/auth/        # formulario de login/registro
 src/hooks/use-alerts.ts     # cliente del motor de alertas (wrapper delgado de alerts.ts)
 src/lib/finzen/alerts.ts    # motor PURO de las 5 reglas de alerta (cliente + servidor)
+src/lib/finzen/domain.ts    # FUENTE CANÓNICA: CurrencyCode, TransactionType y sus guards
+src/types/db.ts             # DTOs DERIVADOS de Prisma (XGetPayload + Jsonify) — no se escriben a mano
+src/types/db.assert.ts      # aserciones de compilación: si el schema diverge, tsc falla
 src/lib/services/alerts-service.ts     # alertas por userId (carga BD → motor puro)
 src/lib/services/analytics-service.ts  # patrimonio, resumen mensual y progreso de presupuesto
 src/lib/services/transactions-service.ts # alta/edición/borrado/listado de transacciones (v1 + legacy)
@@ -385,7 +422,8 @@ src/types/next-auth.d.ts    # augmentación de tipos de NextAuth
 scripts/                    # utilidades de BD/keys (ESM, se corren con bun)
 db/                         # SQLite local de dev + schema.sql
 vitest.config.mts           # config de tests (Node, alias @/, sin jsdom)
-tests/                      # setup/global-setup de Vitest (BD temporal para P3)
+tests/                      # setup/global-setup de Vitest (BD temporal para P3) + tests del catálogo
+docs/specs/                 # specs por feature (Fase 2) — plantilla en _template.md
 ```
 
 ### Añadir una vista nueva
@@ -405,6 +443,9 @@ tests/                      # setup/global-setup de Vitest (BD temporal para P3)
   `session.user.id`.
 - Público v1: autenticar con `authenticateApiKey` (`src/lib/auth/v1-api.ts`);
   responder SIEMPRE `{ success: false, error: "<codigo_snake>" }` en errores.
+- **Antes de codificarlo** (convención 13): escribir la **spec** de la feature
+  en `docs/specs/` y dar de alta su **skill** en `skills.md` (con `Spec:`).
+  Un endpoint v1 sin skill es un hueco de capacidad ⇒ lo detecta el test R4.
 
 ## 7. Qué NO hacer
 

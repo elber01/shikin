@@ -1,5 +1,5 @@
 import { db } from '@/lib/db';
-import type { CurrencyCode } from '@/lib/finzen/currency';
+import { isCurrencyCode, isTransactionType } from '@/lib/finzen/domain';
 import {
   getDefaultExpenseAccount,
   resolveAccountFromPayload,
@@ -8,9 +8,6 @@ import {
 import type { TransactionUndoSnapshot } from '@/lib/finzen/undo';
 import { validateDoubleEntry } from '@/lib/services/double-entry';
 import { issueUndoReceipt } from '@/lib/services/undo-receipt';
-
-const TRANSACTION_TYPES = ['income', 'expense', 'transfer', 'adjustment'] as const;
-const CURRENCY_CODES = ['USD', 'DOP', 'EUR', 'USDT', 'BTC'] as const;
 
 export type DeleteTransactionErrorCode = 'not_found' | 'invalid_transaction';
 
@@ -178,14 +175,6 @@ export interface ListTransactionsResult {
   expenses: ApiTransactionListItem[];
   incomes: ApiTransactionListItem[];
   transactions: LegacyTransactionShape[];
-}
-
-function isTransactionType(value: string): value is TransactionUndoSnapshot['type'] {
-  return TRANSACTION_TYPES.includes(value as TransactionUndoSnapshot['type']);
-}
-
-function isCurrencyCode(value: string): value is CurrencyCode {
-  return CURRENCY_CODES.includes(value as CurrencyCode);
 }
 
 /**
