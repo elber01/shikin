@@ -7536,3 +7536,94 @@ capa; auth por `ApiKey`, transporte HTTP, rate limit compartido). Antes:
 **rotación del token de Turso** (deuda #31/#30) y **key de demo nueva** en el
 gestor in-app. La Fase 2 **queda sin commitear** hasta que Edwin lo pida.
 
+---
+
+## PHASE 11 — FASE 3 del bloque de agentes: servidor MCP (14 tools sobre `src/lib/services/`)
+
+**Task ID:** 11-A3
+**Agent:** Coordinador → Planificador → Implementador → Revisor (1 revisión + 1 tanda de avisos)
+**Owner:** Edwin (aprobación: "Sí, aprobar tal cual" + 7 decisiones de criterio, 02-dic-2026)
+**Status:** ✅ Cerrado — revisor **APRUEBA** (0 bloqueantes; los **6 avisos** se resolvieron antes de cerrar) · `bun run verify` **exit 0** · **463 tests / 37 ficheros** · E2E MCP **24/24** · regresión v1 **50/50** · **sin commit** (pendiente de Edwin)
+**Base:** `0061c7e` (docs: cierre fase 2)
+**Commit:** ⏳ **pendiente de Edwin** — 11 ficheros modificados + 14 nuevos, sin commitear
+**Deploy:** ⏳ pendiente del push (deploy automático al pushear a `main`)
+
+### Objetivo
+
+Cerrar la **Fase 3** del roadmap (`SDD.md` §6): exponer las **14 capacidades**
+de `src/lib/services/` como **tools MCP** (`POST /api/mcp`) **sin tocar un byte
+del contrato v1**, con la **misma `ApiKey` del usuario** y un **cubeto propio**
+sobre el limitador compartido.
+
+### Decisiones de criterio (aprobadas por Edwin)
+
+| # | Decisión | Respuesta |
+|---|---|---|
+| D1 | ¿Cuántas tools? | **14** (7 lectura + 7 escritura), **biyección 1:1** con las skills `🚀 expuesta`; las **4 helpers** (`resolve_category`, `resolve_account`, `get_default_account`, `normalize_category_color`) **NO** son tools |
+| D2 | ¿Cubeto? | **Propio** `mcp:<sha256>`, **60/min**, **`failMode: 'strict'` fijo** (nunca degrada a memoria); la API REST v1 queda **intacta** (`key:<sha256>` + su fallback) |
+| D3 | ¿Transporte? | HTTP **stateless**, `POST /api/mcp` **solamente** (`GET`/`DELETE`/`OPTIONS` → 405), runtime **Node**, `maxDuration=30`, respuesta JSON (escape hatch `FINZEN_MCP_RESPONSE=sse`) + **stdio** local |
+| D4 | ¿Payloads? | **v1 byte-idéntico** en 11 tools + **3 envelopes nuevos** (`list_transactions`, `update_transaction`, `direction` de `delete_transaction`) |
+| D5 | ¿Vocabulario del catálogo? | Estado nuevo **`🚀 expuesta como tool MCP (tool: <nombre>)`** |
+| D6 | ¿`POST /api/restore` es tool? | **NO** (preserva ids del cliente ⇒ un agente podría reclamar ids ajenos). Tampoco `/api/undo` ni las legacy |
+| D7 | ¿`list_transactions`? | **Una** tool con `direction` (no dos) |
+
+### Spec primero (Paso 0 — coordinador)
+
+`docs/specs/mcp-server.md` (9 secciones, **estado `vigente`**) · `SDD.md` §3 (diseño final del MCP) + §5 **convención 14** + §6 (fila Fase 3) + §8.3 (índice de la spec) · `skills.md` (leyenda `🚀 expuesta` + formato de alta + §7 regla **R11** + enlace `Spec:` en las **14** skills exactas, ninguna helper) · `agents/orchestrator.md` (el *system prompt* pasa a ser el `instructions` del servidor MCP) · `AGENTS.md` §5 (subsección MCP) + §6 (mapa).
+
+**Desviación deliberada del plan en el Paso 0:** el flip de las 14 skills a `🚀 expuesta` **no** se hizo en el Paso 0 (afirmaría un hecho sobre código inexistente) ⇒ se hizo en el **paso 1 del implementador**, **atómico** con el registro de tools + el soporte del vocabulario en `tests/skills-catalog.test.ts`/`tests/lib/docs.ts` (si no, R5 se ponía rojo).
+
+### Qué entró (Pasos 1–5, implementador)
+
+| Paso | Entrega |
+|---|---|
+| **1 · Dep + contratos + servidor** | `@modelcontextprotocol/sdk@1.32.2` (**pin exacto**; única dep nueva) · `src/lib/mcp/tool-contracts.ts` (schemas **zod** estrictos + `z.infer`) · `src/lib/mcp/errors.ts` (vocabulario de transporte/tool/inesperado) · `src/lib/mcp/tools.ts` (**registro de las 14**: nombre, `description` **verbatim** de `skills.md`, permiso, schemas, handler) · `src/lib/mcp/server.ts` (`createShikinMcpServer()` + `instructions` = el *system prompt* del orquestador) |
+| **2 · Auth + rate limit + ruta** | `src/lib/services/rate-limit.ts` (**aditivo**: `mcpKeyScope` + `MCP_RATE_LIMIT_POLICY`; `apiKeyScope` y `DEFAULT_RATE_LIMIT_POLICY` **intactos**) · `src/lib/auth/mcp-api.ts` (auth por la **misma `ApiKey`** + cubeto `mcp:` en `strict`; **no** reutiliza `authenticateV1Request`) · `src/lib/finzen/error-report.ts` (**+`'mcp'`**) · `src/app/api/mcp/route.ts` (adaptador delgado; 405 en `GET`/`DELETE`/`OPTIONS`; 415/406) |
+| **3 · Tests** | `src/lib/mcp/__tests__/{tools,server,route}.test.ts` + `src/lib/auth/__tests__/mcp-api.test.ts` · **R11** (conjunto de tools == conjunto de skills `🚀 expuesta`; `description` exacta; toda tool `write` en el grupo de escritura del orquestador) + control negativo · **R2 deja de hardcodear la lista de specs** ⇒ se **deriva del filesystem** (lección de la Fase 2) |
+| **4 · `stdio`** | `scripts/mcp-stdio.js` (el **mismo** `createShikinMcpServer()`); la key se lee **solo** de `SHIKIN_MCP_API_KEY`/`FINZEN_API_KEY` (**nunca** de un argumento de CLI) |
+| **5 · E2E** | `scripts/e2e-mcp.js` (**24 checks**) + script `e2e:mcp`: BD **temporal fuera del repo** (`mkdtempSync` + `db/schema.sql`), **key fresca por suite**, cliente MCP **oficial** del SDK, **SHA-256 de `db/custom.db` idéntico** antes/después |
+
+### Las 2 trampas del SDK (probadas empíricamente antes del plan)
+
+1. 🔴 **Fuga de excepción cruda**: una excepción en un handler se devolvía al agente **tal cual** (`{"text":"SQLITE_ERROR: no such table: Secret"}`) ⇒ `try/catch` **obligatorio** + `internal_error` **saneado** + `reportError('mcp', …)`.
+2. 🟠 **`outputSchema` estricto** (`additionalProperties: false`, también anidado): una clave de más ⇒ el cliente revienta con **`-32602`** ⇒ el tipo se deriva del schema (`z.infer`) y un test llama a **las 14** validando el `structuredContent`.
+
+### Revisión — APRUEBA (0 bloqueantes) + 6 avisos
+
+El revisor **reprodujo** los controles negativos por su cuenta: (i) filtrar el mensaje crudo de una excepción ⇒ **rojo** (`expected 'internal_error: SQLITE_ERROR: no such table: Secret' to be 'internal_error: The tool failed unexpectedly…'`); (ii) meter una clave extra en el `structuredContent` ⇒ **rojo** (`MCP error -32602: Output validation error: … Unrecognized key: "claveDeMas"`). También encontró una **desviación no declarada**: el transporte HTTP **no** es `WebStandardStreamableHTTPServerTransport` del SDK sino un adaptador *one-shot* propio (`src/lib/mcp/dispatch.ts`).
+
+| # | Aviso | Resolución |
+|---|---|---|
+| **A-1** | La spec afirmaba **3** cosas que el código **no** cumplía: el tope de body de 4 MiB (no había cota: `req.text()` sin límite), el *batch* «acotado» (aceptaba tamaño arbitrario ⇒ **1 hit del cubeto × N tool calls** = amplificación) y la validación de `MCP-Protocol-Version` | **Implementados** (no solo documentados): `MCP_MAX_BODY_BYTES = 4 MiB` (lectura por `ReadableStream` con corte + pre-chequeo de `content-length`) ⇒ **413 `payload_too_large`**; `MCP_MAX_BATCH_SIZE = 100` ⇒ **400 `invalid_request`**; `MCP-Protocol-Version` validada contra `SUPPORTED_PROTOCOL_VERSIONS` **del SDK** ⇒ **400 `invalid_request`** (si falta, se ignora). **8 tests nuevos** + **4 controles negativos** (mutar cada límite ⇒ rojo) |
+| **A-2** | La spec seguía en `borrador` | `vigente` (03-dic-2026) — la condición que la propia spec definía ya se cumplía |
+| **A-3** | `scripts/mcp-stdio.js` logueaba **`user.email`** (dato personal de un usuario real; el script puede apuntar a prod) | Eliminado (queda `keyPrefix` + permisos) |
+| **A-4** | La spec y la cabecera del E2E decían «20 checks» pero el script tenía 21 | Actualizados al número real (**24** tras añadir los checks de A-1), también en las 14 entradas de `skills.md` |
+| **A-5** | `SDD.md` seguía en «🚧 en curso» | Corregido por el **coordinador** al cerrar (junto con `MEMORY.md` y este `worklog.md`) |
+| **A-6** | El cubeto se consume 1× por **petición HTTP** (no por tool) y 1× por tool en `stdio` | Frase añadida a la spec §2.5 ⇒ nadie lo lee como bug |
+
+### La desviación del transporte (*one-shot* propio) — veredicto
+
+El plan pedía `WebStandardStreamableHTTPServerTransport`; el código usa un **adaptador *one-shot* propio** que **sí** usa el `McpServer`/`Protocol.connect` del SDK para la semántica del protocolo. **Aceptada** (el revisor la juzgó funcionalmente equivalente, verificada con el cliente oficial): el modo *sessionable* del SDK exigiría **estado compartido entre lambdas** (Vercel no da afinidad) y su `GET` de SSE abriría un stream *forever* que **pinnearía la lambda** — justo lo que la spec §2.1 quiere evitar. **Documentada** en la spec §2.3-bis + `SDD.md` §3.2 + `AGENTS.md` §5, **con sus consecuencias** (los límites los aplica nuestro adaptador con los mismos valores; `MCP-Protocol-Version` se valida; no hay estado entre peticiones).
+
+### Contratos intactos (verificado)
+
+`git diff --exit-code` sobre `src/app/api/v1` · `src/app/api/agent` · `src/lib/auth/v1-api.ts` · `src/lib/auth/api-key.ts` · `prisma/schema.prisma` · `src/lib/db.ts` · `src/components/ui` · `tsconfig.json` ⇒ **VACÍO** · lock de **9 códigos v1** y de **16 claves legacy** intactos · doble entrada, net worth y el **hash HMAC del recibo de undo** sin cambios · **0 `.tsx` tocados** · **0 `any` nuevos** (R7: techo global 11, capa API 0) · el SDK entra **solo** en el bundle de **servidor** (`grep -r modelcontextprotocol .next/static` ⇒ **0**; `.next/server` ⇒ > 0).
+
+### Verificación
+
+`bun run verify` → **exit 0** (lint + typecheck + **463 tests / 37 ficheros** + build, 29 rutas) · **0** `skip`/`todo`/`only` · E2E MCP **24/24** (servidor `next dev` real + API key real + BD temporal fuera del repo + cliente oficial del SDK; incluye doble entrada real ↔ `x_<categoryId>`, `forbidden` con key de solo lectura, **ownership entre 2 usuarios**, `invalid_amount`/`invalid_month` como códigos de **negocio**, burst 61 → **429**, cubeto REST **intacto**, almacén caído ⇒ MCP **503** mientras REST **degrada a 200**, `GET`/`DELETE` ⇒ **405**) · regresión v1 **50/50** (21/21 + 20/20 + 9/9, **key fresca por suite**) · `db/custom.db` con hash y mtime **idénticos** (14-nov) antes y después.
+
+### Deuda que abre la fase
+
+`MEMORY.md` §5 **deuda #35** (7 ítems): doble cubeto por key (**120/min** totales) · superficie de escritura ampliada (borrado físico **sin** recibo de undo) · `strict` ⇒ **503** si falta `RateLimitBucket` en prod (y en el `db/custom.db` local, que está **desactualizada**) · sin estado entre peticiones (sin SSE abierto) · `description` en español · clientes de terceros sin probar (el oficial sí) · sin CI.
+
+### Pendiente de Edwin
+
+**Commit + push + deploy** de la Fase 3 (13 modificados + 14 nuevos, **sin commitear**) · **rotación del token de Turso** (deuda #31/#30) y **key de demo nueva** en el gestor in-app.
+
+### Decisiones de cierre (Edwin, 03-dic-2026)
+
+1. **Commit + push + deploy** de la Fase 3 **autorizados**.
+2. **Doble cubeto por key — SE MANTIENE** (60/min REST `key:<sha256>` + 60/min MCP `mcp:<sha256>` ⇒ 120/min totales): el agente MCP no puede agotar la cuota de las apps REST del mismo usuario (ni al revés). Es lo que dice la spec §2.5 ⇒ **sin cambios de spec ni de código**.
+3. **Borrado físico vía MCP — SE ACEPTA**: una key con `write` puede borrar físicamente transacciones y cuentas **sin** el recibo HMAC de undo que protege la UI (coherente con el borrado físico de la API v1; `undo`/`restore` quedan fuera de superficie por diseño, decisión D6).
+
