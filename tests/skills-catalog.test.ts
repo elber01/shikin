@@ -1,5 +1,5 @@
 /**
- * Reglas R1, R3, R4, R5 y R10 del catálogo vivo (`skills.md` §7).
+ * Reglas R1, R3, R4, R5, R10 y R11 del catálogo vivo (`skills.md` §7).
  *
  * - **R1** — toda entrada tiene los 9 campos obligatorios, **en ese orden**.
  * - **R3** — todo símbolo citado (`fn()`) en «Ubicación Backend» existe en el
@@ -7,11 +7,15 @@
  * - **R4** — bidireccional rutas v1 ↔ skills (las rutas v1 se **escanean del
  *   filesystem**, no de una lista hardcodeada: cada route file v1 está citado
  *   por ≥1 skill; toda skill que declara una ruta v1 la declara de verdad).
- * - **R5** — sincronía con el orquestador: toda skill `✅ lista` de §1–§3 tiene
- *   fila en `agents/orchestrator.md`, y toda skill citada ahí existe en el
- *   catálogo con el mismo estado MCP.
+ * - **R5** — sincronía con el orquestador: toda skill `✅ lista` o `🚀 expuesta`
+ *   de §1–§3 tiene fila en `agents/orchestrator.md`, y toda skill citada ahí
+ *   existe en el catálogo con el mismo estado MCP.
  * - **R10** — fidelidad skill ↔ código: en el subconjunto curado, los códigos
  *   de error de la skill = los `code:` reales del servicio.
+ * - **R11** — biyección tool ↔ skill (Fase 3): el conjunto de nombres de las
+ *   tools MCP == el de las skills `🚀 expuesta`, el `description` de cada tool
+ *   es idéntico al campo `Descripción:` de su skill, y toda tool de escritura
+ *   está en el grupo `escritura` del orquestador.
  *
  * Un test que "siempre pasa" no verifica nada: por eso cada regla nombra la
  * skill y el campo concretos que fallan.
@@ -21,6 +25,7 @@ import { describe, expect, it } from 'vitest';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { MCP_TOOLS } from '@/lib/mcp/tools';
 import {
   REQUIRED_FIELDS,
   TRANSPORT_ERROR_CODES,
@@ -51,6 +56,7 @@ function mcpState(entryName: string): string | null {
   const raw = entry ? fieldValue(entry, 'Estado MCP') : undefined;
   if (!raw) return null;
   if (raw.includes('✅ lista')) return 'lista';
+  if (raw.includes('🚀 expuesta')) return 'expuesta';
   if (raw.includes('🔧 extraer')) return 'extraer';
   if (raw.includes('🔄 migrar a servidor')) return 'migrar';
   if (raw.includes('🌐 requiere fuente externa')) return 'externo';
@@ -280,13 +286,31 @@ describe('R5 — sincronía con el orquestador', () => {
     .split(/\r?\n/)
     .filter((line) => line.trim().startsWith('| `'));
 
-  it('toda skill ✅ lista de §1–§3 tiene fila en agents/orchestrator.md', () => {
+  /** Estado MCP declarado por una fila del orquestador (o `null`). */
+  function orchestratorRowState(row: string): string | null {
+    if (row.includes('✅ lista')) return 'lista';
+    if (row.includes('🚀 expuesta')) return 'expuesta';
+    if (row.includes('🔧 extraer')) return 'extraer';
+    if (row.includes('🔄 migrar a servidor')) return 'migrar';
+    if (row.includes('🌐 requiere fuente externa')) return 'externo';
+    return null;
+  }
+
+  /** Grupo declarado por una fila del orquestador (`lectura`/`escritura`/…). */
+  function orchestratorRowGroup(row: string): string | null {
+    const cells = row.trim().split('|').slice(1, -1);
+    const group = cells[cells.length - 1]?.trim();
+    return group && group.length > 0 ? group : null;
+  }
+
+  it('toda skill ✅ lista o 🚀 expuesta de §1–§3 tiene fila en agents/orchestrator.md', () => {
     const failures: string[] = [];
     for (const entry of entries) {
       if (entry.sectionIndex === null || entry.sectionIndex < 1 || entry.sectionIndex > 3) {
         continue;
       }
-      if (mcpState(entry.name) !== 'lista') continue;
+      const state = mcpState(entry.name);
+      if (state !== 'lista' && state !== 'expuesta') continue;
       const hasRow = orchestratorRows.some((row) => row.includes(`\`${entry.name}\``));
       if (!hasRow) {
         failures.push(
@@ -308,15 +332,7 @@ describe('R5 — sincronía con el orquestador', () => {
         failures.push(`${name}: el orquestador la invoca pero no está en skills.md`);
         continue;
       }
-      const rowState = row.includes('✅ lista')
-        ? 'lista'
-        : row.includes('🔧 extraer')
-          ? 'extraer'
-          : row.includes('🔄 migrar a servidor')
-            ? 'migrar'
-            : row.includes('🌐 requiere fuente externa')
-              ? 'externo'
-              : null;
+      const rowState = orchestratorRowState(row);
       if (rowState !== mcpState(name)) {
         failures.push(
           `${name}: el orquestador dice "${rowState}" y skills.md dice "${mcpState(name)}"`
@@ -335,6 +351,142 @@ describe('R5 — sincronía con el orquestador', () => {
       if (!byName.has(name)) failures.push(`${name}: no existe en el catálogo`);
     }
     expect(failures).toEqual([]);
+  });
+
+  it('las 4 helpers siguen `✅ lista` (no son tools MCP)', () => {
+    const helpers = [
+      'resolve_category',
+      'resolve_account',
+      'get_default_account',
+      'normalize_category_color',
+    ];
+    for (const helper of helpers) {
+      expect(mcpState(helper), `${helper} debe seguir lista`).toBe('lista');
+    }
+  });
+});
+
+describe('R11 — biyección tool ↔ skill (Fase 3)', () => {
+  /** Una tool vista por la regla (sin depender del tipo concreto). */
+  interface ToolLike {
+    name: string;
+    description: string;
+    permission: string;
+  }
+
+  /** Skills del catálogo marcadas `🚀 expuesta`. */
+  function exposedSkillNames(): string[] {
+    return entries
+      .filter((entry) => mcpState(entry.name) === 'expuesta')
+      .map((entry) => entry.name)
+      .sort();
+  }
+
+  /** Filas del orquestador indexadas por nombre de skill. */
+  function orchestratorRowsByName(): Map<string, string> {
+    const map = new Map<string, string>();
+    for (const row of orchestratorMarkdown
+      .split(/\r?\n/)
+      .filter((line) => line.trim().startsWith('| `'))) {
+      const nameMatch = /^\|\s*`([a-z0-9_]+)`/.exec(row.trim());
+      if (nameMatch) map.set(nameMatch[1], row);
+    }
+    return map;
+  }
+
+  /**
+   * Lógica **pura** de la aserción (para poder inyectar un tool inyectado en
+   * el control negativo).
+   */
+  function findR11Failures(tools: readonly ToolLike[]): string[] {
+    const failures: string[] = [];
+    const exposed = new Set(exposedSkillNames());
+    const toolNames = new Set(tools.map((tool) => tool.name));
+    const rows = orchestratorRowsByName();
+
+    // (a) Los conjuntos de nombres coinciden.
+    for (const name of exposed) {
+      if (!toolNames.has(name)) {
+        failures.push(`${name}: la skill está 🚀 expuesta pero no hay tool con ese nombre`);
+      }
+    }
+    for (const name of toolNames) {
+      if (!exposed.has(name)) {
+        failures.push(`${name}: hay tool pero la skill no está marcada 🚀 expuesta`);
+      }
+    }
+
+    for (const tool of tools) {
+      // (b) El `description` es idéntico al campo `Descripción:` del catálogo.
+      const entry = byName.get(tool.name);
+      if (entry) {
+        const declared = fieldValue(entry, 'Descripción');
+        if (declared !== tool.description) {
+          failures.push(
+            `${tool.name}: el description de la tool no es idéntico al del catálogo`
+          );
+        }
+      }
+
+      // (c) Toda tool de escritura está en el grupo `escritura` del orquestador.
+      if (tool.permission === 'write') {
+        const row = rows.get(tool.name);
+        if (!row) {
+          failures.push(`${tool.name}: tool de escritura sin fila en el orquestador`);
+          continue;
+        }
+        const cells = row.trim().split('|').slice(1, -1);
+        const group = cells[cells.length - 1]?.trim();
+        if (group !== 'escritura') {
+          failures.push(
+            `${tool.name}: tool de escritura en el grupo "${group}" del orquestador (debe ser "escritura")`
+          );
+        }
+      }
+    }
+
+    return failures;
+  }
+
+  it('el conjunto de tools == el conjunto de skills 🚀 expuesta', () => {
+    expect([...MCP_TOOLS.map((tool) => tool.name)].sort()).toEqual(exposedSkillNames());
+    expect(exposedSkillNames()).toHaveLength(14);
+  });
+
+  it('cada description de tool es IDÉNTICA al campo Descripción: del catálogo', () => {
+    expect(findR11Failures(MCP_TOOLS)).toEqual([]);
+  });
+
+  it('CONTROL NEGATIVO: una tool inyectada sin skill ⇒ falla', () => {
+    const injected: ToolLike = {
+      name: 'tool_inventada',
+      description: 'Una tool que el catálogo no describe.',
+      permission: 'write',
+    };
+
+    const failures = findR11Failures([...MCP_TOOLS, injected]);
+    expect(failures).toContain(
+      'tool_inventada: hay tool pero la skill no está marcada 🚀 expuesta'
+    );
+    expect(failures).toContain(
+      'tool_inventada: tool de escritura sin fila en el orquestador'
+    );
+
+    // Y el conjunto real sigue limpio (el control no falsea la suite).
+    expect(findR11Failures(MCP_TOOLS)).toEqual([]);
+  });
+
+  it('CONTROL NEGATIVO: un description alterado ⇒ falla', () => {
+    const altered = MCP_TOOLS.map((tool) =>
+      tool.name === 'list_accounts'
+        ? { ...tool, description: `${tool.description} (alterado)` }
+        : tool
+    );
+    const failures = findR11Failures(altered);
+    expect(failures).toContain(
+      'list_accounts: el description de la tool no es idéntico al del catálogo'
+    );
+    expect(findR11Failures(MCP_TOOLS)).toEqual([]);
   });
 });
 

@@ -110,6 +110,25 @@ export function collectV1RouteFiles(root: string = REPO_ROOT): string[] {
 }
 
 /**
+ * Escanea el **FILESYSTEM** y devuelve las specs de `docs/specs/**` (ficheros
+ * `.md`) en formato relativo a `root` y con `/` como separador, ordenadas.
+ *
+ * ▸ Es un escaneo **real** del disco, no una lista hardcodeada: si alguien
+ *   crea una spec nueva, R2 la vigila sin tocar el test (la lección de la
+ *   Fase 2: *el conjunto que un test vigila se deriva del código*).
+ * ▸ `root` es inyectable para poder escanear un árbol temporal **fuera del
+ *   repo** (control negativo de R2) sin ensuciar el repositorio.
+ */
+export function collectSpecFiles(root: string = REPO_ROOT): string[] {
+  const base = resolve(root, 'docs', 'specs');
+  if (!existsSync(base)) return [];
+  return readdirSync(base)
+    .filter((file) => file.endsWith('.md'))
+    .map((file) => `docs/specs/${file}`)
+    .sort();
+}
+
+/**
  * Normaliza un token citado y lo devuelve si es una ruta comprobable
  * (raíz conocida + extensión de código). `null` en caso contrario.
  *

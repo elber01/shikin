@@ -1,4 +1,4 @@
-export type ErrorReportScope = 'route' | 'global' | 'view' | 'undo';
+export type ErrorReportScope = 'route' | 'global' | 'view' | 'undo' | 'mcp';
 
 export interface ErrorReport {
   scope: ErrorReportScope;

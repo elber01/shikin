@@ -26,6 +26,15 @@ export interface RateLimitPolicy {
 export const DEFAULT_RATE_LIMIT_POLICY: RateLimitPolicy = { limit: 60, windowMs: 60_000 };
 
 /**
+ * Política del cubeto **MCP** (Fase 3 · spec `docs/specs/mcp-server.md` §2.5):
+ * 60 peticiones/minuto, ventana fija anclada al primer hit.
+ *
+ * Es una **constante propia** (no una variable de entorno): el cubeto del MCP
+ * es un contrato de la feature, no una configuración del despliegue.
+ */
+export const MCP_RATE_LIMIT_POLICY: RateLimitPolicy = { limit: 60, windowMs: 60_000 };
+
+/**
  * Identificador opaco del cubeto. P. ej. `key:<sha256-hex-64>`.
  * El scope puede contener otros prefijos (`user:<id>`, `session:<id>`),
  * pero NUNCA una credencial en claro.
@@ -35,6 +44,17 @@ export type RateLimitScope = string;
 /** Construye el scope de un cubeto de API key a partir del hash SHA-256. */
 export function apiKeyScope(keyHash: string): RateLimitScope {
   return `key:${keyHash}`;
+}
+
+/**
+ * Construye el scope del cubeto **MCP** a partir del hash SHA-256 de la key.
+ *
+ * Es un cubeto **NUEVO** (`mcp:<hash>`), distinto del de REST (`key:<hash>`):
+ * una misma key puede gastar sus 60 peticiones/min de REST **y** las 60 del
+ * MCP, y cada uno se cuenta aparte (spec §2.5).
+ */
+export function mcpKeyScope(keyHash: string): RateLimitScope {
+  return `mcp:${keyHash}`;
 }
 
 /** Estado de la ventana vigente de un cubeto. */

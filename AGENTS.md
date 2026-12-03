@@ -339,6 +339,54 @@ build) es la barrera de calidad mínima.
   contrato v1 obliga a actualizar su spec **y** `SDD.md` §2 en el mismo
   cambio.
 
+### Servidor MCP (convención 14 — Fase 3)
+- **Qué es:** las capacidades de `src/lib/services/` se exponen como **14
+  tools MCP** (`POST /api/mcp`, runtime **Node**) sin duplicar la lógica de
+  negocio. Spec canónica: `docs/specs/mcp-server.md`.
+- **Ruta y transporte:** `POST /api/mcp` **solamente** (`GET`/`DELETE` →
+  **405**: un SSE abierto pinnearía la lambda). **Stateless**: sin
+  `Mcp-Session-Id` ⇒ sin estado entre lambdas. Respuesta JSON con escape
+  hatch `FINZEN_MCP_RESPONSE=sse`. `maxDuration = 30`. La ruta vive **fuera**
+  de `/api/v1/**` ⇒ **no toca** el contrato v1 (ni su lock).
+- **Transporte HTTP = adaptador *one-shot* propio** (`src/lib/mcp/dispatch.ts`),
+  **no** `WebStandardStreamableHTTPServerTransport` del SDK: cada `POST` crea
+  su propio `McpServer` (semántica del SDK) y entrega **un** mensaje. El
+  transporte *sessionable* del SDK exigiría estado compartido entre lambdas y
+  su `GET` de SSE abriría un stream *forever* (pinnearía la lambda).
+  **Consecuencia:** los límites que el SDK aplica en su transporte HTTP los
+  aplica **nuestro adaptador** con los **mismos valores** — body **≤ 4 MiB**
+  (⇒ **413** `payload_too_large`) y *batch* **≤ 100** mensajes (⇒ **400**
+  `invalid_request`) — y la cabecera `MCP-Protocol-Version` se valida contra
+  las versiones soportadas **por el SDK** (⇒ **400** `invalid_request`; si
+  falta, se ignora). Detalle: `docs/specs/mcp-server.md` §2.3-bis.
+- **Auth:** la **misma `ApiKey` de v1** (nuevo módulo en `src/lib/auth/`; no
+  se toca `v1-api.ts` ni `api-key.ts`). El `userId` sale **siempre** de la
+  key; el body de una tool **no** acepta `userId`. Permiso **por tool**
+  (`read` para las 7 de lectura, `write` para las 7 de escritura) ⇒
+  `403 forbidden`.
+- **Rate limit:** cubeto **propio** `mcp:<sha256(key)>` en el **mismo**
+  limitador compartido (60/min) con `failMode: 'strict'` **fijo** ⇒ si el
+  almacén compartido falla, **503** `rate_limit_unavailable` (nunca memoria:
+  en serverless un cubeto en memoria sería inútil). El cubeto REST
+  (`key:<sha256>`) **no** se toca.
+- **Errores — un solo vocabulario:** transporte → status HTTP + envelope
+  JSON-RPC con `data.error` snake_case; tool → `isError: true` + texto
+  `"<código>: <mensaje del servicio>"` (los `code` del servicio, verbatim) y
+  **sin** `structuredContent`. Excepción → `internal_error` **saneado**:
+  el `try/catch` del dispatcher es **obligatorio** (el SDK devuelve al agente
+  el mensaje crudo de una excepción si no se intercepta: SQL, stack).
+- **`outputSchema` estricto** (`additionalProperties: false`): el tipo del
+  resultado se deriva del schema ⇒ si el `structuredContent` no casa, falla
+  el `tsc` (y el cliente reventaría con `-32602`).
+- **Nombre de la tool = nombre de la skill**, y `description` **verbatim** del
+  catálogo ⇒ regla **R11** (`skills.md` §7) que impide el drift.
+- **Fuera de superficie:** las legacy `/api/agent/*`, `POST /api/undo`
+  (recibo HMAC, interno) y `POST /api/restore` (preserva ids del cliente ⇒
+  un agente podría reclamar ids ajenos).
+- **Código nuevo en `src/lib/mcp/`** (contratos, errores, registro de tools y
+  servidor) y script local `scripts/mcp-*.js` (transporte `stdio`; la
+  credencial se lee de la **entorno**, nunca de un argumento de CLI).
+
 ### React Compiler (importante)
 El ESLint usa React Compiler. Los `useMemo` cuyas dependencias derivan de
 `new Date()` (impuro) no se pueden preservar y generan el error
@@ -412,14 +460,16 @@ src/lib/finzen/transaction-filters.ts  # filtros de transacciones en URL (parse/
 src/lib/finzen/view-href.ts            # constructor de URLs de vista (?view= + filtros)
 src/hooks/use-transaction-filters.ts    # lee/escribe los filtros de la URL
 src/lib/finzen/platform.ts  # detección de plataforma (badge ⌘K / Ctrl+K)
-src/lib/auth/               # authOptions, api-key, verificación v1
+src/lib/auth/               # authOptions, api-key, verificación v1 + auth del MCP (cubeto `mcp:`)
+src/lib/mcp/                # servidor MCP: contratos (zod), errores, registro de tools y servidor
+src/app/api/mcp/            # ruta POST /api/mcp — MCP stateless, runtime Node, cubeto `mcp:`
 src/store/finzen-store.ts   # estado global (Zustand) — ver §4
 src/components/finzen/view-registry.tsx   # iconos + claves i18n de cada vista
 src/components/finzen/view-route-sync.tsx  # URL (?view=) ↔ store
 src/components/finzen/command-palette.tsx  # command palette (cmdk)
 src/components/finzen/shortcuts-dialog.tsx # ayuda de atajos
 src/types/next-auth.d.ts    # augmentación de tipos de NextAuth
-scripts/                    # utilidades de BD/keys (ESM, se corren con bun)
+scripts/                    # utilidades de BD/keys (ESM, se corren con bun) + `mcp-*.js` (transporte stdio del MCP)
 db/                         # SQLite local de dev + schema.sql
 vitest.config.mts           # config de tests (Node, alias @/, sin jsdom)
 tests/                      # setup/global-setup de Vitest (BD temporal para P3) + tests del catálogo

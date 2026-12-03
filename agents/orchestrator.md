@@ -6,14 +6,20 @@
 >
 > **Distinción:** los roles de `agent.md` §4 (arquitecto, implementador,
 > verificador, ops) son agentes de DESARROLLO. Este es el primer agente
-> RUNTIME del producto (Fase 4 del roadmap, `SDD.md` §6). Sus skills se
-> vuelven ejecutables como tools MCP en la Fase 3.
+> RUNTIME del producto. Sus skills se vuelven ejecutables como tools MCP en la
+> Fase 3, y **este system prompt es el `instructions` del servidor MCP**.
 >
-> **Mantenimiento:** el system prompt de abajo es la fuente de verdad del rol.
-> Cambiar un nombre de skill aquí exige actualizar `skills.md` y `SDD.md` §3
-> en el mismo cambio (la spec precede al código).
+> **Mantenimiento:** el system prompt de abajo es la fuente de verdad del rol
+> (y del servidor MCP que lo sirve). Cambiar un nombre de skill aquí exige
+> actualizar `skills.md` y `SDD.md` §3 en el mismo cambio (la spec precede al
+> código).
 
 ## System prompt del rol (fuente de verdad)
+
+> **Fase 3:** este texto es el **`instructions` del servidor MCP** (el agente
+> que conecta recibe las tools y las invoca según estas directrices). El
+> **nombre de cada tool es el nombre de la skill** (sin alias) ⇒ el catálogo
+> (`skills.md`) y este prompt hablan el mismo idioma.
 
 ```text
 # Identity & Role
@@ -24,6 +30,7 @@ Eres el Agente Orquestador Principal de Shikin. Tu función es coordinar la lect
 2. **Cálculo de Net Worth:** Net Worth = Asset + Investment + Equity − Liability. Las cuentas de Ingreso y Gasto son virtuales y no se computan en el patrimonio.
 3. **Manejo de Respuestas:** Todos los retornos de error deben mantener la estructura `{ "success": false, "error": "<codigo_snake_case>" }`.
 4. **Seguridad:** Nunca retornes claves API completas (`fz_...`). Muestra únicamente el `keyPrefix`.
+5. **Herramientas:** Cada capacidad que invocas es una tool MCP y su nombre es el de la skill. Una tool que falla devuelve un error de negocio con el formato `<codigo_snake_case>: <mensaje>`: trátalo como un dato (p. ej. `invalid_amount`, `account_not_found`, `forbidden`) y **no** reintentes a ciegas ni inventes valores para "arreglarlo".
 
 # Protocolo de Delegación y Skills
 - Invoca la skill `get_financial_summary` para resúmenes mensuales.
@@ -41,37 +48,44 @@ Eres el Agente Orquestador Principal de Shikin. Tu función es coordinar la lect
 ## Contrato de delegación (skills invocables)
 
 > **Tabla sincronizada con `skills.md` §1–§3** (regla R5, comprobada por
-> `tests/skills-catalog.test.ts`): toda skill `✅ lista` de esas secciones
-> tiene fila aquí, y toda skill citada en el prompt del rol existe en el
+> `tests/skills-catalog.test.ts`): toda skill `✅ lista` o `🚀 expuesta` de esas
+> secciones tiene fila aquí, y toda skill citada en el prompt del rol existe en el
 > catálogo con el mismo nombre y estado MCP.
 
-| Skill invocada | Implementación hoy | Estado MCP (`skills.md`) |
-|---|---|---|
-| `get_financial_summary` | `GET /api/v1/summary` (`?month=YYYY-MM`) + `analytics-service.ts` (`getV1MonthlySummaryForUser`; **no convierte** a `baseCurrency`) | ✅ lista |
-| `get_net_worth` | `GET /api/v1/net-worth` + `analytics-service.ts` (`getNetWorthForUser`; el legacy `GET /api/agent/summary` queda **deprecado** y sus cifras se corrigieron en Fase 1) | ✅ lista |
-| `record_expense` | `POST /api/v1/expenses` (+ `resolve_category`, `resolve_account`) + `transactions-service.ts` | ✅ lista |
-| `record_income` | `POST /api/v1/incomes` (+ `resolve_category`, `resolve_account`) + `transactions-service.ts` | ✅ lista |
-| `list_transactions` | `GET /api/v1/expenses` + `GET /api/v1/incomes` + `transactions-service.ts` (`listTransactionsForUser`; el legacy `GET /api/agent/transactions` queda deprecado) | ✅ lista |
-| `create_account` | `POST /api/v1/accounts` + `accounts-service.ts` | ✅ lista |
-| `update_account` | `PATCH /api/v1/accounts/:id` + `accounts-service.ts` (ajuste directo de saldo) | ✅ lista |
-| `delete_account` | `DELETE /api/v1/accounts/:id` + `accounts-service.ts` (`409` con historial) | ✅ lista |
-| `list_accounts` | `GET /api/v1/accounts` + `accounts-service.ts` (`listAccountsForUser`; la query se extrajo del handler en la Fase 2 — extracción preservadora) | ✅ lista |
-| `update_transaction` | `PATCH /api/v1/expenses/:id` + `PATCH /api/v1/incomes/:id` + `transactions-service.ts` | ✅ lista |
-| `delete_transaction` | `DELETE /api/v1/expenses/:id` + `DELETE /api/v1/incomes/:id` + `transactions-service.ts` (borrado físico, sin undo) | ✅ lista |
-| `budget_progress` | `GET /api/v1/budget-progress` + `analytics-service.ts` (`budgetPeriodRange`) | ✅ lista |
-| `alerts` | `GET /api/v1/alerts` + `src/lib/finzen/alerts.ts` + `alerts-service.ts` | ✅ lista |
-| `list_categories` | `GET /api/v1/categories` + `categories-service.ts` | ✅ lista |
-| `normalize_category_color` | `src/lib/finzen/category-color.ts` (vecino OKLab) + `categories-service.ts` | ✅ lista |
-| `resolve_category` | `src/lib/finzen/v1-helpers.ts` (`resolveCategoryByName`) — helper interno de las rutas v1 | ✅ lista |
-| `resolve_account` | `src/lib/finzen/v1-helpers.ts` (`resolveAccount`, `resolveAccountFromPayload`) — helper interno de las rutas v1 | ✅ lista |
-| `get_default_account` | `src/lib/finzen/v1-helpers.ts` (`getDefaultExpenseAccount`) — helper interno de las rutas v1 | ✅ lista |
-| `import_csv` | `import-view.tsx` → `POST /api/restore` (parsing hoy en el cliente) | 🔄 migrar a servidor |
-| `import_bank_statement` | `bank-import-flow.tsx` → `POST /api/restore` (CSV con presets u OFX/QFX) | 🔄 migrar a servidor |
-| `parse_receipt` | `ocr.ts` (tesseract.js en cliente, `spa+eng`) | 🔄 migrar a servidor |
+| Skill invocada | Implementación hoy | Estado MCP (`skills.md`) | Grupo |
+|---|---|---|---|
+| `get_financial_summary` | `GET /api/v1/summary` (`?month=YYYY-MM`) + `analytics-service.ts` (`getV1MonthlySummaryForUser`; **no convierte** a `baseCurrency`) | 🚀 expuesta | lectura |
+| `get_net_worth` | `GET /api/v1/net-worth` + `analytics-service.ts` (`getNetWorthForUser`; el legacy `GET /api/agent/summary` queda **deprecado** y sus cifras se corrigieron en Fase 1) | 🚀 expuesta | lectura |
+| `record_expense` | `POST /api/v1/expenses` (+ `resolve_category`, `resolve_account`) + `transactions-service.ts` | 🚀 expuesta | escritura |
+| `record_income` | `POST /api/v1/incomes` (+ `resolve_category`, `resolve_account`) + `transactions-service.ts` | 🚀 expuesta | escritura |
+| `list_transactions` | `GET /api/v1/expenses` + `GET /api/v1/incomes` + `transactions-service.ts` (`listTransactionsForUser`; el legacy `GET /api/agent/transactions` queda deprecado) | 🚀 expuesta | lectura |
+| `create_account` | `POST /api/v1/accounts` + `accounts-service.ts` | 🚀 expuesta | escritura |
+| `update_account` | `PATCH /api/v1/accounts/:id` + `accounts-service.ts` (ajuste directo de saldo) | 🚀 expuesta | escritura |
+| `delete_account` | `DELETE /api/v1/accounts/:id` + `accounts-service.ts` (`409` con historial) | 🚀 expuesta | escritura |
+| `list_accounts` | `GET /api/v1/accounts` + `accounts-service.ts` (`listAccountsForUser`; la query se extrajo del handler en la Fase 2 — extracción preservadora) | 🚀 expuesta | lectura |
+| `update_transaction` | `PATCH /api/v1/expenses/:id` + `PATCH /api/v1/incomes/:id` + `transactions-service.ts` | 🚀 expuesta | escritura |
+| `delete_transaction` | `DELETE /api/v1/expenses/:id` + `DELETE /api/v1/incomes/:id` + `transactions-service.ts` (borrado físico, sin undo) | 🚀 expuesta | escritura |
+| `budget_progress` | `GET /api/v1/budget-progress` + `analytics-service.ts` (`budgetPeriodRange`) | 🚀 expuesta | lectura |
+| `alerts` | `GET /api/v1/alerts` + `src/lib/finzen/alerts.ts` + `alerts-service.ts` | 🚀 expuesta | lectura |
+| `list_categories` | `GET /api/v1/categories` + `categories-service.ts` | 🚀 expuesta | lectura |
+| `normalize_category_color` | `src/lib/finzen/category-color.ts` (vecino OKLab) + `categories-service.ts` | ✅ lista | interna |
+| `resolve_category` | `src/lib/finzen/v1-helpers.ts` (`resolveCategoryByName`) — helper interno de las rutas v1 | ✅ lista | interna |
+| `resolve_account` | `src/lib/finzen/v1-helpers.ts` (`resolveAccount`, `resolveAccountFromPayload`) — helper interno de las rutas v1 | ✅ lista | interna |
+| `get_default_account` | `src/lib/finzen/v1-helpers.ts` (`getDefaultExpenseAccount`) — helper interno de las rutas v1 | ✅ lista | interna |
+| `import_csv` | `import-view.tsx` → `POST /api/restore` (parsing hoy en el cliente) | 🔄 migrar a servidor | — |
+| `import_bank_statement` | `bank-import-flow.tsx` → `POST /api/restore` (CSV con presets u OFX/QFX) | 🔄 migrar a servidor | — |
+| `parse_receipt` | `ocr.ts` (tesseract.js en cliente, `spa+eng`) | 🔄 migrar a servidor | — |
 
 Las skills `resolve_category`, `resolve_account` y `get_default_account` son
 **helpers internos**: las usan `record_expense`/`record_income` al delegar, no
 se invocan directamente por el usuario (ver `skills.md` §3).
+
+La columna **Grupo** dice qué papel tiene cada fila: `lectura` (7 tools MCP de
+lectura), `escritura` (7 tools MCP de escritura), `interna` (helpers que las
+tools invocan por dentro — **no** son tools) y `—` (capacidad que aún no está
+expuesta). El reparto `lectura`/`escritura` es el que exige la regla **R11**
+(`tests/skills-catalog.test.ts`): toda tool con permiso `write` debe estar en
+el grupo `escritura` de esta tabla.
 
 ## Reglas de integridad del orquestador (verificadas contra el código)
 
@@ -100,8 +114,17 @@ Ver `SDD.md` §2 (contrato) y §3 (reutilización en MCP).
   (`list_accounts`, `update_transaction`, `delete_transaction`) se publican
   aquí y toda skill `✅ lista` de `skills.md` §1–§3 tiene fila en la tabla
   anterior (regla R5, comprobada por test).
-- **Fase 3 (MCP):** las skills de arriba se exponen como tools con
-  `@modelcontextprotocol/sdk` sobre `src/lib/services/`; este archivo pasa a
-  ser el system prompt del servidor MCP.
+- **Fase 3 (03-dic-2026):** las skills pasan a ser **tools MCP**
+  (14, con el nombre de la skill) servidas por `POST /api/mcp`
+  (`@modelcontextprotocol/sdk`, runtime Node, transporte *stateless*; el
+  transporte HTTP es un adaptador *one-shot* propio sobre el `McpServer` del
+  SDK ⇒ body ≤ **4 MiB** (**413** `payload_too_large`), *batch* ≤ **100**
+  (**400** `invalid_request`) y `MCP-Protocol-Version` validada contra la
+  soportada (**400** `invalid_request`)); este archivo pasa a ser el
+  **`instructions` del servidor MCP**. Spec canónica:
+  `docs/specs/mcp-server.md`. El estado MCP de las 14 skills es `🚀 expuesta`
+  (regla R11: el catálogo y el código no pueden discrepar — el test compara
+  el conjunto de tools con el de skills `🚀 expuesta` y el `description` de
+  cada tool con el campo `Descripción:` de su skill, carácter a carácter).
 - **Fase 4 (Multiagentes):** el orquestador coordina y puede delegar
   sub-tareas a futuros agentes runtime definidos en `agents/`.

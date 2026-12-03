@@ -11,25 +11,32 @@
  *
  * Las specs **declaradas pendientes** en `SDD.md` §8.2 pueden no existir:
  * la incompletitud es visible, nunca silenciosa.
+ *
+ * ▸ **La lista de specs se DERIVA del filesystem** (no está hardcodeada):
+ *   una spec nueva entra en la vigilancia sin tocar este test (la lección de
+ *   la Fase 2: *el conjunto que un test vigila se deriva del código*).
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  collectSpecFiles,
   docExists,
   extractCitedPaths,
   normalizeCitedPath,
   readDoc,
 } from './lib/docs';
 
-const DOCS = [
-  'skills.md',
-  'SDD.md',
-  'AGENTS.md',
-  'agents/orchestrator.md',
-  ...['api-v1', 'legacy-deprecation', 'services', 'alerts', 'double-entry', 'undo', 'budgets', 'accounts-categories', 'client-data-model'].map(
-    (name) => `docs/specs/${name}.md`
-  ),
-];
+/** Documentos fijos (no son specs: se vigilan siempre). */
+const FIXED_DOCS = ['skills.md', 'SDD.md', 'AGENTS.md', 'agents/orchestrator.md'];
+
+/** Specs reales, **derivadas del filesystem**. */
+const SPEC_FILES = collectSpecFiles();
+
+/** Todos los documentos vigilados por R2. */
+const DOCS = [...FIXED_DOCS, ...SPEC_FILES];
 
 /** Rutas declaradas como pendientes en `SDD.md` §8.2 (pueden no existir). */
 function pendingDeclaredPaths(): Set<string> {
@@ -47,6 +54,28 @@ function pendingDeclaredPaths(): Set<string> {
   return pending;
 }
 
+/**
+ * La regla R2 en estado puro: qué rutas citadas **no existen** en disco.
+ * (Se extrae para poder inyectar un documento en el control negativo.)
+ */
+function findMissingCitedPaths(
+  documents: Array<{ path: string; markdown: string }>
+): string[] {
+  const pending = pendingDeclaredPaths();
+  const failures: string[] = [];
+  for (const doc of documents) {
+    const cited = extractCitedPaths(doc.markdown, doc.path);
+    for (const [path, origins] of cited) {
+      if (pending.has(path)) continue;
+      if (!docExists(path)) {
+        const where = origins.map((o) => `${o.doc} ("${o.token}")`).join(', ');
+        failures.push(`${path} no existe (citado en ${where})`);
+      }
+    }
+  }
+  return failures;
+}
+
 describe('R2 — todo fichero citado existe en disco', () => {
   it('la lista de documentos vigilados está completa', () => {
     expect(DOCS.length).toBeGreaterThanOrEqual(13);
@@ -55,21 +84,24 @@ describe('R2 — todo fichero citado existe en disco', () => {
     }
   });
 
-  it('ninguna ruta citada apunta a un fichero inexistente', () => {
-    const pending = pendingDeclaredPaths();
-    const failures: string[] = [];
-    for (const doc of DOCS) {
-      const markdown = readDoc(doc);
-      const cited = extractCitedPaths(markdown, doc);
-      for (const [path, origins] of cited) {
-        if (pending.has(path)) continue;
-        if (!docExists(path)) {
-          const where = origins.map((o) => `${o.doc} ("${o.token}")`).join(', ');
-          failures.push(`${path} no existe (citado en ${where})`);
-        }
-      }
+  it('las specs vigiladas se DERIVAN del filesystem (no hay lista hardcodeada)', () => {
+    expect(SPEC_FILES.length).toBeGreaterThanOrEqual(10);
+    // Toda spec real del disco entra en la lista…
+    for (const file of SPEC_FILES) {
+      expect(DOCS).toContain(file);
+      expect(file.startsWith('docs/specs/')).toBe(true);
+      expect(docExists(file)).toBe(true);
     }
-    expect(failures).toEqual([]);
+    // …y la lista no inventa specs.
+    for (const doc of DOCS) {
+      if (!doc.startsWith('docs/specs/')) continue;
+      expect(SPEC_FILES).toContain(doc);
+    }
+  });
+
+  it('ninguna ruta citada apunta a un fichero inexistente', () => {
+    const documents = DOCS.map((path) => ({ path, markdown: readDoc(path) }));
+    expect(findMissingCitedPaths(documents)).toEqual([]);
   });
 
   it('las specs pendientes de SDD.md §8.2 son las declaradas (y no hay más huecos)', () => {
@@ -80,5 +112,42 @@ describe('R2 — todo fichero citado existe en disco', () => {
     for (const path of pending) {
       expect(sdd).toContain(path);
     }
+  });
+
+  it('CONTROL NEGATIVO: una spec creada FUERA del repo entra en la vigilancia', () => {
+    // El árbol temporal vive FUERA del repositorio: el repo no se ensucia.
+    const parent = join(tmpdir(), 'opencode');
+    mkdirSync(parent, { recursive: true });
+    const tmpRoot = mkdtempSync(join(parent, 'shikin-r2-'));
+    try {
+      const dir = join(tmpRoot, 'docs', 'specs');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'nueva.md'), '# Spec nueva\n');
+
+      const scanned = collectSpecFiles(tmpRoot);
+      expect(scanned).toEqual(['docs/specs/nueva.md']);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('CONTROL NEGATIVO: un documento que cita una spec inexistente ⇒ falla', () => {
+    const fake = {
+      path: 'docs/specs/falsa.md',
+      markdown: 'Esta spec cita `docs/specs/no-existe.md` y `src/lib/no-existe.ts`.',
+    };
+
+    const failures = findMissingCitedPaths([fake]);
+    expect(failures).toContain(
+      'docs/specs/no-existe.md no existe (citado en docs/specs/falsa.md ("docs/specs/no-existe.md"))'
+    );
+    expect(failures).toContain(
+      'src/lib/no-existe.ts no existe (citado en docs/specs/falsa.md ("src/lib/no-existe.ts"))'
+    );
+
+    // Y el conjunto real sigue limpio (el control no falsea la suite).
+    expect(
+      findMissingCitedPaths(DOCS.map((path) => ({ path, markdown: readDoc(path) })))
+    ).toEqual([]);
   });
 });

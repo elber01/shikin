@@ -58,33 +58,154 @@
 - **Nota U4 (15-nov-2026):** U4 no cambia ningún payload, status code ni código de error de `/api/v1/*`. El drill-down es navegación interna del shell (query params de la ruta `/`), no un contrato de API. La única dependencia nueva del proyecto es el runner de tests (Vitest + Vite, en `devDependencies`); no altera los contratos v1 ni el modelo de datos.
 - **Nota Fase 1 (29-nov-2026):** los contratos v1 **existentes** (`/api/v1/expenses|incomes|summary|accounts`) quedan **CONGELADOS**: la extracción a `src/lib/services/` es **preservadora de comportamiento** (mismos status, mismos payloads, mismos códigos de error). `GET /api/v1/summary` **NO** convierte a `baseCurrency` (`currency` es la moneda **más frecuente** del mes: estadística, no conversión) — esa limitación queda documentada como deuda y la corrección vive en los endpoints nuevos. El legacy `GET /api/agent/summary` **sí** se corrige en Fase 1 (conversión a `baseCurrency`, `equity` incluido en el patrimonio, validación de `month` → `400 invalid_month`, y `budgetProgress` con el periodo propio del presupuesto) conservando **intacto** su shape de éxito.
 
-## 3. Estrategia de Extensión MCP (Model Context Protocol)
+## 3. Servidor MCP (Model Context Protocol)
 
-- Las capacidades de `src/lib/services/` y `src/lib/finzen/v1-helpers.ts` se expondrán como Servidores MCP usando `@modelcontextprotocol/sdk`.
-  - `src/lib/services/` se crea en la Fase 1 (§6) extrayendo la lógica de los route handlers; `v1-helpers.ts` ya es código de servicio reutilizable tal cual.
-- Reutilización directa de la autenticación por `ApiKey` existente: una misma key del usuario autentica la API REST y las tools MCP (misma tabla `ApiKey`: hash, permisos, `isActive`, `expiresAt`, `lastUsedAt`).
-- **Catálogo inicial de tools** (inventario completo con estado en `skills.md`):
+> **Estado:** ✅ **Fase 3 cerrada** (03-dic-2026; diseño aprobado por el dueño el
+> 02-dic-2026 · revisor **APRUEBA**, 0 bloqueantes; 6 avisos resueltos antes de
+> cerrar · `bun run verify` exit 0 · **463 tests / 37 ficheros** · E2E MCP
+> **24/24** · regresión v1 **50/50** · **sin commit**, pendiente de Edwin).
+> **Spec canónica:** `docs/specs/mcp-server.md` (9 secciones). Esta §3 es el
+> **resumen de diseño**; el contrato de wire (payloads, errores, envelopes)
+> vive en la spec, no aquí — *una verdad por hecho* (convención 13, §5).
 
-  | Tool MCP | Origen de la capacidad hoy |
-  |---|---|
-  | `record_expense` / `record_income` | Routes v1 + `v1-helpers` (resolución fuzzy de categoría y cuenta) → servicio `src/lib/services/transactions-service.ts` |
-  | `create_account` / `update_account` / `delete_account` | Routes v1 `POST /api/v1/accounts` + `PATCH`/`DELETE /api/v1/accounts/:id` + servicio `src/lib/services/accounts-service.ts` |
-  | `list_accounts` | `GET /api/v1/accounts` + servicio `src/lib/services/accounts-service.ts` (`listAccountsForUser`) — **descubre el `account_id`** antes de registrar un gasto o un ingreso |
-  | `list_transactions` | `GET /api/v1/expenses|incomes` + legacy `/api/agent/transactions` → servicio `src/lib/services/transactions-service.ts` |
-  | `update_transaction` / `delete_transaction` | `PATCH`/`DELETE /api/v1/expenses|incomes/:id` → servicio `src/lib/services/transactions-service.ts` (borrado **físico**, sin snapshot de undo: el undo es capacidad de la UI interna) |
-  | `get_financial_summary` | `GET /api/v1/summary` → servicio `src/lib/services/analytics-service.ts` (`getV1MonthlySummaryForUser`; **no convierte** a `baseCurrency`) |
-  | `get_net_worth` | `GET /api/v1/net-worth` + `analytics-service.ts` (`getNetWorthForUser`, sobre `computeNetWorth`/`computeTotalAssets`/`computeTotalLiabilities`/`computeTotalEquity`) |
-  | `budget_progress` | `GET /api/v1/budget-progress` + `analytics-service.ts` (`getBudgetProgressForUser`, con `budgetPeriodRange`) |
-  | `alerts` | `GET /api/v1/alerts` + motor puro `src/lib/finzen/alerts.ts` + `src/lib/services/alerts-service.ts` |
-  | `list_categories` | `GET /api/v1/categories` + `categories-service.ts` (`listCategoriesForUser`) |
-  | `convert_currency` | `currency.ts` — **requiere proveedor de FX con caché** (hoy tasas estáticas) |
-  | `parse_receipt` | `ocr.ts` — **migrar de cliente a servidor** (hoy tesseract.js en navegador) |
-  | `import_csv` | `import-view.tsx` → `POST /api/restore` (bulk idempotente) |
-  | `import_bank_statement` | `ofx.ts` + `bank-presets.ts` + `bank-import-flow.tsx` (CSV con presets de bancos dominicanos y OFX/QFX estándar; dedup idéntico al de CSV) |
+- Las capacidades de `src/lib/services/` se exponen como **tools MCP** con
+  `@modelcontextprotocol/sdk`, sin duplicar la lógica de negocio: el MCP
+  consume los **mismos servicios** que la API REST v1.
+- Reutilización directa de la autenticación por `ApiKey` existente: una misma
+  key del usuario autentica la API REST y las tools MCP (misma tabla `ApiKey`:
+  hash, permisos, `isActive`, `expiresAt`, `lastUsedAt`).
 
-- **Transporte:** HTTP streamable para convivir con la app en Vercel; `stdio` solo para desarrollo local.
-- **Rate limiting:** Fase 0 — limitador compartido sobre Turso (`RateLimitBucket`, 1 fila por principal, ventana fija anclada, 60 req/min por key) con degradación a memoria si el almacén no está disponible. El MCP (Fase 3) y la consola in-app reutilizan **el mismo limitador** con otro *scope* (`user:<id>`, `session:<id>`): **no** habrá una segunda implementación.
-- **Regla SDD para tools:** cada tool MCP nace de (1) un skill documentado en `skills.md`, (2) una función de servicio testeable en `src/lib/services/`, (3) su contrato reflejado en este documento, y (4) el nombre que invoca el Agente Orquestador (`agents/orchestrator.md`). Nunca lógica inline en el handler.
+### 3.1 Superficie: 14 tools (biyección 1:1 con las skills)
+
+| # | Tool (= skill) | Permiso | Servicio |
+|---|---|---|---|
+| 1 | `list_accounts` | `read` | `accounts-service.ts` (`listAccountsForUser`) |
+| 2 | `list_categories` | `read` | `categories-service.ts` (`listCategoriesForUser`) |
+| 3 | `list_transactions` | `read` | `transactions-service.ts` (`listTransactionsForUser`) |
+| 4 | `get_financial_summary` | `read` | `analytics-service.ts` (`getV1MonthlySummaryForUser`) |
+| 5 | `get_net_worth` | `read` | `analytics-service.ts` (`getNetWorthForUser`) |
+| 6 | `budget_progress` | `read` | `analytics-service.ts` (`getBudgetProgressForUser`) |
+| 7 | `alerts` | `read` | `alerts-service.ts` (`getAlertsForUser`) + motor puro `src/lib/finzen/alerts.ts` |
+| 8 | `record_expense` | `write` | `transactions-service.ts` (`recordExpenseForUser`) |
+| 9 | `record_income` | `write` | `transactions-service.ts` (`recordIncomeForUser`) |
+| 10 | `update_transaction` | `write` | `transactions-service.ts` (`updateExpenseForUser` / `updateIncomeForUser`) |
+| 11 | `delete_transaction` | `write` | `transactions-service.ts` (`deleteApiTransactionForUser`) |
+| 12 | `create_account` | `write` | `accounts-service.ts` (`createAccountForUser`) |
+| 13 | `update_account` | `write` | `accounts-service.ts` (`updateAccountForUser`) |
+| 14 | `delete_account` | `write` | `accounts-service.ts` (`deleteAccountForUser`) |
+
+- **Correspondencia 1:1 con las skills** de `skills.md` §1–§2: el **nombre de
+  la tool = el nombre de la skill** (sin traducción ni alias) ⇒ la biyección
+  es **verificable por test** (regla **R11**, `skills.md` §7) y el
+  `agents/orchestrator.md` (el *system prompt* del servidor) sigue hablando el
+  mismo idioma que el catálogo.
+- **Las 4 helpers** `✅ lista` (`resolve_category`, `resolve_account`,
+  `get_default_account`, `normalize_category_color`) **no son tools**: las
+  invocan por dentro `record_expense`/`record_income`.
+- **Payload:** el de v1 **byte-idéntico** en 11 tools; **3 envelopes nuevos**
+  (`list_transactions`, `update_transaction`, y el `direction` de
+  `delete_transaction`) donde v1 no tiene equivalente — documentados en
+  `docs/specs/mcp-server.md` §3.3.
+- **Fuera de superficie, por diseño** (justificación en la spec §6.6): las
+  3 tools de partidas de presupuesto (ruta interna de sesión + recibo de
+  undo), `backup_restore` (`POST /api/restore` preserva ids ⇒ un agente podría
+  reclamar ids ajenos), `convert_currency` (tasas estáticas), las 3 de
+  ingesta (OCR/CSV/OFX hoy en el navegador), las 5 de operación de consola y
+  las 15 recetas de desarrollo. **El MCP no expone ninguna ruta legacy
+  `/api/agent/*` ni `POST /api/undo`.**
+
+### 3.2 Transporte
+
+- **HTTP *stateless*, `POST /api/mcp` solamente** (`GET`/`DELETE`/`OPTIONS` →
+  **405**). Sin `Mcp-Session-Id`: el servidor **nunca** lo emite ni lo valida
+  ⇒ **cero estado entre invocaciones** ⇒ nada que compartir entre lambdas y
+  ningún almacén de sesiones. En Vercel (serverless) es el único modo
+  viable: un servidor con sesiones exigiría afinidad de lambda.
+- **Respuesta JSON** (`application/json`) con escape hatch por variable de
+  entorno (`FINZEN_MCP_RESPONSE=sse`) para clientes que exijan
+  `text/event-stream`. El `GET` abriría un SSE *forever* que **pinnearía la
+  lambda** ⇒ se rechaza con 405.
+- **Runtime Node** (`runtime = 'nodejs'`): Prisma + libSQL **no** corren en
+  Edge. `maxDuration = 30` acota el coste de una petición colgada.
+- **Transporte `stdio`** para desarrollo local (un script en `scripts/`), con
+  la **misma** credencial leída de la **entorno** (nunca de un argumento de
+  CLI) y el **mismo** cubeto de rate limit.
+- **Transporte HTTP = adaptador *one-shot* propio** (`src/lib/mcp/dispatch.ts`),
+  **no** `WebStandardStreamableHTTPServerTransport` del SDK: cada `POST` crea
+  su propio `McpServer` (semántica del SDK) y entrega **un** mensaje. El
+  transporte *sessionable* del SDK exigiría estado compartido entre lambdas y
+  su `GET` de SSE abriría un stream *forever* (pinnearía la lambda).
+  **Consecuencia:** los límites que el SDK aplica en su transporte HTTP los
+  aplica **nuestro adaptador** con los **mismos valores** — body **≤ 4 MiB**
+  (⇒ **413** `payload_too_large`) y *batch* **≤ 100** mensajes (⇒ **400**
+  `invalid_request`) — y la cabecera `MCP-Protocol-Version` se valida contra
+  las versiones soportadas **por el SDK** (⇒ **400** `invalid_request`; si
+  falta, se ignora). Detalle: `docs/specs/mcp-server.md` §2.3-bis.
+
+### 3.3 Autenticación
+
+- **La misma `ApiKey` de v1** (hash SHA-256, `isActive`, `expiresAt`,
+  permisos `read`/`read,write`). **No** se toca `src/lib/auth/api-key.ts` ni
+  `authenticateV1Request`.
+- **Módulo nuevo** en `src/lib/auth/` (`mcp-api`) que **no** reutiliza
+  `authenticateV1Request` **a propósito**: esa función consume el cubeto
+  `key:<sha256>` ⇒ contaminaría el presupuesto REST y contaría doble.
+- Cabeceras: `X-API-Key` (preferida) **o** `Authorization: Bearer fz_…`.
+- El **`userId` sale siempre de la key**; el body de una tool **no** acepta
+  `userId` ⇒ no hay superficie de IDOR por parámetro.
+- El **permiso se comprueba por tool** (`read` para las 7 de lectura, `write`
+  para las 7 de escritura) ⇒ **403 `forbidden`**.
+- **Nunca** se loguea la key cruda: solo el `keyPrefix`.
+
+### 3.4 Rate limit compartido
+
+- **Cubeto nuevo: `mcp:<sha256(key)>`** (mismo limitador, **otra** fila de
+  `RateLimitBucket`; **sin cambio de schema** ⇒ sin migración). **60/min**,
+  ventana fija anclada al primer hit, **mismo** almacén compartido (Turso).
+- **`failMode: 'strict'` fijo en el MCP**: si el almacén compartido no
+  responde ⇒ **503 `rate_limit_unavailable`**, **nunca** degradación a
+  memoria — en serverless un cubeto en memoria sería **inútil** (el agente
+  multiplicaría su cuota por el número de lambdas).
+- **La API REST v1 queda intacta**: sigue con su cubeto `key:<sha256>` y su
+  degradación por variable de entorno. El MCP **no** llama a
+  `authenticateV1Request` ⇒ **no consume** el cubeto REST (y viceversa).
+
+### 3.5 Errores — un solo vocabulario
+
+- **Transporte** ⇒ status HTTP + envelope JSON-RPC con `data.error`
+  snake_case: `missing_api_key`, `invalid_api_key`, `forbidden`,
+  `rate_limited`, `rate_limit_unavailable`, `method_not_allowed`,
+  `invalid_json`, `invalid_request`, `unsupported_media_type`,
+  `not_acceptable`, `payload_too_large`, `internal_error`.
+- **Tool** ⇒ `isError: true` + texto `"<código>: <mensaje del servicio>"`,
+  **sin** `structuredContent`: los códigos de negocio del servicio,
+  **verbatim** (los mismos que REST).
+- **Excepción** ⇒ `internal_error` **saneado** (sin stack, sin SQL, sin ruta
+  de fichero). Es **obligatorio**: el SDK devuelve al agente el mensaje crudo
+  de una excepción si el handler no la intercepta (comprobado empíricamente).
+- **Códigos nuevos (solo MCP):** `invalid_direction` (la dirección de
+  `update_transaction`/`delete_transaction` viaja en la entrada) y
+  `payload_too_large` (transporte: body > 4 MiB ⇒ **413**). **Ninguno toca el
+  lock de 9 códigos v1** (el MCP vive fuera de `/api/v1/**`).
+
+### 3.6 Regla de alta de una tool
+
+Cada tool MCP nace de (1) una skill documentada en `skills.md`, (2) una
+función de servicio testeable en `src/lib/services/`, (3) su contrato en la
+spec de su feature, y (4) el nombre que invoca el agente (que **es** el
+nombre de la skill). El `description` de la tool es el texto **verbatim** del
+campo `Descripción:` del catálogo ⇒ regla **R11** (test) que impide el
+drift. **Nunca** lógica inline en el handler MCP: el dispatcher solo
+adapta (auth → permiso → validación de forma → servicio → forma del
+resultado).
+
+### 3.7 Dependencias y runtime
+
+- **Una** dependencia nueva: `@modelcontextprotocol/sdk` (**pin exacto**); el
+  peer `zod` ya está instalado y pasa a ser dependencia real.
+- El SDK entra **solo** en el bundle de **servidor** (verificable: el bundle
+  del cliente no lo contiene). Contingencia de build: declararlo como paquete
+  externo del servidor en `next.config.ts` si el bundler tropezara con él.
 
 ## 4. Modelo de Datos (`prisma/schema.prisma`)
 
@@ -125,6 +246,16 @@
     - **`SDD.md`** = **el sistema**: contratos v1 (§2), MCP (§3), modelo de datos (§4), convenciones (§5), roadmap (§6) y el **§8 = índice de specs** (enlaces, sin reescribir contratos).
 
     Reglas: (a) un payload de wire vive en **un** sitio (la spec lo referencia; `skills.md` resume + enlaza); (b) toda capacidad nueva nace **documentada** (`skills.md` + spec) **antes** de codificarse; (c) el catálogo es **verificable por tests** (reglas R1–R10 en `skills.md` §7), no por una frase; (d) los tipos de la frontera cliente↔servidor se **derivan** de `prisma/schema.prisma` (`src/types/db.ts`) — nunca se escriben a mano.
+14. **Servidor MCP (convención 14 — Fase 3):** las capacidades de `src/lib/services/` se exponen como **tools MCP** sin duplicar la lógica de negocio:
+    - **Ruta fuera de `/api/v1/**`** ⇒ el contrato v1 (y su lock) **no** se toca; **runtime Node** (Prisma + libSQL no corren en Edge).
+    - **Transporte *stateless*:** `POST` solamente (`GET`/`DELETE` → **405**, porque un SSE abierto pinnearía la lambda); sin `Mcp-Session-Id` ⇒ sin estado entre lambdas ni almacén de sesiones.
+    - **Un solo vocabulario de errores:** transporte → status HTTP + envelope JSON-RPC con `data.error` snake_case; tool → `isError: true` + `"<código>: <mensaje del servicio>"` (los `code` del servicio, **verbatim**) ⇒ MCP y REST hablan el mismo idioma.
+    - **`try/catch` obligatorio** en el dispatcher: el SDK devuelve al agente el **mensaje crudo** de una excepción (SQL, stack) si no se intercepta ⇒ `internal_error` **saneado** (sin stack, sin SQL, sin ruta de fichero).
+    - **`outputSchema` estricto** (`additionalProperties: false`): el tipo del resultado se deriva del schema (error de `tsc` si no) ⇒ un `structuredContent` con una clave de más revienta al cliente.
+    - **Nombre de la tool = nombre de la skill** (sin alias) y `description` **verbatim** del catálogo ⇒ biyección verificable por test (regla **R11**).
+    - **Rate limit propio:** cubeto `mcp:<sha256(key)>` en el **mismo** limitador compartido, con `failMode: 'strict'` **fijo** (en serverless, degradar a memoria haría el límite inútil). El cubeto REST (`key:<sha256>`) **no** se toca.
+    - **Fuera de superficie:** las rutas legacy `/api/agent/*`, `POST /api/undo` (recibo HMAC, interno) y `POST /api/restore` (preserva ids del cliente ⇒ un agente podría reclamar ids ajenos).
+    - **Sin `any` nuevo** (techo de R7) y sin secretos ni datos personales en los logs.
 
 ## 6. Roadmap de Migración (SDD → Servicios → MCP → Multiagentes)
 
@@ -133,7 +264,7 @@
 | **0 — Consolidación** | Deprecar `/api/agent/*` (o redirigir a v1) · rate limit sobre almacén compartido · limpiar dependencias muertas (`z-ai-web-dev-sdk`) · Vitest para `lib/finzen/` (finance, currency, date-utils — funciones puras) — **la parte de Vitest se adelanta a 10-U4**; quedan pendientes la deprecación de `/api/agent/*`, el rate limit compartido y la limpieza de `z-ai-web-dev-sdk` | Triple verificación ✓ · tests de dominio ✓ · E2E curl v1 ✓ · **Estado (16-nov-2026):** Vitest adelantado a 10-U4 ✓ · rate limit compartido **implementado y verificado en producción** (`RateLimitBucket` creada en Turso + control: 60×200 → 61ª 429, legacy con el mismo cubeto, `hits=62` en la tabla ⇒ compartido entre lambdas) ✓ · `/api/agent/*` **deprecadas** (normalizadas, con rate limit compartido y headers; no se borran) · auditoría de dependencias: `@radix-ui/react-progress` y `@types/bcryptjs` eliminados; `zod` **se conserva** (reservada al bloque de agentes) |
 | **1 — Capa de servicios** | Extraer la lógica de `src/app/api/**` a `src/lib/services/` (transactions, accounts, budgets, alerts); los routes quedan como adaptadores delgados | Contratos v1 intactos (E2E existentes como red de seguridad) · cobertura de servicios · **Estado (29-nov-2026):** servicios nuevos `transactions-service` / `analytics-service` / `alerts-service` + motor puro `src/lib/finzen/alerts.ts`; sucesores v1 `net-worth`, `budget-progress`, `alerts`, `categories`; motor de alertas unificado (5 reglas, cliente + servidor, proyección legacy sin cambio de shape); legacy `/api/agent/summary` corregido (baseCurrency + equity + `month` + periodo del presupuesto) con shape intacto; `LEGACY_SUCCESSOR.categories = ['/api/v1/categories']`; `Sunset` **sin prórroga**; retiro físico de las legacy **posterior** al `Sunset` |
 | **2 — SDD formal** | Specs por feature · `skills.md` como catálogo vivo · tipos compartidos generados (fin del drift store↔Prisma) | Toda capacidad nueva nace documentada en `skills.md` antes de codificarse · **Estado (01-dic-2026):** ✅ **implementada y verificada** — *spec primero* (Paso 0: convención 13 + §8 índice de specs + formato del catálogo de 9 campos + 3 skills nuevas `list_accounts` / `update_transaction` / `delete_transaction`); guards canónicos en `src/lib/finzen/domain.ts` (las copias prohibidas); tipos **derivados** del cliente de Prisma (`src/types/db.ts` + `src/types/db.assert.ts`, 0 deps, 0 ficheros generados que puedan quedar obsoletos) y store normalizado (`src/lib/finzen/dto-normalize.ts`); snapshots de undo derivados con `Pick<Dto, …>` (hash HMAC intacto); **9 specs** en `docs/specs/`; `skills.md` migrado al formato de 9 campos (46 entradas) y **10 reglas verificables (R1–R10) por test** (`tests/skills-catalog.test.ts`, `tests/doc-paths.test.ts`, `tests/specs.test.ts`, `tests/no-any-regression.test.ts`); orquesta y catálogo sincronizados con el catálogo. **Fuera de alcance:** bugs latentes del contrato v1 (exigen v2), MCP (Fase 3) y CI |
-| **3 — Servidor MCP** | Tools MCP sobre `src/lib/services/` con `@modelcontextprotocol/sdk`, auth por `ApiKey`, transporte HTTP | E2E MCP con API key real · rate limit compartido operativo |
+| **3 — Servidor MCP** | Tools MCP sobre `src/lib/services/` con `@modelcontextprotocol/sdk`, auth por `ApiKey`, transporte HTTP | E2E MCP con API key real · rate limit compartido operativo · **Estado (03-dic-2026):** ✅ **cerrada** — *spec primero* (Paso 0: spec `docs/specs/mcp-server.md` + §3 diseño final + convención 14 + estado `🚀 expuesta` en el catálogo + regla R11 + `agents/orchestrator.md` como *system prompt* del servidor) + **Pasos 1–5** (14 tools registradas · auth por `ApiKey` + cubeto `mcp:` · ruta `POST /api/mcp` *stateless* · tests unitarios + integración · `stdio` local · E2E con API key real) + **revisor APRUEBA** (0 bloqueantes; los 6 avisos se resolvieron antes de cerrar: límites del transporte, estado de la spec, log saneado, conteo del E2E, cubeto por petición y desviación *one-shot* documentada) · `bun run verify` exit 0 (**463 tests / 37 ficheros**) · E2E MCP **24/24** · regresión v1 **50/50** · **sin commit** (pendiente de Edwin). **Diseño aprobado el 02-dic-2026 (7 decisiones de Edwin):** **14 tools** (7 read + 7 write, biyección 1:1 con las skills; las 4 helpers `✅ lista` quedan internas) · **1 dep nueva** (`@modelcontextprotocol/sdk`, pin exacto; `zod` ya instalada) · **`POST /api/mcp` *stateless*** (runtime Node, `GET`/`DELETE` → 405, `maxDuration=30`, respuesta JSON con escape hatch SSE) · cubeto **`mcp:<sha256>`, 60/min, `strict` fijo** (REST intacto con `key:<sha256>`) · payload **v1 byte-idéntico** en 11 tools + **3 envelopes nuevos** · **`POST /api/restore` NO** es tool · `list_transactions` = una tool con `direction`. **Fuera de alcance:** Fase 4 (multiagentes), bugs latentes del v1 (exigen v2), `/api/undo`, legacy, CI |
 | **4 — Multiagentes** | Roles definidos en `agent.md` (arquitecto, implementador, verificador, ops) operando con skills + MCP | Un flujo completo ejecutado por agentes con verificación automática |
 
 - Cada fase cierra con: triple verificación ✓ + tests de la fase + `MEMORY.md` actualizado + entrada en `worklog.md`.
@@ -181,7 +312,13 @@
 `docs/specs/ingest.md` (CSV/OFX/OCR/restore) · `docs/specs/design-system-i18n.md` ·
 `docs/specs/rate-limit.md`.
 
-### 8.3 Reglas del índice
+### 8.3 Specs de la Fase 3 (servidor MCP)
+
+| Spec | Feature | Skills cubiertas | Contratos relacionados |
+|---|---|---|---|
+| `docs/specs/mcp-server.md` | Servidor MCP: 14 tools, transporte *stateless*, auth, cubeto `mcp:`, errores | las 14 skills expuestas (`list_accounts`, `list_categories`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `record_expense`, `record_income`, `update_transaction`, `delete_transaction`, `create_account`, `update_account`, `delete_account`) | §3 (diseño) · §5 convención 14 · los payloads reutilizados viven en `docs/specs/api-v1.md` |
+
+### 8.4 Reglas del índice
 
 1. **Una verdad por hecho:** un payload de wire vive en **un** sitio. Si la spec
    y `skills.md` necesitan el mismo shape, la spec lo referencia y `skills.md`

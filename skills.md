@@ -8,6 +8,7 @@
 >
 > **Estados MCP:**
 > - ✅ **lista** — ya es función de servidor reutilizable por un MCP server.
+> - 🚀 **expuesta como tool MCP (tool: `<nombre>`)** — la skill está expuesta como **tool** del servidor MCP (`POST /api/mcp`, runtime Node). El nombre de la tool **es** el de la skill (sin alias) ⇒ la correspondencia es verificable por test (regla **R11**). Ver `docs/specs/mcp-server.md`.
 > - 🔧 **extraer** — la lógica existe pero vive inline en handlers; mover a `src/lib/services/` (Fase 1).
 > - 🔄 **migrar a servidor** — hoy solo funciona en el navegador.
 > - 🌐 **requiere fuente externa** — necesita un proveedor externo con caché.
@@ -34,7 +35,7 @@
 - **Salida:** shape tipado.
 - **Notas:** matices, límites conocidos o decisiones de diseño.
 - **Errores:** códigos snake_case + status (o "ninguno — función pura").
-- **Estado MCP:** lista | extraer | migrar a servidor | requiere fuente externa.
+- **Estado MCP:** lista | expuesta como tool MCP | extraer | migrar a servidor | requiere fuente externa.
 - **Verificación:** cómo se prueba (test, E2E curl, manual).
 - **Spec:** `docs/specs/<feature>.md` | *(pendiente)*
 ```
@@ -52,9 +53,9 @@
 - **Salida:** `{ currency: CurrencyCode, netWorth: number, assets: number, equity: number, liabilities: number }` con `netWorth = assets + equity − liabilities` (asset + investment + equity − liability, **convertido a la `baseCurrency` del usuario**).
 - **Notas:** las funciones puras reciben `accounts[]` + `baseCurrency` (cada balance se convierte con `convertAmount`); el scoping por `userId` vive en `getNetWorthForUser()`. Cuentas `income`/`expense` = virtuales → se ignoran. **Fase 1 (29-nov-2026):** el legacy `GET /api/agent/summary` sigue **deprecado** (rate limit compartido, errores v1, `Sunset: Sun, 14 Feb 2027 00:00:00 GMT`) pero **sus cifras se corrigieron** (convierte a `baseCurrency` e incluye `equity`): su shape de éxito sigue **intacto** y ya anuncia `/api/v1/net-worth` como sucesor.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` (BD temporal) · `src/lib/finzen/__tests__/finance.test.ts` (funciones puras) · `scripts/e2e-phase1-services.js`.
-- **Spec:** `docs/specs/api-v1.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `get_net_worth`).
+- **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` (BD temporal) · `src/lib/finzen/__tests__/finance.test.ts` (funciones puras) · `scripts/e2e-phase1-services.js`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/mcp-server.md`
 
 ### `get_financial_summary`
 - **Descripción:** Retorna totales de ingresos, gastos, net y desglose por categorías para un mes.
@@ -63,9 +64,9 @@
 - **Salida:** `{ success, month, currency, expenses: { total, count, byCategory: [{ category, total, count }] }, income: { …misma forma que expenses… }, net }`
 - **Notas:** `currency` es la más frecuente entre las transacciones del mes (estadística, NO conversión); `400 invalid_month` si el formato no es `YYYY-MM`. **Fase 1 (29-nov-2026): el contrato queda CONGELADO** — este endpoint **NO** convierte a `baseCurrency` (cambiarlo alteraría todos los números de un contrato público en producción ⇒ exigiría una v2). La cifra convertida vive en `/api/v1/net-worth`, `/api/v1/budget-progress` y `/api/v1/alerts`.
 - **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** E2E curl fases 7.5–7.9 en producción ✓ · `src/lib/services/__tests__/analytics-service.db.test.ts`.
-- **Spec:** `docs/specs/api-v1.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `get_financial_summary`).
+- **Verificación:** E2E curl fases 7.5–7.9 en producción ✓ · `src/lib/services/__tests__/analytics-service.db.test.ts`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/mcp-server.md`
 
 ### `list_transactions`
 - **Descripción:** Lista transacciones del usuario con filtros opcionales.
@@ -74,9 +75,9 @@
 - **Salida:** `{ success, count, expenses|incomes: [{ id, amount, currency, category, description, date, account }] }`
 - **Notas:** un solo servicio sirve a v1 y legacy ⇒ el contrato v1 queda congelado y el legacy conserva su shape histórico. El filtrado equivalente en la UI (`src/lib/finzen/transaction-filters.ts`) vive aparte (10-U4) y usa la **URL** como fuente de verdad.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** E2E curl fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts` · `src/lib/finzen/__tests__/transaction-filters.test.ts` (el filtrado equivalente en la UI, 10-U4).
-- **Spec:** `docs/specs/api-v1.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `list_transactions`).
+- **Verificación:** E2E curl fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts` · `src/lib/finzen/__tests__/transaction-filters.test.ts` (el filtrado equivalente en la UI, 10-U4). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/mcp-server.md`
 
 ### `budget_progress`
 - **Descripción:** Progreso por categoría contra el presupuesto (gastado vs planificado) en un periodo.
@@ -85,9 +86,9 @@
 - **Salida:** `{ success, currency, period: { from, to, scope }, count, budgetProgress: [{ category, categoryEs, icon, planned, spent, remaining, pct, threshold }] }` — `spent` convertido a `baseCurrency`; `planned` se devuelve **tal cual** (el modelo `BudgetItem` no tiene moneda).
 - **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`). `planned` y `spent` son magnitudes **heterogéneas** (el modelo no tiene moneda): es un límite conocido documentado en la spec.
 - **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` · `scripts/e2e-phase1-services.js` · paridad con la UI (`budgets-view.tsx` usa el mismo `budgetPeriodRange`).
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/budgets.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `budget_progress`).
+- **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` · `scripts/e2e-phase1-services.js` · paridad con la UI (`budgets-view.tsx` usa el mismo `budgetPeriodRange`). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/budgets.md` · `docs/specs/mcp-server.md`
 
 ### `alerts`
 - **Descripción:** Alertas financieras derivadas del presupuesto, el gasto, el ahorro, el flujo de caja y las transacciones inusuales.
@@ -96,9 +97,9 @@
 - **Salida:** `{ success, month, currency, count, alerts: [{ id, type, severity, titleEs, titleEn, messageEs, messageEn, data }] }` — `type ∈ budget_threshold|expense_spike|savings_suggestion|cash_flow_forecast|unusual_transaction`; `severity ∈ info|warning|critical`.
 - **Notas:** **5 reglas, una sola implementación** (el cliente `src/hooks/use-alerts.ts` y el servidor consumen el mismo motor puro). El shape canónico `Alert` incluye `data` (datos estructurados de la regla); el hook del cliente también lo expone, pero ningún componente lo lee ⇒ **cambio visible en el Dashboard = 0**. La política de periodo del presupuesto es un **parámetro** (`budgetScope`): `reference_month` (comportamiento visible actual del cliente) o `budget_period` (`budgetPeriodRange`, usado por los sucesores v1). El legacy `GET /api/agent/summary` **proyecta** este resultado a su shape histórico `{ severity, message }` (2 tipos) **sin cambiarlo**.
 - **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `src/lib/finzen/__tests__/alerts.test.ts` (paridad exacta con el motor actual) · `src/lib/services/__tests__/alerts-service.db.test.ts` (paridad servidor ↔ motor) · `scripts/e2e-phase1-services.js`.
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/alerts.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `alerts`).
+- **Verificación:** `src/lib/finzen/__tests__/alerts.test.ts` (paridad exacta con el motor actual) · `src/lib/services/__tests__/alerts-service.db.test.ts` (paridad servidor ↔ motor) · `scripts/e2e-phase1-services.js`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/alerts.md` · `docs/specs/mcp-server.md`
 
 ### `list_categories`
 - **Descripción:** Lista las clasificaciones del usuario para que el agente sepa qué categorías existen antes de registrar un gasto o un ingreso.
@@ -107,9 +108,9 @@
 - **Salida:** `{ success, count, categories: [{ id, name, nameEs, nameEn, icon, color, direction, isSystem }] }`
 - **Notas:** `color` es una **clave de token** `cat-N` (nunca HEX — `AGENTS.md` §5). Se listan **solo las categorías propias del usuario**: las de sistema (`userId: null`) no se listan porque `resolve_category` solo resuelve las propias.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `src/lib/services/__tests__/v1-endpoints.db.test.ts` · `scripts/e2e-phase1-services.js`.
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `list_categories`).
+- **Verificación:** `src/lib/services/__tests__/v1-endpoints.db.test.ts` · `scripts/e2e-phase1-services.js`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md` · `docs/specs/mcp-server.md`
 
 ### `list_accounts`
 - **Descripción:** Lista las cuentas del usuario (reales y virtuales) para que el agente pueda elegir `account_id` antes de registrar un gasto o un ingreso, o auditar el patrimonio. **Sin esta skill un agente puede crear una cuenta pero no descubrirla.**
@@ -118,9 +119,9 @@
 - **Salida:** `200 { success: true, count: number, accounts: [{ id, name, accountType, subType, currency, currentBalance, institution, lastFour }] }`
 - **Notas:** los query params **no se validan** (un `type` desconocido no casa con ninguna cuenta → lista vacía, **sin** 422) y `currency` no se restringe a `DOP|USD` (el schema lo guarda como `String`) ⇒ límites conocidos, documentados en `docs/specs/api-v1.md` §6.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `scripts/e2e-accounts-v1.js` (21/21 — incluye el listado y su cleanup).
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `list_accounts`).
+- **Verificación:** `scripts/e2e-accounts-v1.js` (21/21 — incluye el listado y su cleanup). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md` · `docs/specs/mcp-server.md`
 
 ## 2. Registro y Transacciones
 
@@ -131,9 +132,9 @@
 - **Salida:** `201 { success, id, expense: { id, amount, currency, category, merchant, description, date, account: { id, name, currency }, account_source } }`
 - **Notas:** la API acepta además `merchant`, `date` (ISO, def hoy) y alias `accountId`/`account` (nombre). Categoría por fuzzy matching (ver `resolve_category`); cuenta con prioridad `account_id` y **sin fallback silencioso** si la explícita no existe. Asiento double-entry: `fromAccountId` real → `toAccountId = x_<categoryId>`; `tags/importSource = 'api_v1'`.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `422 invalid_json` · `422 invalid_amount` · `422 invalid_date` · `422 account_not_found` · `422 no_account` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** batería E2E curl fases 7.5–7.9 (12+10 tests en producción ✓) · `src/lib/services/__tests__/transactions-service.db.test.ts`.
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `record_expense`).
+- **Verificación:** batería E2E curl fases 7.5–7.9 (12+10 tests en producción ✓) · `src/lib/services/__tests__/transactions-service.db.test.ts`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md` · `docs/specs/mcp-server.md`
 
 ### `record_income`
 - **Descripción:** Registra un nuevo ingreso especificando la cuenta de destino.
@@ -142,9 +143,9 @@
 - **Salida:** `201 { success, id, income: { …misma forma que expense… } }`
 - **Notas:** asiento espejo del gasto: `fromAccountId = x_<categoryId>` → `toAccountId` real; `direction: 'income'` en la autocreación de categoría.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `422 invalid_json` · `422 invalid_amount` · `422 invalid_date` · `422 account_not_found` · `422 no_account` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** E2E curl fase 7.9 en producción ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts`.
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `record_income`).
+- **Verificación:** E2E curl fase 7.9 en producción ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md` · `docs/specs/mcp-server.md`
 
 ### `update_transaction`
 - **Descripción:** Edita parcialmente un gasto o un ingreso ya registrado (importe, categoría, cuenta, fecha, descripción) — por ejemplo, corregir el importe de un recibo mal leído o mover un gasto a otra cuenta.
@@ -153,9 +154,9 @@
 - **Salida:** `200 { success: true, id, expense|income: { id, amount, currency, category, description, date, account } }` — el shape de edición **no** lleva `merchant` ni `account_source` (contrato v1 congelado).
 - **Notas:** ownership estricto (`userId` de la sesión). Al cambiar la categoría se **reescribe el lado virtual** (`x_<categoryId>`) para preservar la doble entrada. La API v1 **no** genera snapshot de undo: el undo es una capacidad de la UI interna (`/api/undo`, con recibo HMAC) y no forma parte del contrato v1.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `422 invalid_json` · `422 invalid_amount` · `422 invalid_currency` · `422 invalid_date` · `422 account_not_found` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `src/lib/services/__tests__/transactions-service.db.test.ts` (ownership → `not_found`, 0 escrituras).
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `update_transaction`).
+- **Verificación:** `src/lib/services/__tests__/transactions-service.db.test.ts` (ownership → `not_found`, 0 escrituras). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md` · `docs/specs/mcp-server.md`
 
 ### `delete_transaction`
 - **Descripción:** Borra un gasto o un ingreso del usuario (borrado físico) — por ejemplo, una transacción duplicada por una importación.
@@ -164,9 +165,9 @@
 - **Salida:** `200 { success: true, id, deleted: true }`
 - **Notas:** borrado **físico**; **no** genera snapshot de undo (nota U3 — el undo es de la UI interna). No hay confirmación en dos pasos: la confirmación es del agente. El `type` de la fila debe coincidir con la ruta; si no, `not_found`.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `src/lib/services/__tests__/transactions-service.db.test.ts` (ownership → `not_found`, la fila sigue).
-- **Spec:** `docs/specs/api-v1.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `delete_transaction`).
+- **Verificación:** `src/lib/services/__tests__/transactions-service.db.test.ts` (ownership → `not_found`, la fila sigue). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/mcp-server.md`
 
 ### `create_account`
 - **Descripción:** Crea una cuenta real (activo o pasivo) para que el agente mantenga el net worth sin intervención humana (préstamos, inversiones).
@@ -175,9 +176,9 @@
 - **Salida:** `201 { success: true, account: { id, name, accountType, subType, currency, currentBalance, institution, lastFour } }`
 - **Notas:** NO crea cuentas virtuales `income`/`expense` (esas nacen de las categorías); no hay dedup por nombre (el schema no es unique). Un pasivo con saldo **positivo** representa deuda.
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `422 invalid_json` · `422 invalid_name` · `422 invalid_account_type` · `422 invalid_sub_type` · `422 invalid_currency` · `422 invalid_balance` · `422 invalid_last_four` · `422 invalid_institution` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `scripts/e2e-accounts-v1.js` (dev y prod) · `src/lib/services/__tests__/services.db.test.ts`.
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `create_account`).
+- **Verificación:** `scripts/e2e-accounts-v1.js` (dev y prod) · `src/lib/services/__tests__/services.db.test.ts`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md` · `docs/specs/mcp-server.md`
 
 ### `update_account`
 - **Descripción:** Edita campos seguros de una cuenta. Caso de uso principal: actualizar el saldo real de un préstamo/inversión cada mes (viene del banco, no del flujo).
@@ -186,9 +187,9 @@
 - **Salida:** `200 { success: true, account: { …misma forma que create… } }`
 - **Notas:** ajuste DIRECTO de saldo — jamás recalcula desde transacciones. `currency` y `accountType` son **inmutables** (`field_not_editable`): cambiarlos rompería la semántica del patrimonio; el camino soportado es borrar y recrear. Un patch **vacío** es idempotente (200 sin escritura).
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `422 invalid_json` · `422 invalid_name` · `422 invalid_balance` · `422 invalid_sub_type` · `422 invalid_last_four` · `422 invalid_institution` · `422 field_not_editable` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `scripts/e2e-accounts-v1.js` · `src/lib/services/__tests__/services.db.test.ts`.
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `update_account`).
+- **Verificación:** `scripts/e2e-accounts-v1.js` · `src/lib/services/__tests__/services.db.test.ts`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md` · `docs/specs/mcp-server.md`
 
 ### `delete_account`
 - **Descripción:** Borra una cuenta SOLO si no tiene historial; protege las transacciones.
@@ -197,9 +198,9 @@
 - **Salida:** `200 { success: true, id, deleted: true }` · si tiene transacciones → `409 { success: false, error: "account_has_transactions", transactionCount }` (sugerir al agente: PATCH del saldo a 0 en lugar de borrar).
 - **Notas:** cierra la deuda SDD §7.7 (DELETE dejaba transacciones huérfanas). El borrado **físico** no genera recibo de undo desde la API v1 (el undo es de la UI interna).
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `404 not_found` · `409 account_has_transactions` · `429 rate_limited`.
-- **Estado MCP:** ✅ lista.
-- **Verificación:** `scripts/e2e-accounts-v1.js` (caso 409 incluido) · `src/lib/services/__tests__/services.db.test.ts`.
-- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `delete_account`).
+- **Verificación:** `scripts/e2e-accounts-v1.js` (caso 409 incluido) · `src/lib/services/__tests__/services.db.test.ts`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
+- **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md` · `docs/specs/mcp-server.md`
 
 ### `add_budget_item`
 - **Descripción:** Añade una partida (categoría + monto planificado + umbral de alerta) a un presupuesto **existente**.
@@ -561,7 +562,7 @@
 - **Verificación:** `bun run test` (rápido) o `bun run verify` (barrera completa).
 - **Spec:** *(pendiente)* — la spec de desarrollo está declarada como pendiente en `SDD.md` §8.2.
 
-## 7. Catálogo vivo: reglas verificables (R1–R10)
+## 7. Catálogo vivo: reglas verificables (R1–R11)
 
 > **Por qué:** el criterio de salida de la Fase 2 es «toda capacidad nueva nace
 > documentada en `skills.md` antes de codificarse». Una frase en un `.md` no
@@ -574,16 +575,27 @@
 | **R2** | Todo **fichero** citado en `skills.md`, `SDD.md`, `AGENTS.md`, `agents/orchestrator.md` y `docs/specs/**` **existe en disco** (ruta con raíz conocida + extensión) | `tests/doc-paths.test.ts` | Hoy nadie comprueba que `v1-helpers.ts:128` siga existiendo ⇒ con el test, falla al instante |
 | **R3** | Todo **símbolo** citado (`fn()`) en la «Ubicación Backend» de una skill **existe** en el fichero citado (una función: declarada o importada; una constante o campo: presente) | `tests/skills-catalog.test.ts` | La skill dice `getNetWorthForUser()`; si se renombra, el test falla (no el MCP en runtime) |
 | **R4** | **Bidireccional rutas v1 ↔ skills:** las route files v1 se **escanean del filesystem** (`src/app/api/v1/**` → todo `route.ts`); cada una está citada en ≥1 skill, y toda skill con `Estado MCP: ✅ lista` que declare una ruta v1 la declara de verdad | `tests/skills-catalog.test.ts` | Una ruta v1 **nueva** sin skill = **hueco de capacidad** (hoy: `GET /api/v1/accounts`, `PATCH`/`DELETE` de `/api/v1/expenses|incomes` ⇒ cerradas en la Fase 2 con `list_accounts`, `update_transaction`, `delete_transaction`). El test lo demuestra con un **control negativo**: una ruta v1 inyectada (o creada en un árbol temporal fuera del repo) sin skill ⇒ la aserción falla |
-| **R5** | Toda skill **invocable** del orquestador existe aquí con el mismo nombre y estado MCP; y toda skill `✅ lista` de §1–§3 tiene fila en `agents/orchestrator.md` | `tests/skills-catalog.test.ts` | Un nombre renombrado en un sitio y no en el otro |
+| **R5** | Toda skill **invocable** del orquestador existe aquí con el mismo nombre y estado MCP; y toda skill `✅ lista` o `🚀 expuesta` de §1–§3 tiene fila en `agents/orchestrator.md` | `tests/skills-catalog.test.ts` | Un nombre renombrado en un sitio y no en el otro |
 | **R6** | Toda spec de `docs/specs/` tiene las **9 secciones** de la plantilla y referencia ≥1 skill existente; y toda skill con `Spec:` apunta a una spec real (o marca `*(pendiente)*`) | `tests/specs.test.ts` | Una spec a medio escribir, o una spec que cita una skill inexistente |
 | **R7** | **Presupuesto de `any`:** el nº de `: any` / `as any` / `<any>` en `src/**` **no supera el techo actual, que es el recuento EXACTO (11)**, y la **capa API (`src/app/api/**`) está en 0** | `tests/no-any-regression.test.ts` | `AGENTS.md` §5 («sin `as any`») deja de ser una frase: un `any` **nuevo** (en un fichero nuevo incluido) **de esas tres formas** rompe el build. El lint no puede hacerlo (`no-explicit-any` está apagado y `noImplicitAny: false`) ⇒ el techo lo verifica un **test**; el techo se mantiene **igual al recuento real** (lock), de modo que `+1 any` ⇒ **rojo** y `+1 any` en la capa API ⇒ **rojo**. **Límite declarado:** el patrón no cuenta `Record<string, any>` (única forma de evasión verificada) |
 | **R8** | **DMMF ↔ schema:** los 9 modelos de `prisma/schema.prisma` coinciden con `Prisma.dmmf.datamodel.models` | `src/lib/services/__tests__/db-types.db.test.ts` | Alguien edita el schema y olvida `bun run db:generate` ⇒ el test falla diciendo qué ejecutar |
 | **R9** | **Ruta ↔ DTO:** las claves JSON que devuelve cada ruta interna (`/api/transactions`, `/api/accounts`, `/api/categories`, `/api/budgets`) == `keyof` del DTO correspondiente | `src/lib/services/__tests__/db-types.db.test.ts` | La ruta deja de incluir `category` o añade un campo ⇒ el cliente y el DTO divergen (el drift que hoy no se ve) |
 | **R10** | **Fidelidad skill ↔ código** (subconjunto curado: las skills MCP-ready): los **códigos de error** listados en la skill = los `code:` reales del servicio | `tests/skills-catalog.test.ts` | La skill promete `invalid_currency` y el servicio devuelve `invalid_moneda` |
+| **R11** | **Biyección tool ↔ skill (Fase 3):** el conjunto de nombres de las tools del servidor MCP == el conjunto de skills marcadas `🚀 expuesta`; y el `description` de cada tool es **idéntico** (carácter a carácter) al texto del campo `Descripción:` de su skill; y toda tool de permiso `write` está en el grupo de escritura del orquestador | `tests/skills-catalog.test.ts` | El nombre de la tool se desvía del catálogo ⇒ el agente invoca una tool que la doc no describe; el `description` se desvía ⇒ el agente recibe una promesa que la doc no hace. **Se activa en el paso 1 de la Fase 3**, en el **mismo cambio** que el registro de tools ⇒ catálogo y código no pueden discrepar |
 
 > **R10 es acotado a propósito:** generalizarlo a las ~46 skills exigiría parsear
 > todas las fuentes y su coste de mantenimiento superaría el beneficio. El
 > subconjunto curado se declara explícitamente en el test.
+
+> **R11 entra con el código, no antes (spec primero):** la regla se documentó
+> aquí en el *spec primero* de la Fase 3 (03-dic-2026), pero **su test llegó en
+> el mismo cambio que el registro de tools**: antes de ese cambio **ninguna
+> skill estaba marcada `🚀 expuesta`** — un estado que afirmara una tool
+> inexistente sería una mentira, exactamente lo que esta fase existe para
+> evitar. Hoy las **14** skills de §1–§3 están `🚀 expuesta` y las **4 helpers**
+> (`resolve_category`, `resolve_account`, `get_default_account`,
+> `normalize_category_color`) siguen `✅ lista` porque **no son tools**: las
+> invocan por dentro `record_expense`/`record_income`.
 
 ## Regla de alta de skills
 
