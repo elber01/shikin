@@ -55,6 +55,7 @@
 | **10-U1 — U1: design system + tokens de categoría + i18n derivado + limpieza** | Segunda fase. (B1) `Category.color` pasa de HEX crudo en BD a **clave de token** `cat-1..cat-12` (tokens `--cat-N` light+dark, módulo puro `category-color.ts` con vecino más cercano en OKLab, servicio `categories-service.ts`, seed y picker migrados, script `scripts/migrate-category-colors.ts` con dry-run/apply/rollback). (B2) design system propio en `src/components/finzen/ui/` (stat-card, stat-grid, empty-state, confirm-delete, icon-button, progress-bar, currency-select, crud-dialog, category-icon + `STAT_SCALE` como fuente única de la escala responsive). (B3) i18n: `TranslationKey` **derivado** del diccionario `es` (paridad es/en garantizada por `tsc`). (B4) borrados 34 ficheros (30 primitivas shadcn sin uso + `use-toast`/`use-mobile`/`mock-data`/`tailwind.config.ts`) y 35 deps; `bun.lock` con 344 eliminaciones y 0 añadidos (salvo el hoists de `uuid@8.3.2` con sha512 idéntico). **Fix del harness**: `bun run verify` era rojo en Windows (`cp -r` en el script `build`) → `scripts/copy-standalone.mjs` portable. Revisor APRUEBA, 0 bloqueantes · `bun run verify` exit 0 | 13-nov-2026 |
 
 | **11-A0 / 11-A1 — Bloque de agentes, Fase 0 y Fase 1** | **Fase 0 (15-16-nov-2026):** rate limit **compartido** sobre Turso (`RateLimitBucket`, 1 fila por principal, `INSERT…ON CONFLICT DO UPDATE…RETURNING` atómico, cubeto `key:<sha256>` ⇒ v1 y legacy comparten cubeto; degradación a memoria, nunca 5xx) + `/api/agent/*` **deprecadas** (auth unificada, errores con shape v1, `success:true` aditivo, **shape de éxito intacto**, headers `Deprecation`/`Sunset`/`Link` en todas las respuestas) + guard de doble entrada extraído a `src/lib/services/double-entry.ts` + purga de 2 deps. **Operación de prod ejecutada y controlada**: tabla creada en Turso, burst 61 → 60×200 + 1×429, la legacy recibe 429 con el mismo cubeto y la tabla registra `hits=62` ⇒ **compartido entre lambdas**. **Fase 1 (29-nov-2026):** **capa de servicios** — `transactions-service`/`analytics-service`/`alerts-service`/`restore-service` (nuevos) + `categories`/`budgets` ampliados; `src/lib/finzen/alerts.ts` = **motor puro** de las 5 reglas compartido cliente+servidor (el legacy proyecta sin cambiar shape); **4 sucesores v1** (`net-worth`/`budget-progress`/`alerts`/`categories`) ⇒ todas las legacy anuncian `Link` y el `Sunset` se confirma sin prórroga; legacy `/api/agent/summary` corregido (baseCurrency + equity en el valor + `month`→400 + periodo del presupuesto) con **16 claves intactas**. 8 decisiones de Edwin. Revisor: 1ª **RECHAZA** (4 bloqueantes de contrato/integridad) → corregidos → 2ª **APRUEBA**. `bun run verify` exit 0 · **316 tests / 26 ficheros** · E2E propio 20/20 | 29-nov-2026 |
+| **11-A2 — Fase 2: SDD formal** | **3 frentes.** (1) **Tipos derivados**: `src/types/db.ts` (`Prisma.XGetPayload` + `Jsonify`) ⇒ el drift store↔Prisma **imposible por construcción**; `src/lib/finzen/domain.ts` = fuente única de los guards (**7 copias** borradas); `loadData` normaliza en vez de castear a ciegas. (2) **9 specs** en `docs/specs/` (plantilla de 9 secciones) + índice `SDD.md` §8. (3) **Catálogo vivo**: `skills.md` con **46 entradas** de 9 campos + **3 skills nuevas** (`list_accounts`, `update_transaction`, `delete_transaction`) + **10 reglas R1–R10 verificadas por test**. Deuda barata absorbida: `src/lib/http/v1-errors.ts` (helper duplicado ×4), `listAccountsForUser()`, tests de budgets, **2 `any` de la capa API** eliminados (13 → 11). **Contrato v1 intacto** (lock de 9 códigos byte-idéntico; lock de 16 claves legacy intacto). 7 decisiones de Edwin. Revisor: 1ª **RECHAZA** (2 bloqueantes: R4 con lista hardcodeada en vez de escanear el FS; R7 con techo 13 cuando el real era 11) → corregidos y **reproducidos** por el revisor → 2ª **APRUEBA**. `bun run verify` exit 0 · **389 tests / 33 ficheros** · E2E 50/50 · 22 controles negativos · 0 deps · 0 cambios de contrato | 01-02-dic-2026 |
 
 ## 3. Decisiones de arquitectura y su porqué
 
@@ -77,9 +78,17 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (29-nov-2026)
+## 4. Estado actual (02-dic-2026)
 
-**Barreras de calidad:** **`bun run verify` VERDE (exit 0)** — lint + typecheck + **test** + build + copia portable a standalone. Desde 10-U4 el harness incluye **Vitest** (`bun run test`): **316 tests / 26 ficheros** (tras la Fase 1; eran 232/18 tras la Fase 0 y 178/14 al cerrar 10-U4). `bun` v1.4.4 disponible en `node_modules\.bin\bun.cmd`. E2E accounts v1 21/21 en dev ✓ · E2E rate limit v1+legacy 9/9 en dev ✓ · **E2E Fase 1 servicios 20/20** (`scripts/e2e-phase1-services.js`, con SQLite temporal) ✓ · **regresión E2E completa contra el código refactorizado (30-nov-2026): 21/21 + 9/9 + 20/20** (servidor local + SQLite temporal fuera del repo; `db/custom.db` con mtime 14-nov ⇒ intacto) ✓ · fixtures parsers bancarios 33/33 ✓ · smoke rebrand en producción ✓ · **deploy de 10-U0 confirmado en producción** (build id `TalGg…` → `rR0OK7…`) · **10-U1 commiteada y pusheada** (`821ee87`, desplegada: build id `oHDUufpsKCny2Xep00Hs2`).
+**Barreras de calidad:** **`bun run verify` VERDE (exit 0)** — lint + typecheck + **test** + build + copia portable a standalone. Desde 10-U4 el harness incluye **Vitest** (`bun run test`): **389 tests / 33 ficheros** (tras la Fase 2; eran 316/26 tras la Fase 1, 232/18 tras la Fase 0 y 178/14 al cerrar 10-U4). `bun` v1.4.4 disponible en `node_modules\.bin\bun.cmd`. E2E accounts v1 21/21 en dev ✓ · E2E rate limit v1+legacy 9/9 en dev ✓ · **E2E Fase 1 servicios 20/20** (`scripts/e2e-phase1-services.js`, con SQLite temporal) ✓ · **regresión E2E completa contra el código refactorizado (30-nov-2026): 21/21 + 9/9 + 20/20** (servidor local + SQLite temporal fuera del repo; `db/custom.db` con mtime 14-nov ⇒ intacto) ✓ · **E2E Fase 2: 21/21 + 20/20 + 9/9** (02-dic-2026, con **key fresca por suite**) ✓ · fixtures parsers bancarios 33/33 ✓ · smoke rebrand en producción ✓ · **deploy de 10-U0 confirmado en producción** (build id `TalGg…` → `rR0OK7…`) · **10-U1 commiteada y pusheada** (`821ee87`, desplegada: build id `oHDUufpsKCny2Xep00Hs2`).
+
+**✅ FASE 2 (SDD FORMAL) IMPLEMENTADA Y VERIFICADA — 01-02-dic-2026 — SIN COMMIT (esperando a Edwin):** la fila Fase 2 del roadmap (`SDD.md` §6) queda **entregada y revisada** (revisor: 1ª **RECHAZA** con 2 bloqueantes + 4 avisos → corregidos → 2ª **APRUEBA**, 0 bloqueantes; los 2 avisos de redacción restantes también corregidos por el coordinador). `bun run verify` → **exit 0** con **389 tests / 33 ficheros** (316/26 → +73 tests, +7 ficheros). E2E **50/50** (21/21 + 20/20 + 9/9). **0 dependencias nuevas**, **0 cambios de contrato v1**, **0 `.tsx` tocados**.
+  - **Qué entró (3 frentes):** (1) **tipos derivados** ⇒ `src/types/db.ts` (`Prisma.XGetPayload` + `Jsonify`) elimina el drift store↔Prisma **por construcción**; `src/lib/finzen/domain.ts` = **fuente única** de `CurrencyCode`/`TransactionType` y sus guards (se borraron **7 copias**); `src/lib/finzen/dto-normalize.ts` normaliza `loadData` (sin castear a ciegas). (2) **9 specs** en `docs/specs/` + plantilla de 9 secciones + índice `SDD.md` §8 (2ª tanda declarada como pendiente). (3) **catálogo vivo**: `skills.md` con **46 entradas** de 9 campos, 3 skills nuevas (`list_accounts`, `update_transaction`, `delete_transaction` — cierran un hueco real: un agente podía crear una cuenta pero no listarla) y **10 reglas verificables R1–R10** con tests.
+  - **Decisiones de Edwin (7, todas las recomendadas):** derivar los tipos del cliente de Prisma (no generar un fichero propio) · **cero** deps · specs en `docs/specs/` (no en `SDD.md` ni en `skills.md`) · los bugs latentes del v1 **no** entran (exigen v2; se documentan como límites) · **MCP fuera** (Fase 3) · **sí** al techo de `any` por test y a las 3 skills nuevas · **sin CI**.
+  - **Contratos intactos (verificado por el revisor, con controles negativos propios):** lock de **9 códigos v1** byte-idéntico a HEAD · lock de **16 claves legacy** intacto (`legacy-contract.test.ts` ni aparece en `git status`) · el diff de `src/app/api/v1/**` es **solo extracción preservadora** (`transactionErrorResponse` → `src/lib/http/v1-errors.ts`; la query de `GET /api/v1/accounts` → `listAccountsForUser()`, mismo `select` de 8 campos, mismo orden, mismo payload) · doble entrada, net worth y el **hash HMAC del recibo de undo** sin cambios.
+  - **2 bloqueantes que la 1ª revisión encontró (y que eran ciertos):** **R4 no escaneaba el FS** (iteraba una lista hardcodeada ⇒ una ruta v1 **nueva sin skill no rompía el build**, justo lo que la regla prometía cerrar) y **R7 con techo 13 cuando el real era 11** (⇒ `+1`/`+2` `any` nuevos **no** fallaban). Los dos se corrigieron y el revisor los **reprodujo** en la 2ª vuelta.
+  - **Control negativo:** **22 mutaciones** ejecutadas y revertidas (14 del implementador + 8 del revisor) sobre copias **fuera del repo** ⇒ los tests nuevos **atrapan** los bugs que previenen.
+  - **Pendiente de Edwin:** **commit + push + deploy** de la Fase 2 (el árbol tiene 22 modificados + 15 nuevos, **sin commitear**), y las deudas de credenciales (#31/#30): **rotar el token de Turso** y **crear una key de demo nueva** en el gestor in-app.
 
 **✅ FASE 1 (CAPA DE SERVICIOS) IMPLEMENTADA, VERIFICADA, COMMITEADA, PUSHEADA Y DESPLEGADA — 29-30-nov-2026:** la parte de código del roadmap (`SDD.md` §6, fila Fase 1) está **entregada y revisada** (revisor: **APRUEBA**, 0 bloqueantes; hubo una primera revisión **RECHAZA** con 4 bloqueantes de contrato/integridad, todos corregidos y re-verificados). `bun run verify` → **exit 0** con **316 tests / 26 ficheros**; E2E propio **20/20**. **Commit `c370652`** ("feat(agents): fase 1 - capa de servicios + sucesores v1", 44 ficheros) → `main` (`origin/main` verificado) + commit de docs. **Deploy automático en Vercel verificado por comportamiento** (30-nov-2026): `/login` → 200 · `/api/v1/net-worth` → **401 `missing_api_key`** (la ruta ya existe; antes 404) · `/api/v1/budget-progress` → 401 · `/api/v1/alerts` → 401 · `/api/v1/categories` → 401 · key inválida → **401 `invalid_api_key`** · `GET /api/agent/summary` → 401 con `Deprecation: true` + `Sunset: Sun, 14 Feb 2027 00:00:00 GMT` + **`Link` con los 4 sucesores** (`/api/v1/summary`, `/api/v1/net-worth`, `/api/v1/budget-progress`, `/api/v1/alerts`) · `GET /api/agent/categories` → 401 con **`Link: </api/v1/categories>`** (ya **no** queda ninguna legacy sin sucesor) · **0 5xx**.
   - **Qué entró:** 4 servicios nuevos (`transactions-service.ts` — alta/edición/borrado/listado de v1 **y** legacy; `analytics-service.ts` — patrimonio, resumen mensual y progreso de presupuesto; `alerts-service.ts` — carga BD → motor puro; `restore-service.ts` — importación masiva idempotente) + `categories-service.ts`/`budgets-service.ts` ampliados. `src/lib/finzen/alerts.ts` = **motor puro** de las 5 reglas de alerta (cero React/Next/Prisma) consumido **a la vez** por el cliente (`use-alerts.ts` → wrapper delgado) y por el servidor; el legacy **proyecta** a su shape histórico `{severity,message}` (2 tipos) **sin cambiarlo**. `finance.ts` solo **añade** `computeTotalEquity`.
@@ -480,7 +489,7 @@ pendiente de repoint (§5).
    llegaba). La lógica inline de las legacy **quedó extraída** a
    `src/lib/services/`. **Pendiente:** el **retiro físico** de las legacy,
    que es **posterior** al `Sunset` (no está en la Fase 1) — y el
-   **despliegue** de la Fase 1 (hoy está en el working tree, sin commit).
+   **despliegue** de la Fase 1 está **hecho** (30-nov-2026, commit `c370652`, verificado en producción).
 9. **Módulo Importar — i18n y a11y:** ~~strings inline es/en y `<div>`s
    clickeables sin `role="button"`/teclado~~ **RESUELTO (10-U0, 12-nov-2026):**
    las 3 vistas del módulo (import-view, ocr-flow, bank-import-flow) pasaron a
@@ -683,8 +692,59 @@ pendiente de repoint (§5).
     #31/#30) y **crear una key de demo nueva** en el gestor in-app (la key de
     prod antigua ya no es recuperable desde los logs).
 
+34. **🟡 Deuda residual de la Fase 2 (02-dic-2026):**
+    (a) **`any` residual = 11** (techo global; **0** en la capa API): 6 en
+    `src/lib/db.ts` (ruta protegida), 4 en `src/lib/finzen/v1-helpers.ts` y 1
+    en `src/lib/finzen/ocr.ts`. El techo de R7 es un **lock al recuento
+    exacto** ⇒ cualquier `any` nuevo rompe el build. Límite declarado: el
+    patrón no cuenta `Record<string, any>` (única forma de evasión verificada).
+    (b) **5 specs de la 2ª tanda** pendientes (`SDD.md` §8.2):
+    `drilldown-filters`, `navigation-deep-links`, `ingest`,
+    `design-system-i18n`, `rate-limit` ⇒ 5 skills con `Spec: *(pendiente)*`
+    (visible, no silencioso).
+    (c) **Root cause del descarte silencioso:** `POST /api/transactions`,
+    `PATCH /api/transactions/[id]` y `POST /api/restore` **no validan `type`**
+    ⇒ pueden persistir un tipo inválido que el cliente **descarta** (con
+    `console.warn` saneado, **sin señal en la UI**). Documentado como límite en
+    `docs/specs/client-data-model.md`; validar el `type` queda fuera de la
+    Fase 2.
+    (d) **`db.assert.ts` es tautológico** mientras los DTOs se derivan ⇒ el
+    guard real de deriva de schema es la **lista de claves** de
+    `db-types.db.test.ts` + los tests **R8/R9**.
+    (e) **R10** es un subconjunto curado (10 skills MCP-ready) declarado
+    explícitamente; extenderlo a las 46 exigiría parsear todas las fuentes.
+    (f) **Ruido de mantenimiento:** `src/types/db.assert.ts` y
+    `tests/lib/docs.ts` deben actualizarse junto al schema/catálogo — es el
+    precio de hacer verificable el "spec precede al código".
+    (g) **E2E fuera del harness**: requiere servidor + **key fresca por
+    suite**; sin CI (deuda #28).
+
 ## 6. Lecciones aprendidas (para no repetir errores)
 
+- **Una regla que dice "verificar" tiene que verificar de verdad (Fase 2).** La
+  regla R4 ("toda ruta v1 está citada en ≥1 skill") iteraba una **lista
+  hardcodeada** de 11 ficheros ⇒ una ruta v1 **nueva sin skill no rompía el
+  build**, justo lo que la regla prometía cerrar; y el techo de R7 era 13 con
+  un recuento real de 11 ⇒ `+1`/`+2` `any` nuevos **no** fallaban. **Regla:
+  el conjunto que un test vigila se deriva del código (escanear el FS), no se
+  hardcodea; y un presupuesto se fija en el **recuento exacto**, no en un
+  número redondeado** (si no, el techo es decorativo).
+- **La prosa normativa no puede afirmar más de lo que el código hace.** Las
+  specs de la Fase 2 afirmaron, entre otras cosas, "el set congelado de 9
+  códigos" (era otro set), "`invalid_month` si falta `month`" (solo en
+  `summary`), "un `any` nuevo rompe el build" (no era cierto) y "las
+  aserciones fallan si cambia el schema" (solo cubren DTOs **manuales**). El
+  código estaba bien; los docs mentían. **Un doc que afirma algo falso es
+  deuda, aunque el código sea correcto** ⇒ cuando el revisor lo encuentre, se
+  corrige antes de cerrar la fase.
+- **El revisor debe REPRODUCIR, no confiar en el reporte del implementador.**
+  En la 2ª revisión de la Fase 2 el revisor rehizo los controles negativos
+  (R4 con una ruta nueva, R7 con `+1 any`, R8/R9 con copia del repo) y
+  confirmó los hallazgos: los 2 bloqueantes eran ciertos, y un techo mal
+  puesto no se ve leyendo el test.
+- **Para mutar a ciegas, copia el repo fuera del árbol** (`%TEMP%` con un
+  *junction* a `node_modules` para no duplicar 500 MB) y borra la copia
+  después: mutar en el árbol de trabajo es una forma cara de perder trabajo.
 - **El sandbox pierde `.env` en reinicios.** Todo lo crítico vive en Vercel;
   regenerar `.env` local es rutina (ver comando en README).
 - **El E2E de rate limit necesita una API key FRESCA.** El cubeto es **por key**

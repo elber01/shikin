@@ -7419,10 +7419,120 @@ con `amount` no numérico devuelve 500 (histórico) · `/api/restore` asimétric
 ### Siguiente fase
 
 **Fase 2 — SDD formal** (specs por feature · `skills.md` como catálogo vivo ·
-tipos compartidos generados: fin del drift store↔Prisma), que habilita la
+tipos compartidos: fin del drift store↔Prisma), que habilita la
 **Fase 3 — servidor MCP** (tools sobre `src/lib/services/`, que ya tiene la
 capa) y la **Fase 4 — multiagentes** (consola in-app con SSE + aprobación
 humana, clave LLM **por usuario** cifrada en reposo, endpoint compatible con
 OpenAI). Antes de la Fase 3: **rotación del token de Turso** (deuda #31 y #30)
 y **key de demo nueva** en el gestor in-app (la antigua ya no es recuperable
 desde los logs).
+
+---
+
+## PHASE 11 — FASE 2 del bloque de agentes: SDD formal (specs + catálogo vivo + tipos derivados)
+
+**Task ID:** 11-A2
+**Agent:** Coordinador → Planificador → Implementador → Revisor (2 revisiones)
+**Owner:** Edwin (aprobación: "Sí, aprobar tal cual" + 7 decisiones de criterio, 01-dic-2026)
+**Status:** ✅ Cerrado — revisor **APRUEBA** (0 bloqueantes; hubo una 1ª revisión **RECHAZA** con 2 bloqueantes + 4 avisos, todos corregidos y **reproducidos** por el revisor en la 2ª vuelta) · `bun run verify` **exit 0** · **389 tests / 33 ficheros** · E2E **50/50** (21/21 + 20/20 + 9/9) · **sin commit** (pendiente de Edwin)
+**Base:** `0ef9b45` (docs: regresión E2E de la Fase 1)
+**Commit:** ⏳ **pendiente de Edwin** — 22 ficheros modificados + 15 nuevos, sin commitear
+**Deploy:** ⏳ pendiente del push (deploy automático al pushear a `main`)
+
+### Objetivo
+
+Cerrar la **Fase 2** del roadmap (`SDD.md` §6) con 3 entregables verificables:
+(a) eliminar el **drift store↔Prisma** con tipos **derivados** del cliente de
+Prisma, (b) formalizar **specs por feature** en `docs/specs/`, y (c) convertir
+`skills.md` en un **catálogo vivo** cuyo criterio de salida se comprueba **por
+tests**, no por una frase.
+
+### Decisiones de criterio (aprobadas por Edwin)
+
+| # | Decisión | Respuesta |
+|---|---|---|
+| D1 | ¿Tipos: generar un fichero propio del schema o **derivar** del cliente de Prisma? | **Derivar** (`src/types/db.ts` → `Prisma.XGetPayload` + `Jsonify`): 0 deps, 0 ficheros que se obsolescan, drift imposible por construcción |
+| D2 | ¿Se permite **una** devDep nueva? | **Cero** (todo es resoluble con TS + el CLI de Prisma ya instalado) |
+| D3 | ¿Dónde viven las specs? | **`docs/specs/<feature>.md`** + `skills.md` como índice y `SDD.md` §8 como índice de specs ("un payload vive en un solo sitio") |
+| D4 | ¿Entran los bugs latentes del contrato v1? | **No** (exigen v2 ⇒ se documentan como límites conocidos) |
+| D5 | ¿MCP (Fase 3) se cierra aquí? | **No** (multiplicaría el alcance ×2) |
+| D6 | ¿Techo de `any` por test + las 3 skills que faltaban? | **Sí a ambas** (convierte "sin `as any`" en regla verificable; cierra el hueco real: un agente podía crear una cuenta pero no listarla) |
+| D7 | ¿Se añade CI? | **No** (fase de infraestructura aparte) |
+
+### Spec primero (Paso 0 — coordinador)
+
+`SDD.md` §1 (estado en cliente), §3 (catálogo de tools MCP), §5 **convención 13**
+("SDD formal": 3 capas, una verdad por hecho), §6 (fila Fase 2 con estado),
+§7.6 (deuda del drift) y **§8 nuevo = índice de specs** · `skills.md` (formato
+de alta → 9 campos, 3 skills nuevas, **§7 con las reglas R1–R10**, regla de
+alta ampliada) · `AGENTS.md` §4 (frontera de tipos derivada), §5 (convención 13),
+§6 (mapa + **"8 modelos" → "9 modelos"**, drift real) y "Añadir un endpoint API"
+· `README.md` (9 modelos + `docs/specs/`) · `agents/orchestrator.md` (3 skills
+nuevas en el contrato de delegación + sincronización de estados MCP + fix de
+`skills.md §A` → `§3`).
+
+### Qué entró (11 pasos, implementador)
+
+| Frente | Entrega |
+|---|---|
+| **1 · Tipos derivados** | `src/types/db.ts` (`Jsonify` + 5 DTOs por `Prisma.XGetPayload`) · `src/types/db.assert.ts` (aserciones de compilación) · `src/lib/finzen/domain.ts` (**fuente única** de `CurrencyCode`/`TransactionType` + guards; **7 copias borradas**) · `src/lib/finzen/dto-normalize.ts` (`loadData` valida en vez de castear a ciegas) · store con **alias** a los DTO (10 interfaces a mano eliminadas, `fromAccount`/`toAccount` muertos fuera) · snapshots de undo derivados con `Pick` (**mismo hash HMAC**) |
+| **2 · Specs** | `docs/specs/_template.md` + **9 specs** (`api-v1`, `legacy-deprecation`, `services`, `alerts`, `double-entry`, `undo`, `budgets`, `accounts-categories`, `client-data-model`) con 9 secciones y los metadatos |
+| **3 · Catálogo vivo** | **46 entradas** con 9 campos · **3 skills nuevas** (`list_accounts`, `update_transaction`, `delete_transaction`) · **R1–R10** con tests (`tests/skills-catalog.test.ts`, `doc-paths.test.ts`, `specs.test.ts`, `no-any-regression.test.ts`, `tests/lib/docs.ts`) |
+| **Deuda absorbida** | `src/lib/http/v1-errors.ts` (helper duplicado ×4) · `listAccountsForUser()` (`GET /api/v1/accounts` deja de tener query inline) · tests de `addBudgetItemForUser`/`deleteBudgetItemForUser` · **2 `any` de la capa API eliminados** (13 → 11) |
+
+### Revisión 1 — RECHAZA (2 bloqueantes + 4 avisos) y su corrección
+
+| # | Hallazgo | Corrección |
+|---|---|---|
+| **B1** | **R4 no escaneaba el FS**: iteraba una lista hardcodeada de 11 rutas ⇒ una ruta v1 **nueva sin skill no rompía el build**, justo lo que la regla prometía cerrar | `collectV1RouteFiles()` escanea `src/app/api/v1/**` del disco (root inyectable) + **control negativo en la propia suite** (ruta inyectada y ruta creada en un árbol temporal fuera del repo) |
+| **B2** | **R7 con techo 13 cuando el recuento real era 11** ⇒ `+1`/`+2` `any` nuevos **no** fallaban ⇒ "un `any` nuevo rompe el build" era **falso** | `ANY_CEILING = 11` (lock al recuento exacto) + API = 0 + prosa de R7 sincronizada + 3 controles negativos |
+| A1 | Suelo anti-vacüedad de respuestas de error bajado a 20 (real: 28) | Subido a **28** (valor real, sin margen) |
+| A2 | Las specs decían que `invalid_month` salía cuando `month` **faltaba** | Acotado a "formato distinto de `YYYY-MM`" + obligatoriedad por endpoint (`summary` lo exige; `alerts`/`budget-progress` no) |
+| A3 | `api-v1.md` §4 declaraba un set de códigos que **no era** el lock real y omitía 8 códigos | §4 reescrito con los **21 códigos reales** (status + endpoint + cuándo), §4.2 con el lock de 9 y **qué no cubre** |
+| A4 | Descarte silencioso de filas con `type` inválido | Documentado como límite en `client-data-model.md` + comentarios en el código; **sin** tocar `POST /api/transactions` ni `POST /api/restore` (root cause fuera de alcance ⇒ deuda #34) |
+| A5/A6 | Atribución inexacta del guard de deriva de claves y alcance textual de las formas de `any` contadas | Corregidas por el coordinador (fase cerrada con la prosa **exacta**) |
+
+### Revisión 2 — APRUEBA
+
+El revisor **reprodujo** los controles negativos por su cuenta (no/confió en el
+reporte): R4 con una ruta nueva (y **anidada**) ⇒ rojo; R7 con `+1 any` en
+fichero existente, nuevo y en la capa API ⇒ rojo; R8 con una columna añadida
+sin regenerar ⇒ rojo con mensaje accionable; R9 con una clave añadida y con
+una quitada ⇒ rojo. **22 mutaciones** en total (14 del implementador + 8 del
+revisor), todas revertidas, sobre copias **fuera del repo**.
+
+### Contratos intactos (verificado)
+
+Lock de **9 códigos v1** byte-idéntico a HEAD · lock de **16 claves legacy**
+intacto (`legacy-contract.test.ts` ni aparece en `git status`) · el diff de
+`src/app/api/v1/**` es **solo extracción preservadora** (`transactionErrorResponse`
+→ `src/lib/http/v1-errors.ts`; `GET /api/v1/accounts` → `listAccountsForUser()`
+con el mismo `select` de 8 campos, mismo orden y mismo payload) · doble entrada,
+net worth y **hash HMAC del recibo de undo** sin cambios · **0 deps** · **0
+`.tsx` tocados** · `prisma/schema.prisma`, `src/lib/db.ts`, `src/components/ui/**`,
+`package.json`, `bun.lock` y `tsconfig.json` intactos.
+
+### Verificación
+
+`bun run verify` → **exit 0** (lint + typecheck + **389 tests / 33 ficheros** +
+build, 29 rutas) · **0** `skip`/`todo`/`only` · E2E contra servidor local + SQLite
+temporal **fuera del repo**: `e2e-accounts-v1.js` **21/21** · `e2e-phase1-services.js`
+**20/20** · `e2e-rate-limit-v1.js` **9/9** (**key fresca por suite**: el cubeto es
+por key con ventana fija anclada al primer hit) · `db/custom.db` con hash y
+mtime **idénticos** (14-nov) antes y después.
+
+### Deuda que abre la fase
+
+`MEMORY.md` §5 **deuda #34** (7 ítems): `any` residual = 11 (techo global; 0 en
+la capa API) · 5 specs de la 2ª tanda pendientes · root cause del descarte
+silencioso de `type` inválido · `db.assert.ts` tautológico mientras los DTOs
+se derivan · R10 acotado a 10 skills · ruido de mantenimiento de
+`db.assert.ts` + `tests/lib/docs.ts` · E2E fuera del harness.
+
+### Siguiente fase
+
+**Fase 3 — servidor MCP** (tools sobre `src/lib/services/`, que ya tiene la
+capa; auth por `ApiKey`, transporte HTTP, rate limit compartido). Antes:
+**rotación del token de Turso** (deuda #31/#30) y **key de demo nueva** en el
+gestor in-app. La Fase 2 **queda sin commitear** hasta que Edwin lo pida.
+
