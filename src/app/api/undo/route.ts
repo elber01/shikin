@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import { undoForUser } from '@/lib/services/undo-service';
 import type { UndoErrorCode } from '@/lib/finzen/undo';
 
@@ -20,8 +19,8 @@ const ERROR_STATUS: Record<UndoErrorCode, number> = {
 };
 
 export async function POST(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json(
       { success: false, error: 'unauthorized', message: 'A session is required' },
       { status: 401 }
@@ -38,7 +37,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const result = await undoForUser(session.user.id, body);
+  const result = await undoForUser(userId, body);
   if (result.success) {
     return NextResponse.json(result, { status: 200 });
   }

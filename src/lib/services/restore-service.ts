@@ -21,6 +21,7 @@
  */
 
 import { db } from '@/lib/db';
+import { validateTransactionReferencesForUser } from '@/lib/services/reference-ownership';
 
 /**
  * Cuenta de un respaldo (tal y como llega del JSON).
@@ -120,6 +121,13 @@ export async function restoreForUser(
       const existing = await db.transaction.findUnique({ where: { id: t.id } });
       if (!existing) {
         try {
+          const references = await validateTransactionReferencesForUser(userId, {
+            fromAccountId: t.fromAccountId,
+            toAccountId: t.toAccountId,
+            categoryId: t.categoryId,
+          });
+          if (!references.ok) continue;
+
           await db.transaction.create({
             data: {
               id: t.id,

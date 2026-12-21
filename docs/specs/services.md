@@ -8,7 +8,7 @@
 - **Skills:** transversal (todas las que tienen `Ubicación Backend` en `src/lib/services/`)
 - **Rutas:** `src/app/api/` (todas)
 - **Servicio:** `src/lib/services/transactions-service.ts`, `src/lib/services/accounts-service.ts`, `src/lib/services/analytics-service.ts`, `src/lib/services/alerts-service.ts`, `src/lib/services/budgets-service.ts`, `src/lib/services/categories-service.ts`, `src/lib/services/restore-service.ts`, `src/lib/services/undo-service.ts`
-- **Última actualización:** `2026-12-01`
+- **Última actualización:** `2026-12-14`
 
 ## 1. Objetivo
 
@@ -24,6 +24,13 @@ El objetivo de la capa es que la **misma función** sirva a:
 
 Un handler decides **transporte** (auth, permiso, parseo, status, body), nunca
 **reglas**.
+
+**Tramo extraído y endurecido (Incremento B, implementado 16-dic-2026):**
+algunas rutas internas de sesión siguen con lógica inline y sin pasar por un
+servicio: `POST`/`PATCH /api/transactions`, `POST /api/budgets` y el
+`GET`/`PATCH`/`DELETE /api/me`. El hardening (`docs/specs/security-hardening.md`)
+las extrae a servicios y les aplica la regla de propiedad de referencias; su
+éxito y status se preservan.
 
 ## 2. Contrato de entrada
 
@@ -62,7 +69,11 @@ Un handler decides **transporte** (auth, permiso, parseo, status, body), nunca
 1. `authenticateV1Request` (v1) o `getServerSession` (interno).
 2. `hasPermission(user, 'write')` en las mutaciones v1.
 3. `ensureDb()` — **infraestructura**: se queda en el handler, no en el
-   servicio.
+   servicio. **[IMPLEMENTADO — Incremento B]** toda ruta que toque Prisma
+   la llama (hoy solo las v1 y las de auth la invocan; las internas que usan
+   `db` directamente quedan fuera). El health check de la BD solo marca la
+   instancia «inicializada» si la verificación **pasó**, y en producción
+   `ensureDb` no autocrea usuario ni demo key.
 4. Parseo del transporte (JSON, query params).
 5. Llamada al servicio con el `userId` de la sesión.
 6. Traducción `code` → status + body. En las rutas v1 de transacciones esa
@@ -132,6 +143,18 @@ Un handler decides **transporte** (auth, permiso, parseo, status, body), nunca
 6. **`ensureDb()` no vive en el servicio**: es infraestructura de la ruta.
 7. Un servicio **no** decide el status HTTP: devuelve `code` y deja que el
    adaptador lo traduzca.
+8. **[IMPLEMENTADO — Incremento B] Propiedad de las referencias:**
+   cualquier id referenciado por una escritura (`fromAccountId`/
+   `toAccountId` real, `categoryId`) se valida contra el `userId` **antes** de
+   escribir — la cuenta real debe ser del usuario; la categoría, propia o
+   **global de sistema** (`userId: null` **Y** `isSystem: true`; una
+   `isSystem: true` privada de otro usuario **no** autoriza). Cero escrituras
+   en el camino de error; un lote inválido no deja escritura parcial.
+   Detalle: `docs/specs/security-hardening.md`.
+9. **[IMPLEMENTADO — Incremento B] Proyecciones con scope:** toda lectura
+   de `Account`/`Category` usada para proyectar una respuesta lleva `userId`
+   en el `where` (hoy `updateApiTransactionForUser` y `listTransactionsForUser`
+   leen cuentas solo por `id`).
 
 ## 7. i18n y a11y
 
@@ -182,3 +205,5 @@ Un handler decides **transporte** (auth, permiso, parseo, status, body), nunca
 - `docs/specs/alerts.md` — el motor puro que `alerts-service` alimenta.
 - `docs/specs/undo.md` — el servicio de undo.
 - `docs/specs/client-data-model.md` — los tipos derivados.
+- `docs/specs/security-hardening.md` — el hardening de referencias y de
+  `ensureDb` que la capa debe aplicar (Incremento B, aprobado).

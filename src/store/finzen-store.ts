@@ -100,6 +100,10 @@ interface FinZenState {
   sidebarCollapsed: boolean;
   editingTransactionId: string | null;
   loading: boolean;
+  /** Hubo al menos una carga completa exitosa (incluso con colecciones vacías). */
+  hasLoaded: boolean;
+  /** Error de carga inicial o refresco; nunca contiene texto crudo del servidor. */
+  loadError: 'load_failed' | null;
   /** Command palette (⌘K / Ctrl+K) — UI pura, sin contrato de API. */
   commandPaletteOpen: boolean;
   /** Diálogo de ayuda de atajos — UI pura. */
@@ -259,6 +263,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   // [UX] Empieza en true: cubre desde el primer render hasta que loadData
   // resuelve — evita el flash de "¡Bienvenido! $0.00" con datos existentes.
   loading: true,
+  hasLoaded: false,
+  loadError: null,
   commandPaletteOpen: false,
   shortcutsDialogOpen: false,
   pendingUndo: null,
@@ -284,7 +290,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
 
   // Load all data from API
   loadData: async () => {
-    set({ loading: true });
+    // Inicio/reintento: conserva tanto los datos como el histórico de éxito.
+    // Así un refresco nunca sustituye datos válidos por un empty state.
+    set({ loading: true, loadError: null });
     try {
       // El JSON de las rutas internas llega como `unknown`: se NORMALIZA con
       // los guards canónicos (`src/lib/finzen/domain.ts`) en vez de castear a
@@ -331,6 +339,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         baseCurrency: isCurrencyCode(me.baseCurrency) ? me.baseCurrency : 'USD',
         themePref: isTheme(me.theme) ? me.theme : 'system',
         loading: false,
+        hasLoaded: true,
+        loadError: null,
       });
       return true;
     } catch (err) {
@@ -338,7 +348,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         'Failed to load data:',
         err instanceof Error ? err.name : 'UnknownError'
       );
-      set({ loading: false });
+      // No se toca ninguna colección: en un refresco fallido los datos previos
+      // siguen siendo la versión válida que debe permanecer visible.
+      set({ loading: false, loadError: 'load_failed' });
       return false;
     }
   },
@@ -626,7 +638,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       activeView: 'dashboard',
       addSheetOpen: false,
       editingTransactionId: null,
-      loading: false,
+      loading: true,
+      hasLoaded: false,
+      loadError: null,
       commandPaletteOpen: false,
       shortcutsDialogOpen: false,
       pendingUndo: null,

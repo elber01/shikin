@@ -24,6 +24,7 @@ import type { Category } from '@prisma/client';
 import { db } from '@/lib/db';
 import { normalizeCategoryColor } from '@/lib/finzen/category-color';
 import type { CategoryUndoSnapshot } from '@/lib/finzen/undo';
+import { availableCategoryWhere } from '@/lib/services/reference-ownership';
 import { issueUndoReceipt } from '@/lib/services/undo-receipt';
 
 export type CategoryErrorCode =
@@ -83,8 +84,8 @@ function resolveColor(
 /** Opciones del listado de categorías. */
 export interface ListCategoriesOptions {
   /**
-   * `true` → categorías propias del usuario **y** las de sistema
-   * (`userId: null`). `false` (por defecto) → solo las propias.
+   * `true` → categorías propias del usuario **y** las globales de sistema
+   * (`userId: null` **y** `isSystem: true`). `false` → solo las propias.
    */
   includeSystem?: boolean;
 }
@@ -102,7 +103,7 @@ export async function listCategoriesForUser(
   options: ListCategoriesOptions = {}
 ): Promise<Category[]> {
   const where = options.includeSystem
-    ? { OR: [{ userId }, { userId: null }] }
+    ? availableCategoryWhere(userId)
     : { userId };
 
   return db.category.findMany({

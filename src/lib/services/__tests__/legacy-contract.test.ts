@@ -48,6 +48,14 @@ const { LEGACY_API_SUNSET } = await import('@/lib/http/deprecation');
 const USER_ID = authState.userId;
 const ACCOUNT_ID = 'acc-legacy-1';
 const CATEGORY_ID = 'cat-legacy-food';
+const FOREIGN_USER_ID = 'user-legacy-foreign';
+const FOREIGN_ACCOUNT_ID = 'acc-legacy-foreign';
+const FOREIGN_CATEGORY_ID = 'cat-legacy-foreign';
+const FOREIGN_PRIVATE_SYSTEM_CATEGORY_ID = 'cat-legacy-foreign-system';
+
+async function responseBody(res: Response): Promise<Record<string, unknown>> {
+  return (await res.json()) as Record<string, unknown>;
+}
 
 /** Claves del shape de éxito del legacy summary (CONGELADO: 16 claves). */
 const LEGACY_SUMMARY_KEYS = [
@@ -81,12 +89,21 @@ describe('legacy `/api/agent/*` — contrato congelado (Fase 1)', () => {
         preferredLang: 'es',
       },
     });
+    await db.user.create({
+      data: {
+        id: FOREIGN_USER_ID,
+        email: 'legacy-foreign@example.invalid',
+        name: 'Legacy Foreign',
+        passwordHash: 'not-a-real-hash',
+      },
+    });
 
     await db.account.createMany({
       data: [
         { id: ACCOUNT_ID, userId: USER_ID, name: 'Activo', accountType: 'asset', currency: 'USD', currentBalance: 1000 },
         { id: 'acc-legacy-equity', userId: USER_ID, name: 'Patrimonio', accountType: 'equity', currency: 'USD', currentBalance: 500 },
         { id: 'acc-legacy-liability', userId: USER_ID, name: 'Deuda', accountType: 'liability', currency: 'USD', currentBalance: 200 },
+        { id: FOREIGN_ACCOUNT_ID, userId: FOREIGN_USER_ID, name: 'Cuenta ajena secreta', accountType: 'asset', currency: 'USD' },
       ],
     });
 
@@ -102,6 +119,21 @@ describe('legacy `/api/agent/*` — contrato congelado (Fase 1)', () => {
           color: 'cat-3',
           direction: 'expense',
           sortOrder: 1,
+        },
+        {
+          id: FOREIGN_CATEGORY_ID,
+          userId: FOREIGN_USER_ID,
+          name: 'Foreign secret',
+          nameEs: 'Categoría ajena secreta',
+          direction: 'expense',
+        },
+        {
+          id: FOREIGN_PRIVATE_SYSTEM_CATEGORY_ID,
+          userId: FOREIGN_USER_ID,
+          name: 'Foreign private system',
+          nameEs: 'Sistema privado ajeno',
+          direction: 'expense',
+          isSystem: true,
         },
         {
           // Categoría de SISTEMA: la legacy NO la lista (solo las propias).
@@ -172,7 +204,7 @@ describe('legacy `/api/agent/*` — contrato congelado (Fase 1)', () => {
   });
 
   afterAll(async () => {
-    await db.user.deleteMany({ where: { id: USER_ID } });
+    await db.user.deleteMany({ where: { id: { in: [USER_ID, FOREIGN_USER_ID] } } });
     await db.$disconnect();
     Reflect.deleteProperty(globalThis, 'prisma');
   });
@@ -404,6 +436,54 @@ describe('legacy `/api/agent/*` — contrato congelado (Fase 1)', () => {
     expect(row!.toAccountId).toBe(`x_${CATEGORY_ID}`);
   });
 
+  it('el POST legacy rechaza origen y destino vacíos con 0 escrituras y headers intactos', async () => {
+    const before = await db.transaction.count({ where: { userId: USER_ID } });
+    const emptySource = await legacyPostTransaction(
+      new Request('http://localhost/api/agent/transactions', {
+        method: 'POST',
+        headers: { 'x-api-key': 'fz_test_key_de_prueba', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'expense',
+          amount: 42,
+          fromAccountId: '',
+          categoryId: CATEGORY_ID,
+        }),
+      })
+    );
+
+    expect(emptySource.status).toBe(400);
+    expect(await responseBody(emptySource)).toMatchObject({
+      success: false,
+      error: 'invalid_payload',
+    });
+    expect(emptySource.headers.get('deprecation')).toBe('true');
+    expect(await db.transaction.count({ where: { userId: USER_ID } })).toBe(before);
+
+    // Un destino vacío sigue la resolución histórica de gasto: se materializa
+    // la cuenta virtual de la categoría, nunca una referencia real vacía.
+    const emptyDestination = await legacyPostTransaction(
+      new Request('http://localhost/api/agent/transactions', {
+        method: 'POST',
+        headers: { 'x-api-key': 'fz_test_key_de_prueba', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'expense',
+          amount: 42,
+          fromAccountId: ACCOUNT_ID,
+          toAccountId: '',
+          categoryId: CATEGORY_ID,
+        }),
+      })
+    );
+
+    expect(emptyDestination.status).toBe(200);
+    const body = await responseBody(emptyDestination);
+    const row = await db.transaction.findUnique({ where: { id: String(body.id) } });
+    expect(row?.fromAccountId).toBe(ACCOUNT_ID);
+    expect(row?.toAccountId).toBe(`x_${CATEGORY_ID}`);
+    expect(row?.toAccountId).not.toBe('');
+    expect(await db.transaction.count({ where: { userId: USER_ID } })).toBe(before + 1);
+  });
+
   it('el POST legacy con doble entrada inválida → 400 invalid_transaction (0 escrituras)', async () => {
     const before = await db.transaction.count({ where: { userId: USER_ID } });
 
@@ -428,6 +508,106 @@ describe('legacy `/api/agent/*` — contrato congelado (Fase 1)', () => {
     expect(res.headers.get('deprecation')).toBe('true');
 
     expect(await db.transaction.count({ where: { userId: USER_ID } })).toBe(before);
+  });
+
+  it('el POST legacy rechaza origen y destino reales ajenos con 0 escrituras y headers intactos', async () => {
+    const before = await db.transaction.count({ where: { userId: USER_ID } });
+    const payloads: Array<Record<string, unknown>> = [
+      {
+        type: 'expense',
+        amount: 42,
+        fromAccountId: FOREIGN_ACCOUNT_ID,
+        categoryId: CATEGORY_ID,
+      },
+      {
+        type: 'income',
+        amount: 42,
+        fromAccountId: `x_${CATEGORY_ID}`,
+        toAccountId: FOREIGN_ACCOUNT_ID,
+        categoryId: CATEGORY_ID,
+      },
+    ];
+
+    for (const payload of payloads) {
+      const res = await legacyPostTransaction(
+        new Request('http://localhost/api/agent/transactions', {
+          method: 'POST',
+          headers: { 'x-api-key': 'fz_test_key_de_prueba', 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+      );
+
+      expect(res.status).toBe(400);
+      const body = await responseBody(res);
+      expect(body).toMatchObject({ success: false, error: 'invalid_transaction' });
+      expect(JSON.stringify(body)).not.toContain('Cuenta ajena secreta');
+      expect(res.headers.get('deprecation')).toBe('true');
+      expect(res.headers.get('sunset')).toBe(LEGACY_API_SUNSET);
+      expect(res.headers.get('link')).toContain('/api/v1/expenses');
+      expect(res.headers.get('link')).toContain('/api/v1/incomes');
+    }
+
+    expect(await db.transaction.count({ where: { userId: USER_ID } })).toBe(before);
+  });
+
+  it('el POST legacy rechaza categoría ajena aunque tenga isSystem:true, con 0 escrituras', async () => {
+    const before = await db.transaction.count({ where: { userId: USER_ID } });
+
+    for (const categoryId of [FOREIGN_CATEGORY_ID, FOREIGN_PRIVATE_SYSTEM_CATEGORY_ID]) {
+      const res = await legacyPostTransaction(
+        new Request('http://localhost/api/agent/transactions', {
+          method: 'POST',
+          headers: { 'x-api-key': 'fz_test_key_de_prueba', 'content-type': 'application/json' },
+          body: JSON.stringify({
+            type: 'expense',
+            amount: 42,
+            fromAccountId: ACCOUNT_ID,
+            categoryId,
+          }),
+        })
+      );
+
+      expect(res.status).toBe(400);
+      const body = await responseBody(res);
+      expect(body).toMatchObject({ success: false, error: 'invalid_transaction' });
+      expect(JSON.stringify(body)).not.toContain('Foreign');
+      expect(res.headers.get('deprecation')).toBe('true');
+      expect(res.headers.get('sunset')).toBe(LEGACY_API_SUNSET);
+      expect(res.headers.get('link')).toContain('/api/v1/expenses');
+    }
+
+    expect(await db.transaction.count({ where: { userId: USER_ID } })).toBe(before);
+  });
+
+  it('el POST legacy admite una categoría global legítima sin cambiar su shape', async () => {
+    const res = await legacyPostTransaction(
+      new Request('http://localhost/api/agent/transactions', {
+        method: 'POST',
+        headers: { 'x-api-key': 'fz_test_key_de_prueba', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          type: 'expense',
+          amount: 42,
+          fromAccountId: ACCOUNT_ID,
+          categoryId: 'cat-legacy-system',
+        }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const body = await responseBody(res);
+    expect(Object.keys(body).sort()).toEqual([
+      'amount',
+      'category',
+      'currency',
+      'date',
+      'description',
+      'id',
+      'success',
+      'type',
+    ]);
+    const row = await db.transaction.findUnique({ where: { id: String(body.id) } });
+    expect(row?.fromAccountId).toBe(ACCOUNT_ID);
+    expect(row?.toAccountId).toBe('x_cat-legacy-system');
   });
 
   it('sin API key → 401 missing_api_key (y los headers de deprecación siguen)', async () => {

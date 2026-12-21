@@ -3,6 +3,7 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/providers/theme-provider";
 import { SessionProviderWrapper } from "@/components/providers/session-provider";
+import { DocumentLocale } from "@/components/providers/document-locale";
 import { Toaster } from "@/components/ui/sonner";
 
 const geistSans = Geist({
@@ -62,6 +63,7 @@ export default function RootLayout({
           disableTransitionOnChange={false}
         >
           <SessionProviderWrapper>
+            <DocumentLocale />
             {children}
             <Toaster richColors position="top-right" />
           </SessionProviderWrapper>

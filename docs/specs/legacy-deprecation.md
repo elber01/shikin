@@ -8,7 +8,7 @@
 - **Skills:** `get_financial_summary` (legacy), `list_transactions` (legacy)
 - **Rutas:** `src/app/api/agent/summary/route.ts`, `src/app/api/agent/transactions/route.ts`, `src/app/api/agent/accounts/route.ts`, `src/app/api/agent/categories/route.ts`
 - **Servicio:** `src/lib/services/analytics-service.ts`, `src/lib/services/alerts-service.ts`, `src/lib/services/transactions-service.ts`, `src/lib/services/categories-service.ts`, `src/lib/services/double-entry.ts`
-- **Última actualización:** `2026-12-01`
+- **Última actualización:** `2026-12-14`
 
 ## 1. Objetivo
 
@@ -110,7 +110,7 @@ Las rutas legacy normalizan sus errores al **shape v1**:
 | `invalid_month` | 400 | `month` con formato distinto de `YYYY-MM` (corrección de la Fase 1: antes 500) |
 | `invalid_payload` | 400 | faltan `type`, `amount` o `fromAccountId` |
 | `invalid_amount` | 400 | `amount <= 0` (predicado histórico: `Number(amount) <= 0`; `amount: "abc"` produce un 500, comportamiento heredado) |
-| `invalid_transaction` | 400 | la doble entrada real ↔ virtual no se respeta |
+| `invalid_transaction` | 400 | la doble entrada real ↔ virtual no se respeta. **[IMPLEMENTADO — Incremento B]** también cuando una cuenta/categoría referenciada por el asiento es **inválida o de otro usuario** (mismo código y status; 0 escrituras; los 3 headers de deprecación intactos — `docs/specs/security-hardening.md`) |
 | `internal_error` | 500 | fallo de escritura (0 filas) |
 
 Todas las respuestas de error **conservan los 3 headers** de deprecación.
@@ -148,6 +148,14 @@ Todas las respuestas de error **conservan los 3 headers** de deprecación.
    borrarlas hay que migrar a los agentes que las usan a los sucesores v1
    (`Link`).
 5. **El guard de doble entrada vive en un servicio**, nunca en el handler.
+6. **[IMPLEMENTADO — Incremento B] Referencias con propiedad**: el
+   `recordRawTransactionForUser` valida además que las cuentas reales del
+   asiento y la `categoryId` referida sean del `userId` de la key (o globales
+   de sistema: `userId: null` **Y** `isSystem: true`). Una referencia
+   inválida/ajena ⇒ `400 invalid_transaction` (código ya existente; el guard
+   puro no cambia) con **0 escrituras** y los 3 headers intactos. Hoy el
+   servicio no valida la propiedad de esas referencias (hallazgo de la
+   auditoría 14-dic-2026).
 
 ## 7. i18n y a11y
 
@@ -184,3 +192,5 @@ skills v1 que son sus sucesores: `get_net_worth`, `budget_progress`,
 - `docs/specs/services.md` — los servicios que estas dos rutas comparten.
 - `docs/specs/double-entry.md` — el guard que el legacy aplica.
 - `docs/specs/alerts.md` — el motor y su proyección legacy.
+- `docs/specs/security-hardening.md` — la propiedad de referencias que B añade
+  al POST legacy (aprobado).

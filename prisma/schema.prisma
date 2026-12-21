@@ -42,6 +42,10 @@ model User {
   categories   Category[]
   sessions     Session[]
   apiKeys      ApiKey[]
+
+  // Piloto Telegram (C1) — spec: docs/specs/telegram-agent.md §6.6
+  telegramConnections TelegramConnection[]
+  telegramLinkCodes   TelegramLinkCode[]
 }
 
 model Session {
@@ -121,6 +125,10 @@ model Transaction {
   @@index([userId, occurredOn])
   @@index([fromAccountId])
   @@index([categoryId])
+
+  // Piloto Telegram (C1): SOLO la relación inversa — ninguna columna ni payload
+  // de Transaction cambia (spec: docs/specs/telegram-agent.md §6.6).
+  telegramDraft TelegramDraft?
 }
 
 // ────────────────────────────────────────────
@@ -182,4 +190,91 @@ model RateLimitBucket {
   expiresAtMs   BigInt
   updatedAtMs   BigInt
   @@index([expiresAtMs])
+}
+
+// ────────────────────────────────────────────
+// TELEGRAM PILOT (Incremento C1) — spec: docs/specs/telegram-agent.md §6.6
+// Metadatos del piloto: NUNCA asientos (el dinero solo se mueve por el
+// executor compartido de transactions-service, doble entrada real ↔
+// x_<categoryId>). Retención perezosa indexada: drafts 7 días · updates
+// 30 días · link codes 24 h.
+// ────────────────────────────────────────────
+
+/// Vínculo DM del dueño. Máx. UNA conexión activa por usuario (lo garantiza el
+/// servicio); `chatId` unique ⇒ un chat solo puede estar vinculado a una
+/// conexión. Revocar conserva el historial: re-vincular crea una fila nueva.
+model TelegramConnection {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatId    String    @unique // ID de chat de Telegram como String (no número)
+  status    String    @default("connected") // connected|revoked
+  linkedAt  DateTime  @default(now())
+  revokedAt DateTime?
+
+  drafts  TelegramDraft[]
+  updates TelegramUpdate[]
+
+  @@index([userId, status])
+}
+
+/// Código de vínculo de un solo uso: SOLO su hash SHA-256 en BD (nunca el
+/// crudo), TTL 10 min, revocable. Generar un código nuevo revoca los
+/// pendientes anteriores. Purga: 24 h.
+model TelegramLinkCode {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash  String    @unique // SHA-256 del código de un solo uso
+  expiresAt DateTime  // creado + 10 min
+  usedAt    DateTime? // un solo uso
+  revokedAt DateTime?
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+/// Update de Telegram con dedup: `telegramUpdateId` unique y `callbackId`
+/// unique ⇒ un update/callback se procesa como mucho una vez (reintentos de
+/// Telegram → duplicado ignorado). `body` es JSON saneado (texto ≤ 500).
+/// Purga: 30 días.
+model TelegramUpdate {
+  id               String   @id @default(cuid())
+  connectionId     String
+  connection       TelegramConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  telegramUpdateId BigInt   @unique // ID de update de Telegram (no cabe en Int32)
+  kind             String   // message|callback_query
+  callbackId       String?  @unique // callback_query.id (dedup de botones)
+  body             String   // JSON saneado del update (sin metadata sensible)
+  status           String   // processed|ignored|failed
+  ignoreReason     String?
+  receivedAt       DateTime @default(now())
+
+  drafts TelegramDraft[]
+
+  @@index([connectionId])
+  @@index([receivedAt])
+}
+
+/// Borrador pending→confirmed. El preview NO escribe Transaction ni Category:
+/// solo la confirmación atómica (§6.4 de la spec) reclama el draft y crea
+/// exactamente UNA Transaction. `payload` es el JSON del DraftProposal
+/// validado. `transactionId` unique ⇒ 1:1. `userId` es escalar de scoping (la
+/// propiedad real la acredita la conexión). Purga: 7 días.
+model TelegramDraft {
+  id            String     @id @default(cuid())
+  userId        String
+  connectionId  String
+  connection    TelegramConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  updateId      String
+  update        TelegramUpdate     @relation(fields: [updateId], references: [id], onDelete: Cascade)
+  status        String     @default("pending") // pending|confirmed|expired|cancelled|failed
+  payload       String     // JSON del DraftProposal validado (§3.3 de la spec)
+  confirmBy     DateTime   // creado + 15 min (ventana de confirmación)
+  confirmedAt   DateTime?
+  transactionId String?  @unique // 1:1 con la única Transaction (invariante de la spec)
+  transaction   Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([confirmBy])
 }

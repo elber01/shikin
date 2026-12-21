@@ -1,11 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import { issueImportBatchUndoReceiptForUser } from '@/lib/services/undo-service';
 
 export async function POST(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json(
       { success: false, error: 'unauthorized', message: 'A session is required' },
       { status: 401 }
@@ -22,7 +21,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const result = await issueImportBatchUndoReceiptForUser(session.user.id, body);
+  const result = await issueImportBatchUndoReceiptForUser(userId, body);
   if (!result.ok) {
     return NextResponse.json(
       { success: false, error: result.code, message: result.message },

@@ -9,6 +9,7 @@ import { useTheme } from 'next-themes';
 import Image from 'next/image';
 import { Moon, Sun } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { signOut } from 'next-auth/react';
 import { Separator } from '@/components/ui/separator';
@@ -110,7 +111,11 @@ export function BottomTabBar() {
 
       {/* Sheet "Más" */}
       <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
-        <SheetContent side="bottom" className="h-auto pb-6 rounded-t-xl sm:m-auto sm:max-w-md">
+        <SheetContent
+          side="bottom"
+          closeLabel={t['common.close']}
+          className="h-auto pb-6 rounded-t-xl sm:m-auto sm:max-w-md"
+        >
           <SheetHeader className="pb-2">
             <SheetTitle className="text-base">{t['nav.more']}</SheetTitle>
           </SheetHeader>
@@ -157,12 +162,18 @@ export function BottomTabBar() {
 }
 
 export function MobileTopBar() {
-  const { locale, setLocale, commandPaletteOpen, setCommandPaletteOpen } = useFinZenStore();
+  const { locale, updatePreferences, commandPaletteOpen, setCommandPaletteOpen } = useFinZenStore();
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const t = translations[locale];
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => setMounted(true), []);
+
+  function handleLanguageToggle() {
+    void updatePreferences({ preferredLang: otherLocale(locale) }).catch(() => {
+      toast.error(t['settings.preferencesSaveFailed']);
+    });
+  }
 
   return (
     <header className="lg:hidden sticky top-0 z-30 bg-surface/95 backdrop-blur-lg border-b border-border">
@@ -183,22 +194,24 @@ export function MobileTopBar() {
             type="button"
             onClick={() => setCommandPaletteOpen(true)}
             data-command-trigger
-            className="p-2 rounded-md hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+            className="h-11 min-h-11 min-w-11 p-2 rounded-md hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
             aria-label={t['palette.triggerLabel']}
             aria-expanded={commandPaletteOpen}
           >
             <Search className="w-4 h-4" />
           </button>
           <button
-            onClick={() => setLocale(otherLocale(locale))}
-            className="px-2 py-1 rounded-md hover:bg-surface-2 text-xs font-semibold"
+            type="button"
+            onClick={handleLanguageToggle}
+            className="h-11 min-h-11 min-w-11 px-2 rounded-md hover:bg-surface-2 text-xs font-semibold"
             aria-label={t['a11y.switchLanguage']}
           >
             {otherLocale(locale) === 'es' ? 'ES' : 'EN'}
           </button>
           <button
+            type="button"
             onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
-            className="p-2 rounded-md hover:bg-surface-2"
+            className="h-11 min-h-11 min-w-11 p-2 rounded-md hover:bg-surface-2"
             aria-label={t['a11y.toggleTheme']}
           >
             {mounted && theme === 'dark' ? (

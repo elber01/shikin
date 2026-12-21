@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import {
   createCategoryForUser,
   listCategoriesForUser,
@@ -42,26 +41,26 @@ async function readCategoryInput(req: Request): Promise<CategoryInput> {
 }
 
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized', code: 'unauthorized' }, { status: 401 });
   }
 
   // Thin adapter — las categorías del usuario (y las de sistema) las lista
   // el servicio.
-  const categories = await listCategoriesForUser(session.user.id, { includeSystem: true });
+  const categories = await listCategoriesForUser(userId, { includeSystem: true });
 
   return NextResponse.json(categories);
 }
 
 export async function POST(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized', code: 'unauthorized' }, { status: 401 });
   }
 
   // Thin adapter — every rule (incl. color normalization) lives in the service.
-  const result = await createCategoryForUser(session.user.id, await readCategoryInput(req));
+  const result = await createCategoryForUser(userId, await readCategoryInput(req));
 
   if (!result.ok) {
     return NextResponse.json(

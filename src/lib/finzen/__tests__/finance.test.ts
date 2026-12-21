@@ -4,6 +4,7 @@ import {
   computeMonthlyFlows,
   computeNetWorth,
   computeNetWorthHistory,
+  computePreviousMonthlyFlow,
   computeTotalAssets,
   computeTotalEquity,
   computeTotalLiabilities,
@@ -87,6 +88,61 @@ describe('computeMonthlyFlows', () => {
       10
     );
     expect(flows[0].expenses).toBeCloseTo(1, 10);
+  });
+});
+
+describe('computePreviousMonthlyFlow', () => {
+  const tx = (type: string, amount: number, occurredOn: string) => ({
+    type,
+    amount,
+    currency: 'USD',
+    occurredOn,
+  });
+
+  it.each([
+    {
+      name: 'noviembre compara contra octubre',
+      viewYear: 2026,
+      viewMonth: 10,
+      expectedKey: '2026-10',
+      olderDate: '2026-09-15T12:00:00.000Z',
+      previousDate: '2026-10-15T12:00:00.000Z',
+      currentDate: '2026-11-15T12:00:00.000Z',
+    },
+    {
+      name: 'diciembre compara contra noviembre',
+      viewYear: 2026,
+      viewMonth: 11,
+      expectedKey: '2026-11',
+      olderDate: '2026-10-15T12:00:00.000Z',
+      previousDate: '2026-11-15T12:00:00.000Z',
+      currentDate: '2026-12-15T12:00:00.000Z',
+    },
+    {
+      name: 'enero compara contra diciembre del año anterior',
+      viewYear: 2027,
+      viewMonth: 0,
+      expectedKey: '2026-12',
+      olderDate: '2026-11-15T12:00:00.000Z',
+      previousDate: '2026-12-15T12:00:00.000Z',
+      currentDate: '2027-01-15T12:00:00.000Z',
+    },
+  ])('$name', ({ viewYear, viewMonth, expectedKey, olderDate, previousDate, currentDate }) => {
+    const flow = computePreviousMonthlyFlow(
+      [
+        tx('income', 999, olderDate),
+        tx('expense', 999, olderDate),
+        tx('income', 100, previousDate),
+        tx('expense', 20, previousDate),
+        tx('income', 40, currentDate),
+        tx('expense', 5, currentDate),
+      ],
+      'USD',
+      viewYear,
+      viewMonth
+    );
+
+    expect(flow).toMatchObject({ key: expectedKey, income: 100, expenses: 20, net: 80 });
   });
 });
 

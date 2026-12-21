@@ -8,8 +8,13 @@
  */
 
 import { db } from '@/lib/db';
-import type { BudgetItem } from '@prisma/client';
+import type { BudgetItem, Prisma } from '@prisma/client';
 import type { BudgetItemUndoSnapshot } from '@/lib/finzen/undo';
+import { isCategoryAvailableToUser } from '@/lib/services/reference-ownership-core';
+import {
+  findAvailableCategoryForUser,
+  listAvailableCategoriesForUser,
+} from '@/lib/services/reference-ownership';
 import { issueUndoReceipt } from '@/lib/services/undo-receipt';
 
 export type BudgetItemErrorCode = 'not_found' | 'invalid_category' | 'invalid_amount';
@@ -55,6 +60,94 @@ export interface AddBudgetItemInput {
   alertThresholdPct?: number;
 }
 
+export interface CreateBudgetInput {
+  name?: string;
+  period?: string;
+  startDate?: string;
+  endDate?: string;
+  items?: AddBudgetItemInput[];
+}
+
+export type BudgetWithItems = Prisma.BudgetGetPayload<{
+  include: { items: { include: { category: true } } };
+}>;
+
+export type CreateBudgetResult =
+  | { ok: true; budget: BudgetWithItems }
+  | { ok: false; code: 'invalid_category'; message: string };
+
+/**
+ * Crea un presupuesto y sus partidas preservando el contrato interno.
+ * Todas las categorías se validan antes de la única escritura: una referencia
+ * inexistente o no disponible para el usuario aborta el lote completo.
+ */
+export async function createBudgetForUser(
+  userId: string,
+  input: CreateBudgetInput
+): Promise<CreateBudgetResult> {
+  const items = input.items;
+
+  if (items && items.length > 0) {
+    const categoryIds = items.map((item) => item.categoryId);
+    if (categoryIds.some((id) => typeof id !== 'string' || id.length === 0)) {
+      return {
+        ok: false,
+        code: 'invalid_category',
+        message: 'Category not found or not available for this user',
+      };
+    }
+
+    const categories = await listAvailableCategoriesForUser({ ids: categoryIds, userId });
+    const availableCategoryIds = new Set(categories.map((category) => category.id));
+    if (categoryIds.some((id) => !availableCategoryIds.has(id))) {
+      return {
+        ok: false,
+        code: 'invalid_category',
+        message: 'Category not found or not available for this user',
+      };
+    }
+  }
+
+  const now = new Date();
+  const start = input.startDate
+    ? new Date(input.startDate)
+    : new Date(now.getFullYear(), now.getMonth(), 1);
+  const end = input.endDate
+    ? new Date(input.endDate)
+    : new Date(now.getFullYear(), now.getMonth() + 1, 0);
+
+  // El nombre automático conserva el idioma preferido del usuario.
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { preferredLang: true },
+  });
+  const monthLocale = user?.preferredLang === 'en' ? 'en-US' : 'es-DO';
+
+  const budget = await db.budget.create({
+    data: {
+      userId,
+      name:
+        input.name ||
+        `${now.toLocaleString(monthLocale, { month: 'long' })} ${now.getFullYear()}`,
+      period: input.period || 'monthly',
+      startDate: start,
+      endDate: end,
+      items: items
+        ? {
+            create: items.map((item) => ({
+              categoryId: item.categoryId,
+              plannedAmount: Number(item.plannedAmount),
+              alertThresholdPct: item.alertThresholdPct || 80,
+            })),
+          }
+        : undefined,
+    },
+    include: { items: { include: { category: true } } },
+  });
+
+  return { ok: true, budget };
+}
+
 export async function addBudgetItemForUser(
   userId: string,
   budgetId: string,
@@ -73,12 +166,10 @@ export async function addBudgetItemForUser(
     };
   }
 
-  // 2. Category — must exist and be either the user's own or a system one.
-  const category = await db.category.findFirst({
-    where: {
-      id: item.categoryId,
-      OR: [{ userId: userId }, { isSystem: true }],
-    },
+  // 2. Category — own or GLOBAL system (`userId: null` AND `isSystem: true`).
+  const category = await findAvailableCategoryForUser({
+    id: item.categoryId,
+    userId,
   });
   if (!category) {
     return {
@@ -139,14 +230,23 @@ export async function addBudgetItemForUser(
 
 /**
  * Lista los presupuestos del usuario (con sus partidas y categorías).
- * Misma forma que devolvía `GET /api/budgets` antes de la Fase 1.
+ * Una partida histórica cuya categoría ya no esté disponible se excluye: sus
+ * metadatos nunca se proyectan y las partidas propias/globales conservan la
+ * misma forma que devolvía `GET /api/budgets` antes de la Fase 1.
  */
 export async function listBudgetsForUser(userId: string) {
-  return db.budget.findMany({
+  const budgets = await db.budget.findMany({
     where: { userId },
     include: { items: { include: { category: true } } },
     orderBy: { createdAt: 'desc' },
   });
+
+  return budgets.map((budget) => ({
+    ...budget,
+    items: budget.items.filter((item) =>
+      isCategoryAvailableToUser(item.category, userId)
+    ),
+  }));
 }
 
 /** Opciones de la actualización de una partida. */

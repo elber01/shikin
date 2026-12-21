@@ -106,6 +106,37 @@ build) es la barrera de calidad mínima.
   `src/lib/finzen/domain.ts` (`currency.ts` los re-exporta) ⇒ **prohibido**
   copiar `isCurrencyCode` / `isTransactionType` a otro fichero.
 
+### Hardening cross-tenant y BD (Incremento B — implementado y revisado 16-dic-2026; spec: `docs/specs/security-hardening.md`)
+- **Propiedad de referencias:** toda escritura valida sus referencias **antes**
+  de escribir — una cuenta real referenciada debe ser del `userId`; una
+  categoría, propia o **global de sistema** (`userId: null` **Y**
+  `isSystem: true`; una `isSystem: true` privada de otro usuario **no**
+  autoriza). **Cero escrituras** en todo camino de error; un lote inválido
+  (items de `POST /api/budgets`) no deja escritura parcial →
+  `422 invalid_category`.
+- **Proyecciones con scope:** toda lectura de `Account`/`Category` usada para
+  proyectar una respuesta lleva `userId` en el `where`.
+- **`ensureDb()` en toda ruta que toque Prisma** (infraestructura del
+  adaptador, nunca del servicio). El health check de la BD solo marca la
+  instancia «inicializada» si la verificación **pasó**. En producción
+  `ensureDb` **no** autocrea usuario ni demo key (la autocreación se retira
+  sin revocar las keys existentes).
+- **Borrados compuestos atómicos:** `DELETE /api/me` corre en **una**
+  transacción de Prisma vía servicio; `200 { success: true }` **solo tras el
+  commit**; cualquier fallo ⇒ `500` y **cero cambios**.
+- **Restore:** una transacción del respaldo que referencie cuenta/categoría
+  ajena se **omite** (shape `{ restoredAccounts, restoredTransactions }`,
+  conteo e idempotencia intactos).
+- **Legacy:** `POST /api/agent/transactions` responde `400 invalid_transaction`
+  (código ya existente; headers de deprecación intactos) si la cuenta o la
+  categoría referida es inválida o de otro usuario.
+- **Dependencias:** actualización **selectiva** guiada por
+  `docs/dependency-audit-2026-12-14.md` — nunca big bang y nunca
+  `bun audit fix` como política; cada bump pasa por `bun run verify`. Los
+  avisos no abordables quedan **visibles** en la matriz con su superficie
+  (hoy: `deepmerge-ts` y el ReDoS de `effect`, bajo el pin exacto de
+  `@prisma/config`).
+
 ## 5. Convenciones de código
 
 ### UI/UX — estrictas
@@ -133,6 +164,24 @@ build) es la barrera de calidad mínima.
   apila bajo su breakpoint según el techo de fuente — `3-col desde md` si el
   techo es `text-xl`, `desde lg` si es `text-2xl`; `*:min-w-0` en el grid;
   montos con `break-words` (el dinero se envuelve, jamás ellipsis).
+
+### Design system, i18n y estados honestos (Incremento A — implementado y revisado 18-dic-2026; spec `docs/specs/design-system-i18n.md`)
+- **Estado vacío ≠ error:** `hasLoaded` solo marca una carga completa exitosa.
+  Fallo inicial ⇒ mensaje i18n + reintento, nunca empty state financiero; fallo
+  de refresco ⇒ conserva datos previos y muestra aviso `role="alert"`.
+- **Preferencias persistentes:** idioma/moneda se escriben con
+  `updatePreferences`; el cambio local se confirma tras éxito o se revierte.
+  Ajustes, sidebar y móvil comparten el mismo camino; el tema sigue en
+  `next-themes` sin duplicar fuente.
+- **Formularios:** un gasto exige categoría; una tarjeta `credit_card` con
+  balance 0 sigue siendo seleccionable. Labels conectados por `htmlFor`/`id` o
+  `aria-labelledby`; `<html lang>` sigue al locale; cierre de overlays
+  localizado sin romper foco/Radix; selectores de estado con `aria-pressed`.
+- **Targets:** controles interactivos señalados ≥44 px (`h-11 min-h-11`), no
+  badges. Sin rediseño, colores crudos, datos falsos ni acciones mock activas.
+- **Hooks 7:** nada de `setState` directo en efectos para hidratación; usar el
+  idiom `useSyncExternalStore` ya presente o alternativa compatible, sin apagar
+  reglas globalmente.
 
 ### Deep-links, command palette y navegación por teclado (10-U2)
 - **Fuente de verdad de las vistas:** `src/lib/finzen/views.ts` → `VIEW_KEYS` +
@@ -387,6 +436,44 @@ build) es la barrera de calidad mínima.
   servidor) y script local `scripts/mcp-*.js` (transporte `stdio`; la
   credencial se lee de la **entorno**, nunca de un argumento de CLI).
 
+### Piloto Telegram (convención 17 — Incremento C ✅ 20-dic-2026; spec `docs/specs/telegram-agent.md`)
+
+- **Canal cerrado:** solo Telegram DM con **allowlist** del dueño (sin
+  WhatsApp); vínculo por código de un solo uso — **solo hash** SHA-256, TTL
+  10 min, revocable; **solo texto** ≤ 500 chars, **una operación por
+  mensaje**, monedas DOP/USD; prohibidos fotos/audio, transferencias,
+  borrados, ediciones, cuentas y consultas.
+- **Runtime LLM:** endpoint **OpenAI-compatible por server env**
+  (`LLM_BASE_URL`/`LLM_MODEL`/`LLM_API_KEY`), `fetch` + `zod`, **cero
+  dependencias nuevas**; máx. 3 rondas / 12 s; solo tools **read-only**
+  (`list_accounts`, `list_categories`, `propose_transaction_draft`); tool
+  desconocida o de escritura prohibida; el **prompt se trata como datos**;
+  `unknown` sin reintento ciego; **sin confidence inventada**.
+- **Borrador ≠ escritura:** el preview no crea `Transaction` ni `Category`;
+  la validación del `DraftProposal` es **determinista**. La confirmación es
+  **atómica** (reclamo condicional del draft, referencias resueltas con el
+  client tx, única `Transaction` real ↔ `x_<categoryId>`, marcado final;
+  **rollback completo** si falla) con **dedup** por `update_id`/`callbackId`:
+  concurrentes no duplican.
+- **Executor compartido:** las extensiones de
+  `recordExpenseForUser`/`recordIncomeForUser`/`recordTransactionForUser` son
+  **aditivas** (`client`/`metadata`/`resolved`) con defaults **byte-idénticos**
+  para v1 (`api_v1`); Telegram escribe `tags`/`importSource` = `telegram`.
+  **Nunca se tocan** `src/app/api/v1/**`, `src/app/api/agent/**`,
+  `src/lib/mcp/**` ni la auth v1.
+- **Webhook endurecido:** secreto con `timingSafeEqual`, body ≤ 16 KiB, cubeto
+  **`telegram:<sha256>`** 30/min con `failMode: 'strict'` fijo y kill switch
+  (`enabled false` ⇒ `200 ignored`). Errores **snake_case** según la spec §4;
+  **sin metadata sensible** en respuestas ni logs (chatId solo como hash en el
+  cubeto).
+- **Migración:** script `scripts/migrate-telegram-agent.ts` con dry-run/apply/
+  verify/rollback + `--allow-production`; **aún no ejecutado contra Turso**.
+  La implementación usó `bun run db:generate` y **SQLite temporal** para tests
+  (jamás `db/custom.db` ni Turso).
+- **UI:** `TelegramManager` en Ajustes con los 6 estados honestos de la spec
+  (convención 16), código visible **una sola vez**, revocación con
+  confirmación, i18n es/en y targets/a11y de §5.
+
 ### React Compiler (importante)
 El ESLint usa React Compiler. Los `useMemo` cuyas dependencias derivan de
 `new Date()` (impuro) no se pueden preservar y generan el error
@@ -423,6 +510,17 @@ El ESLint usa React Compiler. Los `useMemo` cuyas dependencias derivan de
   producción (excepción controlada solo durante `phase-production-build`).
 - `.env` es gitignored y **el sandbox lo puede perder en reinicios** — si
   desaparece, regenerarlo localmente; los secretos reales viven en Vercel.
+- **Propiedad de referencias (Incremento B, aprobado 14-dic-2026):** ninguna
+  escritura ni proyección acepta un id que apunte a una fila de otro usuario;
+  la categoría global es solo `userId: null` **Y** `isSystem: true`. Detalle y
+  estado de implementación: `docs/specs/security-hardening.md`.
+- **Salud de la BD sin mentiras:** el health check solo marca la instancia
+  inicializada si la verificación pasó; en producción `ensureDb` no autocrea
+  usuario ni demo key.
+- **Dependencias:** `bun audit --production` es la verificación periódica; su
+  matriz viva es `docs/dependency-audit-2026-12-14.md`. Bump **selectivo** con
+  `bun run verify` por paso; los avisos no abordables se dejan visibles, nunca
+  se esconden.
 
 ## 6. Mapa del repo
 
@@ -463,6 +561,8 @@ src/lib/finzen/platform.ts  # detección de plataforma (badge ⌘K / Ctrl+K)
 src/lib/auth/               # authOptions, api-key, verificación v1 + auth del MCP (cubeto `mcp:`)
 src/lib/mcp/                # servidor MCP: contratos (zod), errores, registro de tools y servidor
 src/app/api/mcp/            # ruta POST /api/mcp — MCP stateless, runtime Node, cubeto `mcp:`
+src/lib/telegram/           # (C1) piloto Telegram: config/allowlist, cliente LLM, draft-contract, seguridad del webhook — spec: docs/specs/telegram-agent.md
+src/app/api/telegram/       # (C1) rutas del piloto: connection, link-code (sesión interna) + webhook (secreto timingSafeEqual)
 src/store/finzen-store.ts   # estado global (Zustand) — ver §4
 src/components/finzen/view-registry.tsx   # iconos + claves i18n de cada vista
 src/components/finzen/view-route-sync.tsx  # URL (?view=) ↔ store
@@ -509,3 +609,21 @@ docs/specs/                 # specs por feature (Fase 2) — plantilla en _templ
 - ❌ Cerrar una tarea sin que pasen `lint` + `typecheck` + `test` + `build`.
 - ❌ Tests que apunten a la BD de dev (`db/custom.db`) o a Turso — la BD de test
   es un SQLite temporal que se borra al terminar.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

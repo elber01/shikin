@@ -121,6 +121,58 @@ CREATE TABLE "RateLimitBucket" (
     "updatedAtMs" BIGINT NOT NULL
 );
 
+-- CreateTable
+CREATE TABLE "TelegramConnection" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "chatId" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'connected',
+    "linkedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "revokedAt" DATETIME,
+    CONSTRAINT "TelegramConnection_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "TelegramLinkCode" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "codeHash" TEXT NOT NULL,
+    "expiresAt" DATETIME NOT NULL,
+    "usedAt" DATETIME,
+    "revokedAt" DATETIME,
+    CONSTRAINT "TelegramLinkCode_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "TelegramUpdate" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "connectionId" TEXT NOT NULL,
+    "telegramUpdateId" BIGINT NOT NULL,
+    "kind" TEXT NOT NULL,
+    "callbackId" TEXT,
+    "body" TEXT NOT NULL,
+    "status" TEXT NOT NULL,
+    "ignoreReason" TEXT,
+    "receivedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "TelegramUpdate_connectionId_fkey" FOREIGN KEY ("connectionId") REFERENCES "TelegramConnection" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "TelegramDraft" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "connectionId" TEXT NOT NULL,
+    "updateId" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'pending',
+    "payload" TEXT NOT NULL,
+    "confirmBy" DATETIME NOT NULL,
+    "confirmedAt" DATETIME,
+    "transactionId" TEXT,
+    CONSTRAINT "TelegramDraft_connectionId_fkey" FOREIGN KEY ("connectionId") REFERENCES "TelegramConnection" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "TelegramDraft_updateId_fkey" FOREIGN KEY ("updateId") REFERENCES "TelegramUpdate" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "TelegramDraft_transactionId_fkey" FOREIGN KEY ("transactionId") REFERENCES "Transaction" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
 
@@ -150,4 +202,40 @@ CREATE INDEX "ApiKey_userId_idx" ON "ApiKey"("userId");
 
 -- CreateIndex
 CREATE INDEX "RateLimitBucket_expiresAtMs_idx" ON "RateLimitBucket"("expiresAtMs");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TelegramConnection_chatId_key" ON "TelegramConnection"("chatId");
+
+-- CreateIndex
+CREATE INDEX "TelegramConnection_userId_status_idx" ON "TelegramConnection"("userId", "status");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TelegramLinkCode_codeHash_key" ON "TelegramLinkCode"("codeHash");
+
+-- CreateIndex
+CREATE INDEX "TelegramLinkCode_userId_idx" ON "TelegramLinkCode"("userId");
+
+-- CreateIndex
+CREATE INDEX "TelegramLinkCode_expiresAt_idx" ON "TelegramLinkCode"("expiresAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TelegramUpdate_telegramUpdateId_key" ON "TelegramUpdate"("telegramUpdateId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TelegramUpdate_callbackId_key" ON "TelegramUpdate"("callbackId");
+
+-- CreateIndex
+CREATE INDEX "TelegramUpdate_connectionId_idx" ON "TelegramUpdate"("connectionId");
+
+-- CreateIndex
+CREATE INDEX "TelegramUpdate_receivedAt_idx" ON "TelegramUpdate"("receivedAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "TelegramDraft_transactionId_key" ON "TelegramDraft"("transactionId");
+
+-- CreateIndex
+CREATE INDEX "TelegramDraft_userId_status_idx" ON "TelegramDraft"("userId", "status");
+
+-- CreateIndex
+CREATE INDEX "TelegramDraft_confirmBy_idx" ON "TelegramDraft"("confirmBy");
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,6 +33,9 @@ export function BudgetsView() {
   const t = translations[locale];
   const { offerUndo } = useUndo();
   const navigate = useViewNavigation();
+  const categorySelectId = useId();
+  const plannedAmountInputId = useId();
+  const alertThresholdInputId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [categoryId, setCategoryId] = useState('');
@@ -256,9 +259,11 @@ export function BudgetsView() {
         onSubmit={handleSave}
       >
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">{t['budgets.category']}</Label>
+          <Label htmlFor={categorySelectId} className="text-xs text-muted-foreground">
+            {t['budgets.category']}
+          </Label>
           <Select value={categoryId} onValueChange={setCategoryId} disabled={editingItemId !== null}>
-            <SelectTrigger className="h-11"><SelectValue placeholder="—" /></SelectTrigger>
+            <SelectTrigger id={categorySelectId} className="h-11"><SelectValue placeholder="—" /></SelectTrigger>
             <SelectContent>
               {(editingItemId ? categories.filter(c => c.direction === 'expense') : availableCategories).map(c => (
                 <SelectItem key={c.id} value={c.id}><span className="flex items-center gap-2"><span>{c.icon}</span>{localizedCategoryName(c, locale)}</span></SelectItem>
@@ -268,15 +273,19 @@ export function BudgetsView() {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['budgets.amount']}</Label>
+            <Label htmlFor={plannedAmountInputId} className="text-xs text-muted-foreground">
+              {t['budgets.amount']}
+            </Label>
             <div className="relative">
-              <Input type="text" inputMode="decimal" value={plannedAmount} onChange={e => setPlannedAmount(e.target.value.replace(/[^\d.,]/g, ''))} placeholder="0.00" className="h-11 font-mono text-right pr-12" required />
+              <Input id={plannedAmountInputId} type="text" inputMode="decimal" value={plannedAmount} onChange={e => setPlannedAmount(e.target.value.replace(/[^\d.,]/g, ''))} placeholder="0.00" className="h-11 font-mono text-right pr-12" required />
               <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-muted-foreground">{CURRENCIES[baseCurrency as CurrencyCode].symbol}</span>
             </div>
           </div>
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['budgets.alertPct']}</Label>
-            <Input type="number" min="1" max="100" value={alertThreshold} onChange={e => setAlertThreshold(e.target.value)} className="h-11 font-mono text-right" />
+            <Label htmlFor={alertThresholdInputId} className="text-xs text-muted-foreground">
+              {t['budgets.alertPct']}
+            </Label>
+            <Input id={alertThresholdInputId} type="number" min="1" max="100" value={alertThreshold} onChange={e => setAlertThreshold(e.target.value)} className="h-11 font-mono text-right" />
           </div>
         </div>
       </CrudDialog>

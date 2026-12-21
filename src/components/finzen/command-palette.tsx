@@ -180,6 +180,7 @@ export function CommandPalette() {
     <Dialog open={commandPaletteOpen} onOpenChange={handleOpenChange}>
       <DialogContent
         className="overflow-hidden p-0"
+        closeLabel={t['common.close']}
         data-command-palette=""
         onCloseAutoFocus={handleCloseAutoFocus}
       >
@@ -291,8 +292,13 @@ export function CommandPalette() {
                 value={t['palette.action.switchLanguage']}
                 keywords={['language', 'locale', 'es', 'en']}
                 onSelect={() => {
-                  useFinZenStore.getState().setLocale(otherLocale(locale));
-                  closePalette();
+                  void useFinZenStore
+                    .getState()
+                    .updatePreferences({ preferredLang: otherLocale(locale) })
+                    .then(closePalette)
+                    .catch(() => {
+                      toast.error(t['settings.preferencesSaveFailed']);
+                    });
                 }}
               >
                 <Languages />

@@ -42,6 +42,13 @@ vi.mock('next-auth', () => ({
   getServerSession: async () => ({ user: { id: USER_ID } }),
 }));
 
+// La BD sigue siendo la temporal real, pero la inicialización se sustituye por
+// un no-op: este suite valida DTOs, no el bootstrap (cubierto por db.test.ts).
+vi.mock('@/lib/db', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/db')>('@/lib/db');
+  return { ...actual, ensureDb: async () => {} };
+});
+
 const { GET: transactionsRoute } = await import('@/app/api/transactions/route');
 const { GET: accountsRoute } = await import('@/app/api/accounts/route');
 const { GET: categoriesRoute } = await import('@/app/api/categories/route');
@@ -170,7 +177,7 @@ describe('T-DMMF — `prisma/schema.prisma` ↔ cliente generado (regla R8)', ()
   const schemaModels = parseSchemaModels(schemaSrc);
   const dmmfModels = Prisma.dmmf.datamodel.models;
 
-  it('el schema tiene los 9 modelos esperados', () => {
+  it('el schema tiene los 13 modelos esperados (9 + 4 del piloto Telegram, C1)', () => {
     expect([...schemaModels.keys()].sort()).toEqual([
       'Account',
       'ApiKey',
@@ -179,6 +186,10 @@ describe('T-DMMF — `prisma/schema.prisma` ↔ cliente generado (regla R8)', ()
       'Category',
       'RateLimitBucket',
       'Session',
+      'TelegramConnection',
+      'TelegramDraft',
+      'TelegramLinkCode',
+      'TelegramUpdate',
       'Transaction',
       'User',
     ]);

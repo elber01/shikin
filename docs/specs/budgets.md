@@ -10,7 +10,7 @@
 - **Skills:** `budget_progress`, `add_budget_item`, `update_budget_item`, `delete_budget_item`
 - **Rutas:** `src/app/api/budgets/route.ts`, `src/app/api/budgets/[budgetId]/items/route.ts`, `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts`, `src/app/api/v1/budget-progress/route.ts`
 - **Servicio:** `src/lib/services/budgets-service.ts` (partidas), `src/lib/services/analytics-service.ts` (`getBudgetProgressForUser`), `src/lib/finzen/budget-period.ts` (periodo)
-- **Última actualización:** `2026-12-01`
+- **Última actualización:** `2026-12-14`
 
 ## 1. Objetivo
 
@@ -113,7 +113,7 @@ El DELETE **emite recibo de undo** (ver `docs/specs/undo.md`).
 |---|---|---|
 | `unauthorized` | 401 | sin sesión (rutas internas) |
 | `not_found` | 404 | el presupuesto no existe **o no es del usuario**; o la partida no pertenece al presupuesto |
-| `invalid_category` | 422 | la categoría no existe, no es del usuario y no es de sistema |
+| `invalid_category` | 422 | la categoría no existe, no es del usuario y no es de sistema. **[IMPLEMENTADO — Incremento B]** también en `POST /api/budgets`: un lote con **cualquier** item cuya categoría sea inválida o ajena responde `422 invalid_category` y no escribe **nada** (ni presupuesto ni items) — `docs/specs/security-hardening.md` |
 | `invalid_amount` | 422 | `plannedAmount` no es finito o es `< 0` |
 | `invalid_month` | 400 | `month` con formato distinto de `YYYY-MM` (ruta v1) |
 | `missing_api_key` / `invalid_api_key` | 401 | auth v1 |
@@ -170,6 +170,8 @@ El DELETE **emite recibo de undo** (ver `docs/specs/undo.md`).
 
 | Límite | Dónde | Consecuencia |
 |---|---|---|
+| **`POST /api/budgets` crea items sin validar** | ruta interna (handler inline) | los `items[].categoryId` se escriben tal cual (**sin** comprobar existencia ni propiedad). **Corregido en el Incremento B** (no en esta spec): validar todo el lote antes de escribir → `422 invalid_category` y 0 escrituras — `docs/specs/security-hardening.md` |
+| **`isSystem: true` ajena pasa la validación de partida** | `addBudgetItemForUser()` | la comprobación es `OR: [{ userId }, { isSystem: true }]` ⇒ una categoría **privada de otro usuario** con `isSystem: true` se acepta. **Corregido en el Incremento B**: la global es solo `userId: null` **Y** `isSystem: true` — `docs/specs/security-hardening.md` |
 | `planned` **sin moneda** | `getBudgetProgressForUser()` | `BudgetItem` no tiene columna de moneda ⇒ `planned` se devuelve tal cual y `spent` sí se convierte a `baseCurrency` ⇒ son magnitudes heterogéneas |
 | `plannedAmount` **sin moneda** en la UI | `BudgetsView` | el número planificado se muestra sin símbolo de moneda mientras el gastado sí se convierte |
 | Un solo presupuesto activo | `findFirst` sin `orderBy` | con varios presupuestos, la analítica siempre usa el primero; el modelo no tiene el flag "activo" |
@@ -225,3 +227,5 @@ internas), `alerts` (la regla 1 usa el mismo periodo).
 - `docs/specs/undo.md` — el recibo que emite el DELETE de una partida.
 - `docs/specs/accounts-categories.md` — la integridad al borrar categorías.
 - `docs/specs/client-data-model.md` — los DTOs de `Budget` y `BudgetItem`.
+- `docs/specs/security-hardening.md` — la validación del lote de
+  `POST /api/budgets` y la categoría global estricta (Incremento B, aprobado).

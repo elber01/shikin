@@ -251,6 +251,68 @@ describe('alerts-service — carga de datos + motor puro', () => {
     expect(sysAlert!.data.categoryName).toBe('Utilities');
   });
 
+  it('una categoría userId:null no global nunca filtra su nombre a una alerta', async () => {
+    const orphan = await db.category.create({
+      data: {
+        id: 'cat-al-orphan-unavailable',
+        userId: null,
+        name: 'Secret orphan category',
+        nameEs: 'Categoría huérfana secreta',
+        direction: 'expense',
+        isSystem: false,
+      },
+    });
+    const budget = await db.budget.create({
+      data: {
+        id: 'budget-al-orphan-unavailable',
+        userId: USER_F,
+        name: 'Presupuesto histórico no disponible',
+        period: 'monthly',
+        startDate: new Date(2026, 10, 1, 12, 0, 0),
+        endDate: new Date(2026, 10, 30, 12, 0, 0),
+        items: {
+          create: {
+            id: 'item-al-orphan-unavailable',
+            categoryId: orphan.id,
+            plannedAmount: 100,
+            alertThresholdPct: 80,
+          },
+        },
+      },
+    });
+    const transaction = await db.transaction.create({
+      data: {
+        id: 'tx-al-orphan-unavailable',
+        userId: USER_F,
+        type: 'expense',
+        amount: 120,
+        currency: 'USD',
+        fromAccountId: 'acc-al-f',
+        toAccountId: `x_${orphan.id}`,
+        categoryId: orphan.id,
+        description: 'Gasto histórico',
+        occurredOn: new Date(2026, 10, 8, 12, 0, 0),
+      },
+    });
+
+    try {
+      const result = await getAlertsForUser(USER_F, { referenceDate: REFERENCE_DATE });
+      const alert = result.alerts.find((row) => row.id === 'budget_over_item-al-orphan-unavailable');
+
+      expect(alert).toBeDefined();
+      expect(JSON.stringify(result.alerts)).not.toContain('Secret orphan category');
+      expect(JSON.stringify(result.alerts)).not.toContain('Categoría huérfana secreta');
+      expect(alert?.data.kind).toBe('budget_threshold');
+      if (alert?.data.kind !== 'budget_threshold') throw new Error('kind inesperado');
+      expect(alert.data.categoryName).toBe('Unknown');
+      expect(alert.data.categoryLabel).toBe('—');
+    } finally {
+      await db.transaction.delete({ where: { id: transaction.id } });
+      await db.budget.delete({ where: { id: budget.id } });
+      await db.category.delete({ where: { id: orphan.id } });
+    }
+  });
+
   it('`budgetScope` es un PARÁMETRO: `budget_period` usa el periodo del presupuesto', async () => {
     // El presupuesto abarca octubre–noviembre:
     // - `reference_month` (noviembre) → 120 gastados,

@@ -82,7 +82,7 @@ export function ShortcutsDialog() {
 
   return (
     <Dialog open={shortcutsDialogOpen} onOpenChange={setShortcutsDialogOpen}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent closeLabel={t['common.close']} className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t['shortcuts.title']}</DialogTitle>
           <DialogDescription>{t['shortcuts.description']}</DialogDescription>

@@ -213,7 +213,8 @@ export function ReportsView() {
                 key={r}
                 type="button"
                 onClick={() => setRange(r)}
-                className={`px-3 h-9 text-xs font-medium transition-colors ${
+                aria-pressed={range === r}
+                className={`px-3 h-11 min-h-11 text-xs font-medium transition-colors ${
                   range === r ? 'bg-primary text-primary-foreground' : 'hover:bg-surface-2'
                 }`}
               >
@@ -229,10 +230,10 @@ export function ReportsView() {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => exportRange('csv')}>
+              <DropdownMenuItem className="h-11 min-h-11" onClick={() => exportRange('csv')}>
                 {t['common.exportCsv']}
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => exportRange('json')}>
+              <DropdownMenuItem className="h-11 min-h-11" onClick={() => exportRange('json')}>
                 {t['common.exportJson']}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -261,7 +262,7 @@ export function ReportsView() {
                   formatMoney(totals.income, baseCurrency as CurrencyCode, locale)
                 )
                 .replace('{period}', periodLabel)}
-              className="uppercase tracking-wide text-left hover:text-foreground transition-colors min-h-11 py-1"
+              className="uppercase tracking-wide text-left hover:text-foreground transition-colors h-11 min-h-11 py-1"
             >
               {t['reports.totalIncome']}
             </button>
@@ -289,7 +290,7 @@ export function ReportsView() {
                   formatMoney(totals.expenses, baseCurrency as CurrencyCode, locale)
                 )
                 .replace('{period}', periodLabel)}
-              className="uppercase tracking-wide text-left hover:text-foreground transition-colors min-h-11 py-1"
+              className="uppercase tracking-wide text-left hover:text-foreground transition-colors h-11 min-h-11 py-1"
             >
               {t['reports.totalExpenses']}
             </button>
@@ -396,7 +397,7 @@ export function ReportsView() {
                       formatMoney(cat.amount, baseCurrency as CurrencyCode, locale)
                     )
                     .replace('{period}', periodLabel)}
-                  className="flex items-center gap-2 text-left rounded-md px-1 py-2 hover:bg-surface-2 transition-colors min-h-11 min-w-0"
+                  className="flex items-center gap-2 text-left rounded-md px-1 py-2 hover:bg-surface-2 transition-colors h-11 min-h-11 min-w-0"
                 >
                   <span className="text-xs font-bold text-muted-foreground w-4">{i + 1}.</span>
                   <span>{cat.icon}</span>

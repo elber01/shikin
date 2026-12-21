@@ -7646,3 +7646,118 @@ Contra `https://shikin-elber01s-projects.vercel.app` — **12 comprobaciones, 0 
 2. **Doble cubeto por key — SE MANTIENE** (60/min REST `key:<sha256>` + 60/min MCP `mcp:<sha256>` ⇒ 120/min totales): el agente MCP no puede agotar la cuota de las apps REST del mismo usuario (ni al revés). Es lo que dice la spec §2.5 ⇒ **sin cambios de spec ni de código**.
 3. **Borrado físico vía MCP — SE ACEPTA**: una key con `write` puede borrar físicamente transacciones y cuentas **sin** el recibo HMAC de undo que protege la UI (coherente con el borrado físico de la API v1; `undo`/`restore` quedan fuera de superficie por diseño, decisión D6).
 
+---
+
+## PHASE 12-B — Hardening de seguridad, integridad y dependencias
+
+**Task ID:** 12-B (secuencia aprobada B→A→C)
+**Agent:** Coordinador + Planificador + Implementador + Revisor
+**Date:** 14-16-dic-2026
+**Status:** ✅ Completado y revisado (APRUEBA) — sin commit/push ni operaciones en producción
+
+### Problema
+
+La auditoría general encontró referencias cross-tenant en escrituras/proyecciones, `ensureDb` ausente en rutas internas, health check que marcaba salud tras fallar, `DELETE /api/me` no atómico y 72 avisos de dependencias. Edwin aprobó cerrar esos bloqueantes antes de UI/UX (A) y del agente Telegram (C), preservando v1/MCP/schema.
+
+### Spec primero
+
+`docs/specs/security-hardening.md` + `docs/dependency-audit-2026-12-14.md`; actualización previa de `SDD.md`, `AGENTS.md`, `skills.md` y specs de servicios, doble entrada, presupuestos, legacy, cuentas/categorías y modelo cliente. Ninguna capacidad MCP nueva; `agents/orchestrator.md` intacto.
+
+### Entrega
+
+- **B1 — Dependencias:** Next 16.5.1 · next-auth 4.24.15 · sharp 0.35.6 · zod 4.6.7 · Prisma 6.19.3 y transitivos selectivos. `bun audit --production`: **72 → 2 high** (`deepmerge-ts` y ReDoS de `effect`, pin de `@prisma/config`; Prisma 7/upstream posterior). `package.json` solo `sharp ^0.35.5`; `next-env.d.ts` autogenerado; `settings-view.tsx` adaptación neutra a react-hooks 7.
+- **B2 — BD y baja de usuario:** `getSessionUserId()` en 15 rutas internas; init memoizada con reset tras error; health check honesto; sin autocreación de usuario/demo key en producción. `user-service.ts` ejecuta `DELETE /api/me` en una transacción; trigger temporal demostró rollback completo.
+- **B3 — Ownership:** `reference-ownership.ts` para cuentas propias y categorías propias/globales estrictas (`userId:null AND isSystem:true`) en POST/PATCH internos, legacy, restore y presupuestos. Rechazos con 0 escrituras. Proyecciones defensivas: cuenta/categoría `null`, fallback `Sin categoría` o exclusión de partidas históricas; datos sanos y contratos válidos intactos.
+- **B4 — Auditoría histórica:** `scripts/audit-cross-tenant-references.ts` solo lectura, transacción `read`, gate `--allow-production`, conteos sin PII; clasificador puro con tests A/B. No ejecutado contra Turso.
+- **Cierre documental:** spec `vigente`, SDD/AGENTS/skills sincronizados, `MEMORY.md` actualizado y deuda residual explícita.
+
+### Revisión y correcciones
+
+1ª revisión: **RECHAZA** por (1) strings vacíos aceptados en PATCH/restore y (2) metadatos de `Category` ajenos en presupuestos/analítica. Se añadieron regresiones A/B, validación de `''`, exclusión/fallbacks contractuales y defensa equivalente en alertas. Legacy conserva su resolución histórica: destino vacío → `x_<categoryId>`, nunca `''` persistido. 2ª revisión: **APRUEBA**, sin regresiones ni fugas equivalentes.
+
+### Verificación
+
+`bun run verify` → **exit 0** (lint + typecheck + **531 tests / 42 ficheros** + build Next 16.5.1 + standalone). `bun audit --production` → **2 high residuales documentados**. Diff vacío en `src/app/api/v1/**`, `src/lib/mcp/**`, `prisma/schema.prisma` y `src/components/ui/**`; `any` residual 11 → **6**, sin nuevos. `git diff --check` limpio. Tests únicamente con SQLite temporal/mocks; **Turso, `db/custom.db` y producción intactos**.
+
+### Deuda y siguiente fase
+
+Quedan 2 advisories transitivos, auditoría histórica autorizada pendiente, warnings de `global-error.tsx`/filesystem tracing y elementos fuera de B (auth/cuotas, 4 GET sin `read`, revocación JWT, saldos/FX, v1 congelado, importación, CI/E2E navegador). Siguiente incremento aprobado: **A — UI/UX**; después **C — agente Telegram**.
+
+---
+
+## PHASE 12-A — UI/UX, i18n y estados honestos
+
+**Task ID:** 12-A (secuencia B→A→C)
+**Agent:** Coordinador + Implementador + Revisor
+**Date:** 16-18-dic-2026
+**Status:** ✅ Completado y revisado (APRUEBA) — sin commit/push ni producción
+
+### Problema
+
+Idioma/moneda se perdían al recargar; una carga fallida podía parecer una cuenta vacía; Dashboard comparaba contra dos meses atrás; el gasto admitía falta de categoría y ocultaba tarjetas con balance 0. Había labels/grupos desconectados, `html lang` fijo, `Close` en inglés, targets táctiles pequeños y una acción de recibo aún no funcional.
+
+### Spec primero
+
+`docs/specs/design-system-i18n.md` + actualización de `client-data-model.md`, `SDD.md`, `AGENTS.md` y skills existentes. Sin rediseño, dependencias, schema ni cambios v1/MCP.
+
+### Entrega
+
+- **A1 — Store y preferencias:** `hasLoaded/loadError` con éxito vacío, fallo inicial, refresco sin pérdida de datos y reset coherente. AppShell diferencia spinner, error inicial con Reintentar y aviso de refresco con datos previos. Idioma/moneda persisten en Ajustes, sidebar y MobileTopBar; después se cerró también la paleta.
+- **A2 — Correctness:** `computePreviousMonthlyFlow` con casos noviembre/diciembre/enero; validación pura de transacciones con gasto+categoría obligatorios y 0 requests en error; tarjetas balance 0 visibles; selects apilados en móvil.
+- **A3a — A11y:** `useId`/`htmlFor` en hoja, cuentas, presupuestos y OCR; `CurrencySelect` con id/ARIA; `DocumentLocale`; `aria-pressed` en tema/idioma/rango.
+- **A3b — Overlay y acabado:** `closeLabel` integrado en Dialog/Sheet/CommandDialog y todos los consumidores; targets 44 px; recibo realmente deshabilitado; footer desde `package.json.version`.
+
+### Revisión y correcciones
+
+1ª revisión: **RECHAZA** porque Tema/Idioma usaban `aria-pressed` sin asociación programática del grupo. Se añadieron `role="group"` + `aria-labelledby`. Los 2 avisos también se cerraron: idioma de la paleta ahora persiste y `CommandDialog` propaga `closeLabel`; los escaneos cubren `components/ui`. 2ª revisión: **APRUEBA**.
+
+### Verificación
+
+`bun run verify` → **exit 0** (lint + typecheck + **569 tests / 47 ficheros** + build + standalone). Tests Node/SSR/contratos para store, preferencias, mes anterior, formulario, labels/grupos, overlays y acabado. `git diff --check` limpio; v1/MCP/schema intactos; sin `any` nuevo ni colores crudos. **Pendiente declarado:** navegador, 360 px/tablet, dark/light, teclado/foco y lector de pantalla no ejecutados manualmente; no se afirma cobertura visual.
+
+### Siguiente fase
+
+**C — agente Telegram**, con spec antes de código y reutilización de servicios existentes.
+
+---
+
+## PHASE 12-C — Piloto Telegram (agente de gastos)
+
+**Task ID:** 12-C (cierre de la secuencia B→A→C)
+**Agent:** Coordinador + Implementador + Revisor
+**Date:** 19-20-dic-2026
+**Status:** ✅ Completado y revisado (APRUEBA) — migración real y credenciales pendientes del dueño; sin commit/push ni producción
+
+### Problema
+
+Edwin quería registrar gastos/ingresos desde Telegram sin introducir cada entrada en la app. El plan aprobado exige un canal cerrado y seguro: DM personal, lenguaje natural, confirmación humana y protección contra duplicados, inyección de prompt y escrituras fuera del executor.
+
+### Spec primero
+
+`docs/specs/telegram-agent.md` + 3 skills en `skills.md` (`telegram_link_connection`, `telegram_transaction_draft`, `telegram_transaction_confirmation`, estado 🧪 piloto interno), convención 17 en `SDD.md`/`AGENTS.md`, placeholders en `.env.example`. C0 declaró explícitamente los paths futuros; el cierre retira esa marca.
+
+### Entrega
+
+- **C1 — Schema/migración:** 4 modelos aditivos (`TelegramConnection`, `TelegramLinkCode`, `TelegramDraft`, `TelegramUpdate`) → 13 modelos. `Transaction` solo ganó relación inversa. `scripts/migrate-telegram-agent.ts` con dry-run/apply/verify/rollback y gate `--allow-production`; **no ejecutado**. Borrado de usuario actualizado dentro de su transacción atómica.
+- **C2 — Executor compartido:** `recordExpenseForUser/recordIncomeForUser/recordTransactionForUser` aceptan `options` aditivas (`client`, `metadata`, `resolved`); defaults v1 `api_v1` byte-idénticos; Telegram usa `telegram`; referencias resueltas dentro del client tx.
+- **C3 — Base:** contratos Zod, límites (16 KiB/500 chars/3 rondas/12 s), seguridad (hash/allowlist/timing-safe/URL), clientes inyectables Bot API y OpenAI-compatible sin dependencias nuevas.
+- **C4 — Conexión:** link code 128 bits mostrado una vez y solo hash en BD, TTL 10 min, consumo atómico, allowlist, conflictos cross-user, revocación, identificador externo enmascarado; rutas GET/POST/DELETE.
+- **C5 — LLM y borradores:** dedup persistente de updates, loop LLM de solo lectura, validación determinista, preview sin `Transaction` ni `Category`; prompt como datos, sin confidence ni secretos.
+- **C6 — Confirmación:** transacción Prisma única: reclamo condicional → referencias con client tx → única Transaction → marcado final; rollback completo (incluida categoría nueva); dedup/concurrencia; timeout post-commit concilia con el mismo `transactionId`; `unknown` sin reintento ciego.
+- **C7 — Webhook:** secreto, kill switch, límites, rate limit `telegram:<sha256>` 30/min strict, allowlist antes del cubeto, mensajes del bot saneados, retención/purga; E2E simulado local.
+- **C8 — UI:** `TelegramManager` en Ajustes con estados honestos, código visible una vez, revocación con confirmación, i18n es/en y a11y/targets.
+
+### Revisión
+
+Revisor: **APRUEBA**, 0 bloqueantes. Avisos no bloqueantes: el estado "no configurado" es inalcanzable para usuario nunca vinculado (riesgo bajo, fix futuro con extensión aditiva de spec), atribución del bump `sharp` (B1), cambio de `ui/*` `closeLabel` (autorizado por spec A) y purga muestreada eventualmente consistente. Limitación manual declarada: no se ejecutó bot real, doble tap en dispositivo, dark/light ni lector de pantalla.
+
+### Verificación
+
+`bun run verify` → **exit 0** (lint + typecheck + **967 tests / 63 ficheros** + build + standalone). `bun scripts/e2e-telegram.js` → **25/25** con servidor local, SQLite temporal fuera del repo y mocks loopback de Telegram/LLM; incluye preview sin escritura, confirmación/dedup/cancel, fallos LLM/bot, 429 y purga. `db/custom.db` intacto. `git diff` vacío en v1, legacy, MCP, auth v1 y orchestrator. Cero dependencias nuevas.
+
+### Pendiente de Edwin
+
+1. Aprobar y ejecutar la migración en Turso con backup/manifiesto.
+2. Configurar bot y credenciales desechables (`TELEGRAM_*`, `LLM_*`) y registrar webhook.
+3. Ejecutar verificación manual §8 de la spec antes de activar `TELEGRAM_AGENT_ENABLED=1` en producción.
+

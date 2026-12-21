@@ -8,7 +8,7 @@
  * `noImplicitAny: false`), así que el techo lo verifica un **test**: un `any`
  * nuevo rompe el build.
  *
- * ▸ El techo es el **recuento EXACTO** actual (11) y el de la capa API es 0:
+ * ▸ El techo es el **recuento EXACTO** actual (5) y el de la capa API es 0:
  *   por eso `+1` `any` en `src/**` ⇒ **rojo**, y `+1` `any` en
  *   `src/app/api/**` ⇒ **rojo** (techo 0). Las aserciones de *lock* de más
  *   abajo impiden que el techo vuelva a desviarse del realidad (que es como
@@ -26,11 +26,13 @@ import { REPO_ROOT } from './lib/docs';
 /**
  * Techo global de `any` en `src/**` (AGENTS.md §5: "sin `as any`").
  *
- * Es el **recuento real** (11): `src/lib/db.ts` ×6 (fichero protegido),
- * `src/lib/finzen/v1-helpers.ts` ×4, `src/lib/finzen/ocr.ts` ×1.
+ * Es el **recuento real** (5): `src/lib/db.ts` ×1,
+ * `src/lib/finzen/v1-helpers.ts` ×3, `src/lib/finzen/ocr.ts` ×1.
+ * (C2 bajó v1-helpers de ×4 a ×3: el matcher read-only `matchCategoryByName`
+ * tipó el `$queryRaw` de categorías con un genérico en vez de `: any`.)
  * Bajar la deuda obliga a **bajar este número** en el mismo cambio.
  */
-const ANY_CEILING = 11;
+const ANY_CEILING = 5;
 
 /**
  * Techo de `any` en la **capa API** (`src/app/api/**`). Se aprieta a medida
@@ -128,7 +130,7 @@ describe('R7 — presupuesto de `any` en src/**', () => {
       expect(scanned).toHaveLength(3);
       expect(scanned.every((hit) => hit.file === 'src/lib/nuevo/modulo.ts')).toBe(true);
 
-      // Con el techo real (11), 3 `any` de golpe ⇒ el global se pasa y el
+      // Con el techo real (5), 3 `any` de golpe ⇒ el global se pasa y el
       // test de la regla se pone en rojo.
       expect(scanned.length + hits.length).toBeGreaterThan(ANY_CEILING);
     } finally {

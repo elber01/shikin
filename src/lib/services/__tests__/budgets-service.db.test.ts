@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db } from '@/lib/db';
 import {
   addBudgetItemForUser,
+  createBudgetForUser,
   deleteBudgetItemForUser,
   listBudgetsForUser,
   updateBudgetItemForUser,
@@ -29,10 +30,12 @@ const BUDGET_A = 'budget-a';
 const ITEM_A = 'item-a';
 const BUDGET_B = 'budget-b';
 const ITEM_B = 'item-b';
+const ITEM_B_GLOBAL = 'item-b-global';
 
 const CATEGORY_A = 'cat-budget-a';
 const CATEGORY_SYSTEM = 'cat-budget-system';
 const CATEGORY_FOREIGN = 'cat-budget-foreign';
+const CATEGORY_FOREIGN_SYSTEM = 'cat-budget-foreign-system';
 
 describe('budgets-service — listado y actualización de partidas', () => {
   /**
@@ -82,6 +85,17 @@ describe('budgets-service — listado y actualización de partidas', () => {
       },
     });
 
+    await db.category.create({
+      data: {
+        id: CATEGORY_FOREIGN_SYSTEM,
+        userId: USER_B,
+        name: 'Foreign private system category',
+        nameEs: 'Categoría de sistema privada ajena',
+        direction: 'expense',
+        isSystem: true,
+      },
+    });
+
     await db.budget.create({
       data: {
         id: BUDGET_A,
@@ -110,12 +124,22 @@ describe('budgets-service — listado y actualización de partidas', () => {
         startDate: new Date(2026, 10, 1, 12, 0, 0),
         endDate: new Date(2026, 10, 30, 12, 0, 0),
         items: {
-          create: {
-            id: ITEM_B,
-            categoryId: CATEGORY_A,
-            plannedAmount: 100,
-            alertThresholdPct: 50,
-          },
+          create: [
+            {
+              // Fixture histórico citado en revisión: presupuesto de B que
+              // referencia una categoría PRIVADA de A.
+              id: ITEM_B,
+              categoryId: CATEGORY_A,
+              plannedAmount: 100,
+              alertThresholdPct: 50,
+            },
+            {
+              id: ITEM_B_GLOBAL,
+              categoryId: CATEGORY_SYSTEM,
+              plannedAmount: 200,
+              alertThresholdPct: 80,
+            },
+          ],
         },
       },
     });
@@ -140,6 +164,28 @@ describe('budgets-service — listado y actualización de partidas', () => {
     expect(mine[0].items.map((i) => i.id)).toEqual([ITEM_A]);
   });
 
+  it('excluye la partida histórica B → categoría privada de A y conserva la global', async () => {
+    const result = await listBudgetsForUser(USER_B);
+    const budget = result.find((row) => row.id === BUDGET_B);
+
+    expect(budget).toBeDefined();
+    expect(budget?.items.map((item) => item.id)).toEqual([ITEM_B_GLOBAL]);
+    expect(budget?.items[0]?.category).toMatchObject({
+      id: CATEGORY_SYSTEM,
+      userId: null,
+      isSystem: true,
+      name: 'System category',
+    });
+    expect(JSON.stringify(result)).not.toContain('Food');
+    expect(JSON.stringify(result)).not.toContain('Comida');
+
+    // Control A/B: la fila histórica sigue en BD; solo se excluye de la salida.
+    expect(await db.budgetItem.findUnique({ where: { id: ITEM_B } })).toMatchObject({
+      budgetId: BUDGET_B,
+      categoryId: CATEGORY_A,
+    });
+  });
+
   it('un usuario sin presupuestos recibe una lista vacía', async () => {
     await db.user.create({
       data: {
@@ -154,6 +200,76 @@ describe('budgets-service — listado y actualización de partidas', () => {
     expect(result).toEqual([]);
 
     await db.user.delete({ where: { id: 'user-budget-c' } });
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // createBudgetForUser
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it.each([CATEGORY_FOREIGN, CATEGORY_FOREIGN_SYSTEM, 'cat-budget-missing'])(
+    'un lote con categoría inválida/ajena (%s) → invalid_category y 0 presupuestos/items',
+    async (categoryId) => {
+      const beforeBudgets = await db.budget.count({ where: { userId: USER_A } });
+      const beforeItems = await db.budgetItem.count({
+        where: { budget: { userId: USER_A } },
+      });
+
+      const result = await createBudgetForUser(USER_A, {
+        name: 'Lote que debe abortar',
+        items: [
+          { categoryId: CATEGORY_A, plannedAmount: 100 },
+          { categoryId, plannedAmount: 200 },
+        ],
+      });
+
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error('se esperaba un error');
+      expect(result.code).toBe('invalid_category');
+      expect(result.message).toBe('Category not found or not available for this user');
+      expect(await db.budget.count({ where: { userId: USER_A } })).toBe(beforeBudgets);
+      expect(
+        await db.budgetItem.count({ where: { budget: { userId: USER_A } } })
+      ).toBe(beforeItems);
+    }
+  );
+
+  it('crea un lote válido con categorías propias y GLOBALES, conservando fechas e items', async () => {
+    const result = await createBudgetForUser(USER_A, {
+      name: 'Presupuesto anual válido',
+      period: 'yearly',
+      startDate: '2026-01-01T00:00:00.000Z',
+      endDate: '2026-12-31T00:00:00.000Z',
+      items: [
+        { categoryId: CATEGORY_A, plannedAmount: 300, alertThresholdPct: 75 },
+        { categoryId: CATEGORY_SYSTEM, plannedAmount: 150 },
+      ],
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+
+    expect(result.budget.userId).toBe(USER_A);
+    expect(result.budget.name).toBe('Presupuesto anual válido');
+    expect(result.budget.period).toBe('yearly');
+    expect(result.budget.startDate.toISOString()).toBe('2026-01-01T00:00:00.000Z');
+    expect(result.budget.endDate.toISOString()).toBe('2026-12-31T00:00:00.000Z');
+    expect(result.budget.items).toHaveLength(2);
+    expect(result.budget.items.map((item) => item.categoryId).sort()).toEqual(
+      [CATEGORY_A, CATEGORY_SYSTEM].sort()
+    );
+
+    const ownItem = result.budget.items.find((item) => item.categoryId === CATEGORY_A);
+    const globalItem = result.budget.items.find(
+      (item) => item.categoryId === CATEGORY_SYSTEM
+    );
+    expect(ownItem?.plannedAmount).toBe(300);
+    expect(ownItem?.alertThresholdPct).toBe(75);
+    expect(globalItem?.plannedAmount).toBe(150);
+    expect(globalItem?.alertThresholdPct).toBe(80);
+    expect(globalItem?.category.userId).toBeNull();
+    expect(globalItem?.category.isSystem).toBe(true);
+
+    await db.budget.delete({ where: { id: result.budget.id } });
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -294,6 +410,20 @@ describe('budgets-service — listado y actualización de partidas', () => {
     if (result.ok) throw new Error('se esperaba un error');
     expect(result.code).toBe('invalid_category');
 
+    expect(await scopedItemCount()).toBe(before);
+  });
+
+  it('una isSystem privada de OTRO usuario no pasa → invalid_category y 0 escrituras', async () => {
+    const before = await scopedItemCount();
+
+    const result = await addBudgetItemForUser(USER_A, BUDGET_A, {
+      categoryId: CATEGORY_FOREIGN_SYSTEM,
+      plannedAmount: 300,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_category');
     expect(await scopedItemCount()).toBe(before);
   });
 

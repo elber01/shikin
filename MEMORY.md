@@ -10,7 +10,7 @@
 > Diseño del sistema → `SDD.md` · Protocolo de agentes → `agent.md` ·
 > Catálogo de capacidades → `skills.md`.
 
-**Última actualización:** 03-dic-2026 (Fase 3 del bloque de agentes — **servidor MCP**: 14 tools MCP sobre `src/lib/services/` con `POST /api/mcp` *stateless*, auth por la **misma `ApiKey` v1**, cubeto propio `mcp:<sha256>` en `strict`, payload v1 byte-idéntico + 3 envelopes propios, `stdio` local, E2E 24/24; 463 tests / 37 ficheros)
+**Última actualización:** 20-dic-2026 (**Incremento C — piloto Telegram implementado**: 4 modelos aditivos y migración preparada, executor compartido con defaults v1, runtime LLM de solo lectura, vínculo por código, dedup/preview, confirmación atómica, webhook endurecido y UI en Ajustes; revisor APRUEBA; **967 tests / 63 ficheros** + E2E simulado 25/25; **migración real, bot/credenciales y setWebhook pendientes del dueño**)
 
 ---
 
@@ -58,6 +58,11 @@
 | **11-A2 — Fase 2: SDD formal** | **3 frentes.** (1) **Tipos derivados**: `src/types/db.ts` (`Prisma.XGetPayload` + `Jsonify`) ⇒ el drift store↔Prisma **imposible por construcción**; `src/lib/finzen/domain.ts` = fuente única de los guards (**7 copias** borradas); `loadData` normaliza en vez de castear a ciegas. (2) **9 specs** en `docs/specs/` (plantilla de 9 secciones) + índice `SDD.md` §8. (3) **Catálogo vivo**: `skills.md` con **46 entradas** de 9 campos + **3 skills nuevas** (`list_accounts`, `update_transaction`, `delete_transaction`) + **10 reglas R1–R10 verificadas por test**. Deuda barata absorbida: `src/lib/http/v1-errors.ts` (helper duplicado ×4), `listAccountsForUser()`, tests de budgets, **2 `any` de la capa API** eliminados (13 → 11). **Contrato v1 intacto** (lock de 9 códigos byte-idéntico; lock de 16 claves legacy intacto). 7 decisiones de Edwin. Revisor: 1ª **RECHAZA** (2 bloqueantes: R4 con lista hardcodeada en vez de escanear el FS; R7 con techo 13 cuando el real era 11) → corregidos y **reproducidos** por el revisor → 2ª **APRUEBA**. `bun run verify` exit 0 · **389 tests / 33 ficheros** · E2E 50/50 · 22 controles negativos · 0 deps · 0 cambios de contrato | 01-02-dic-2026 |
 
 | **11-A3 — Fase 3: servidor MCP** | **14 capacidades de `src/lib/services/` expuestas como tools MCP** (`POST /api/mcp`, *stateless*, runtime Node): 7 de lectura + 7 de escritura, **biyección 1:1** con las skills `🚀 expuesta` del catálogo (las 4 helpers quedan internas). Auth por la **misma `ApiKey` v1** + cubeto **propio** `mcp:<sha256>` (60/min, `failMode: 'strict'` fijo ⇒ 503 si el almacén compartido no responde) ⇒ la API REST v1 queda **intacta** (cubeto `key:<sha256>`). Payload **v1 byte-idéntico** en 11 tools + **3 envelopes propios** (`list_transactions`, `update_transaction`, `direction` de `delete_transaction`). **1 dep nueva** (`@modelcontextprotocol/sdk@1.32.2`, pin exacto). **Transporte HTTP = adaptador *one-shot* propio** (no el `WebStandardStreamableHTTPServerTransport` del SDK), documentado en la spec §2.3-bis. **Commiteada, pusheada y desplegada** (`8d3c865` + `27020b5` + `e8717ab` → `origin/main`; deploy verificado por comportamiento: 12 comprobaciones, 0 5xx). | 03-dic-2026 |
+| **12-B — Hardening de seguridad, integridad y dependencias** | Secuencia aprobada **B→A→C**. B0: spec `security-hardening.md` + matriz real de 72 avisos. B1: bumps selectivos Next 16.5.1, next-auth 4.24.15, sharp 0.35.6, zod 4.6.7 y transitivos ⇒ **72 → 2 high** residuales documentados. B2: `getSessionUserId()` + `ensureDb` en 15 rutas internas, health check con reintento y sin demo key en prod; `DELETE /api/me` en una transacción con rollback real probado. B3: ownership de referencias en internas/legacy/restore/presupuestos y proyecciones sin fuga; categoría global solo `userId:null AND isSystem:true`. B4: script RO de auditoría histórica. Revisor: 1ª **RECHAZA** (IDs vacíos + metadatos Category) → regresiones A/B y correcciones → 2ª **APRUEBA**. **531 tests / 42 ficheros** · verify verde · v1/MCP/schema congelados · **sin commit/push ni prod**. | 14-16-dic-2026 |
+
+| **12-A — UI/UX y estados honestos** | Preferencias persistentes en Ajustes, sidebar, móvil y command palette; `hasLoaded/loadError` distingue éxito vacío de fallo inicial/refresco sin perder datos. Mes anterior corregido con casos enero; gasto exige categoría; tarjeta `credit_card` balance 0 visible; selects apilados en móvil. Labels/grupos asociados, `DocumentLocale`, `aria-pressed`, overlays con `closeLabel` localizado, targets 44 px, recibo deshabilitado y versión desde package. Revisor: 1ª **RECHAZA** (grupos Ajustes + paleta/CommandDialog) → correcciones → 2ª **APRUEBA**. **569 tests / 47 ficheros** · verify verde · sin rediseño, v1/MCP/schema intactos · **sin commit/push ni prod**. | 16-18-dic-2026 |
+
+| **12-C — Piloto Telegram (agente de gastos)** | Canal cerrado: Telegram DM + allowlist, código de vínculo de un solo uso (solo hash, TTL 10 min), solo texto, una operación/mensaje, DOP/USD. Runtime LLM OpenAI-compatible server env (`fetch`+`zod`, 0 deps), solo 3 tools read-only y propuesta estructurada; prompt como datos. 4 modelos aditivos (Connection, LinkCode, Draft, Update; 13 vigentes) y script de migración **preparado pero no ejecutado**. Preview sin escribir Transaction/Category; confirmación atómica con rollback completo, dedup update/callback, concurrencia controlada y `unknown` sin reintento ciego. Webhook endurecido (secreto timing-safe, 16 KiB, cubeto `telegram:<sha256>` 30/min strict, kill switch) y UI honesta en Ajustes. C8 cierra el alcance. Revisor **APRUEBA**; **967 tests / 63 ficheros** + E2E simulado **25/25**; v1/MCP/legacy/orchestrator intactos. | 19-20-dic-2026 |
 
 ## 3. Decisiones de arquitectura y su porqué
 
@@ -80,9 +85,33 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (03-dic-2026)
+## 4. Estado actual (16-dic-2026)
 
-**Barreras de calidad:** **`bun run verify` VERDE (exit 0)** — lint + typecheck + **test** + build + copia portable a standalone. Desde 10-U4 el harness incluye **Vitest** (`bun run test`): **463 tests / 37 ficheros** (tras la Fase 3; eran 389/33 tras la Fase 2, 316/26 tras la Fase 1, 232/18 tras la Fase 0 y 178/14 al cerrar 10-U4). `bun` v1.4.4 disponible en `node_modules\.bin\bun.cmd`. E2E accounts v1 21/21 en dev ✓ · E2E rate limit v1+legacy 9/9 en dev ✓ · **E2E Fase 1 servicios 20/20** (`scripts/e2e-phase1-services.js`, con SQLite temporal) ✓ · **regresión E2E completa contra el código refactorizado (30-nov-2026): 21/21 + 9/9 + 20/20** (servidor local + SQLite temporal fuera del repo; `db/custom.db` con mtime 14-nov ⇒ intacto) ✓ · **E2E Fase 2: 21/21 + 20/20 + 9/9** (02-dic-2026, con **key fresca por suite**) ✓ · **E2E Fase 3 (MCP): 24/24** (03-dic-2026, `scripts/e2e-mcp.js`: servidor `next dev` real + **API key real** + BD temporal **fuera del repo** + cliente **oficial** del SDK) ✓ · fixtures parsers bancarios 33/33 ✓ · smoke rebrand en producción ✓ · **deploy de 10-U0 confirmado en producción** (build id `TalGg…` → `rR0OK7…`) · **10-U1 commiteada y pusheada** (`821ee87`, desplegada: build id `oHDUufpsKCny2Xep00Hs2`) · **Fase 2 commiteada, pusheada y desplegada** (`b6111ff` + `0061c7e`, verificada por comportamiento).
+**✅ INCREMENTO C (PILOTO TELEGRAM) IMPLEMENTADO, REVISADO Y VERIFICADO — 20-dic-2026:**
+- **Flujo seguro:** conexión por código de un solo uso → mensaje natural → LLM propone borrador (solo lectura) → validación determinista → preview → **Confirmar** crea exactamente una transacción de doble entrada (`telegram`). El LLM nunca escribe y no recibe saldos/institución/últimos dígitos ni secretos.
+- **Schema/código:** 4 modelos aditivos (`TelegramConnection`, `TelegramLinkCode`, `TelegramDraft`, `TelegramUpdate`) → **13 modelos vigentes**. `Transaction` solo ganó relación inversa. Script `scripts/migrate-telegram-agent.ts` listo, pero **no ejecutado**. Cero deps nuevas.
+- **Integridad:** `recordExpenseForUser/recordIncomeForUser/recordTransactionForUser` aceptan `options` aditivas (`client`, `metadata`, `resolved`); v1 conserva `api_v1` byte-idéntico. Confirmación usa client tx, reclama draft condicionalmente, resuelve referencias dentro de la transacción y hace rollback total (incluida categoría nueva). Dedup por update/callback; timeout post-commit concilia con el mismo `transactionId`; `unknown` no reintenta a ciegas.
+- **Webhook/UI:** secreto timing-safe, body 16 KiB, allowlist antes del cubeto (`telegram:<sha256>`, 30/min strict), kill switch; `TelegramManager` con código visible una vez, identificador externo enmascarado, revocación e i18n es/en.
+- **Verificación:** revisor **APRUEBA**, `bun run verify` **exit 0**, **967 tests / 63 ficheros**, E2E simulado **25/25** con SQLite temporal y mocks de Telegram/LLM. `db/custom.db` sin cambios; v1/MCP/legacy/orchestrator intactos.
+- **Pendiente del dueño:** ejecutar la migración con autorización/backup, crear bot/token y `TELEGRAM_*`/`LLM_*` en Vercel, registrar webhook (`setWebhook`) y ejecutar la verificación manual §8 con bot desechable. **Sin commit/push ni prod.**
+
+**✅ INCREMENTO A (UI/UX) IMPLEMENTADO, REVISADO Y VERIFICADO — 18-dic-2026:**
+- **Preferencias:** idioma/moneda se guardan con `updatePreferences` en Ajustes, sidebar, móvil y command palette; el store cambia solo tras éxito y los errores usan i18n. Tema sigue en `next-themes`.
+- **Carga honesta:** `loading` + `hasLoaded` + `loadError` distingue éxito vacío de fallo. Error inicial → mensaje + Reintentar sin empty states financieros; refresco fallido → datos previos intactos + aviso `role="alert"`. `resetStore` restaura el estado coherente.
+- **Correctness:** `computePreviousMonthlyFlow` arregla el mes anterior (incluido enero); gasto exige categoría con validación pura y 0 requests en error; tarjetas con balance 0 seleccionables; selects se apilan en móvil.
+- **A11y/acabado:** labels y grupos asociados, `CurrencySelect` con id/ARIA, `DocumentLocale`, `aria-pressed`, `closeLabel` localizado en Dialog/Sheet/CommandDialog, targets 44 px, recibo realmente deshabilitado y footer desde `package.json.version`.
+- **Calidad:** revisor 1ª **RECHAZA** por grupos Tema/Idioma + 2 avisos (paleta y CommandDialog) → corregidos y cubiertos por tests → 2ª **APRUEBA**. `bun run verify` **exit 0**, **569 tests / 47 ficheros**, build correcto. v1/MCP/schema intactos; sin `any` nuevo.
+- **Límite de verificación:** no se ejecutó navegador, responsive manual, dark/light manual ni lector de pantalla; las pruebas Node/SSR/contratos no se presentan como sustituto. **Sin commit/push ni prod.** Siguiente: **C — agente Telegram**.
+
+**✅ INCREMENTO B (HARDENING) IMPLEMENTADO, REVISADO Y VERIFICADO — 16-dic-2026:**
+- **Cross-tenant:** `reference-ownership.ts` valida cuentas reales y categorías propias/globales estrictas antes de escribir en transacciones internas, legacy, restore y presupuestos; IDs vacíos también se rechazan. Las proyecciones de cuentas/categorías ya no filtran metadatos ajenos: `account/category: null`, fallback `Sin categoría` o exclusión de partidas históricas, según el contrato existente.
+- **BD:** `getSessionUserId()` aplica `ensureDb()` en las 15 rutas internas. La inicialización es concurrente/idempotente, se resetea tras fallo y solo marca salud tras lectura exitosa. Producción ya no autocrea usuario ni demo key; keys existentes intactas. `DELETE /api/me` vive en `user-service.ts` y ejecuta una sola transacción; trigger temporal de fallo demostró rollback completo.
+- **Dependencias:** Next 16.5.1 · next-auth 4.24.15 · sharp 0.35.6 · zod 4.6.7 · Prisma 6.19.3 y transitivos selectivos. `bun audit --production`: **72 → 2 high** (`deepmerge-ts` y ReDoS de `effect`, bajo pin de `@prisma/config`; Prisma 7/upstream queda como decisión posterior). `package.json` solo cambia `sharp ^0.35.5`; `next-env.d.ts` es typegen; `settings-view.tsx` solo adaptación neutra a react-hooks 7.
+- **Auditoría histórica:** `scripts/audit-cross-tenant-references.ts` es solo lectura, transacción `read`, gate `--allow-production`, salida solo con conteos. **No se ejecutó contra Turso/producción**; la remediación de filas históricas, si hace falta, exige backup y aprobación aparte.
+- **Calidad:** revisor 1ª **RECHAZA** por IDs vacíos y metadatos Category en presupuestos/analítica → corregido con tests A/B → 2ª **APRUEBA**. `bun run verify` **exit 0**, **531 tests / 42 ficheros**, build correcto. Diff vacío en `src/app/api/v1/**`, `src/lib/mcp/**`, `prisma/schema.prisma` y `src/components/ui/**`; `any` residual baja de 11 a **6**, sin nuevos.
+- **Git/ops:** **sin commit/push**, sin migraciones y sin cambios en producción. Siguiente incremento aprobado: **A — UI/UX**; después **C — agente Telegram**.
+
+**Barreras de calidad (estado previo a B):** **`bun run verify` VERDE (exit 0)** — lint + typecheck + **test** + build + copia portable a standalone. Desde 10-U4 el harness incluye **Vitest** (`bun run test`): **463 tests / 37 ficheros** (tras la Fase 3; eran 389/33 tras la Fase 2, 316/26 tras la Fase 1, 232/18 tras la Fase 0 y 178/14 al cerrar 10-U4). `bun` v1.4.4 disponible en `node_modules\.bin\bun.cmd`. E2E accounts v1 21/21 en dev ✓ · E2E rate limit v1+legacy 9/9 en dev ✓ · **E2E Fase 1 servicios 20/20** (`scripts/e2e-phase1-services.js`, con SQLite temporal) ✓ · **regresión E2E completa contra el código refactorizado (30-nov-2026): 21/21 + 9/9 + 20/20** (servidor local + SQLite temporal fuera del repo; `db/custom.db` con mtime 14-nov ⇒ intacto) ✓ · **E2E Fase 2: 21/21 + 20/20 + 9/9** (02-dic-2026, con **key fresca por suite**) ✓ · **E2E Fase 3 (MCP): 24/24** (03-dic-2026, `scripts/e2e-mcp.js`: servidor `next dev` real + **API key real** + BD temporal **fuera del repo** + cliente **oficial** del SDK) ✓ · fixtures parsers bancarios 33/33 ✓ · smoke rebrand en producción ✓ · **deploy de 10-U0 confirmado en producción** (build id `TalGg…` → `rR0OK7…`) · **10-U1 commiteada y pusheada** (`821ee87`, desplegada: build id `oHDUufpsKCny2Xep00Hs2`) · **Fase 2 commiteada, pusheada y desplegada** (`b6111ff` + `0061c7e`, verificada por comportamiento).
 
 **✅ FASE 3 (SERVIDOR MCP) IMPLEMENTADA, VERIFICADA, COMMITEADA, PUSHEADA Y DESPLEGADA — 03-dic-2026:** commits `8d3c865` (código) + `27020b5` (memoria) → `main` (`origin/main` verificado, sync 0/0) · deploy verificado **por comportamiento** contra `https://shikin-elber01s-projects.vercel.app` (**12 comprobaciones, 0 5xx**): `POST /api/mcp` sin credencial → **401** `missing_api_key` · key inválida → **401** `invalid_api_key` · `GET`/`DELETE` → **405** `method_not_allowed` · `Content-Type` incorrecto → **415** `unsupported_media_type` · `Accept` sin `text/event-stream` → **406** `not_acceptable` · `MCP-Protocol-Version` no soportada → **400** `invalid_request` (los 3 límites del transporte, ya activos en prod) · `/login` → **200** · los **5** sucesores v1 → **401** (regresión intacta) · legacy `/api/agent/summary` → **401** con `Deprecation: true` + `Sunset: Sun, 14 Feb 2027 00:00:00 GMT` + `Link` con sus **4** sucesores. *No verificado en prod (requiere una key válida):* `initialize` → 14 tools y `tools/call` ⇒ **key de demo nueva pendiente de Edwin** (la antigua no es recuperable desde los logs). Las **14 capacidades** de `src/lib/services/` quedan expuestas como **tools MCP** sobre `POST /api/mcp` (*stateless*, runtime Node, `maxDuration=30`). `bun run verify` → **exit 0** con **463 tests / 37 ficheros** (389/33 → +74 tests). E2E MCP **24/24** (`scripts/e2e-mcp.js`: servidor `next dev` real + **API key real** + BD temporal **fuera del repo** + cliente **oficial** del SDK) · regresión v1 **50/50** (21/21 + 20/20 + 9/9) · **1 dep nueva** (`@modelcontextprotocol/sdk@1.32.2`, pin exacto) · **0 `.tsx` tocados** · **0 cambios de contrato v1**.
   - **Qué entró:** `src/lib/mcp/{tool-contracts,tools,dispatch,server,errors}.ts` (registro de las 14 tools con `zod` estricto + `z.infer`, dispatcher *one-shot*, vocabulario de errores) · `src/lib/auth/mcp-api.ts` (auth por la **misma `ApiKey` v1** + cubeto `mcp:<sha256>` en `strict`) · `src/app/api/mcp/route.ts` (adaptador delgado; `GET`/`DELETE`/`OPTIONS` → 405) · `scripts/mcp-stdio.js` (transporte local) · `scripts/e2e-mcp.js` (24 checks) · **14 skills** del catálogo y las **14 filas** del orquestador pasan a `🚀 expuesta como tool MCP (tool: <nombre>)` + regla **R11** (biyección tool↔skill + `description` verbatim, verificada por test).
@@ -760,6 +789,56 @@ pendiente de repoint (§5).
     ignora) ⇒ está soportado por diseño, pero documentado.
     (g) **Sin CI** (deuda #28): el harness (`bun run verify`) es la única
     barrera ⇒ hay que ejecutarlo siempre antes de mergear.
+
+36. **🟡 Deuda residual tras el Incremento B (16-dic-2026):**
+    (a) **2 avisos high** de dependencias (`deepmerge-ts@7.1.5` y ReDoS de
+    `effect@3.21.0`) bajo el pin exacto de `@prisma/config`; requieren Prisma
+    7.x/overrides o corrección upstream. No usar `bun audit fix` ni un major
+    como parche improvisado.
+    (b) **Auditoría de datos históricos pendiente de autorización:** el script
+    `scripts/audit-cross-tenant-references.ts` existe y es RO, pero no se ha
+    ejecutado contra Turso. Si encuentra filas cross-tenant, la reparación es
+    otra fase con backup y aprobación de Edwin.
+    (c) **Quedan fuera de B por alcance/contrato:** rate limit de
+    login/registro y keys inválidas, permiso `read` ausente en 4 GET v1,
+    revocación de JWT, modelo de saldos/historia, FX estáticas, bugs v1
+    congelados y rediseño de importación. Deben priorizarse en su propia spec;
+    no darse por corregidos por el verde del harness.
+    (d) **Warnings no bloqueantes:** `global-error.tsx` usa
+    `window.location.assign` y Next 16.5 reporta tracing dinámico de filesystem
+    en `db.ts` (5 avisos); revisar en una fase de mantenimiento.
+    (e) **Sin CI/E2E de navegador** y sin commit/push de B: el cierre probado
+    es local (`bun run verify`, 531/42), no un deploy.
+
+37. **🟡 Deuda residual tras el Incremento A (18-dic-2026):**
+    (a) **Verificación manual pendiente:** navegador, 360 px/tablet, dark/light,
+    teclado/foco y lector de pantalla no ejecutados. Hay pruebas Node/SSR y
+    contratos estáticos, pero no sustituyen un recorrido visual/a11y real.
+    (b) **Sin jsdom/Playwright por alcance:** los tests comprueban store,
+    helpers, SSR y contratos; no hay interacción real de usuario ni cobertura
+    visual. Añadir E2E en una fase de CI separada.
+    (c) **Mejoras no incluidas deliberadamente:** reemplazar `window.confirm`,
+    rediseño de secciones «Próximamente», OCR real, corrección de saldos/FX y
+    rediseño de importación. No presentarlas como cerradas.
+
+38. **🟡 Deuda/operación del Incremento C (20-dic-2026):**
+    (a) **Migración real pendiente:** `scripts/migrate-telegram-agent.ts` está
+    verificado con SQLite temporal, pero Turso no se tocó. Ejecutar solo con
+    autorización de Edwin, `--apply --allow-production`, backup/manifiesto y
+    `--verify` posterior.
+    (b) **Credenciales/configuración pendiente:** bot/token, allowlist,
+    secreto de webhook, `TELEGRAM_*` y `LLM_*` en Vercel; registrar webhook con
+    `setWebhook`. El código está desplegable seguro con kill switch apagado.
+    (c) **Verificación manual pendiente:** bot de prueba real, doble tap en
+    dispositivo, dark/light, es/en y lector de pantalla (spec §8). El E2E
+    simulado no sustituye esta prueba con credenciales desechables.
+    (d) **Estado "no configurado" en UI es inalcanzable para un usuario nunca
+    vinculado** (aviso del revisor): con `connection:null` muestra
+    "desconectado" + CTA; riesgo bajo porque kill switch/TTL protegen el canal.
+    Si se quiere el estado exacto, requiere extensión aditiva de spec §3.1.
+    (e) **Límites del piloto:** solo una operación por mensaje, texto,
+    DOP/USD, sin WhatsApp/fotos/audio/consultas/borrados y sin dedup semántica;
+    no presentarlos como soportados.
 
 ## 6. Lecciones aprendidas (para no repetir errores)
 

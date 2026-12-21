@@ -10,7 +10,7 @@ import {
 } from '@/components/ui/accordion';
 import { useTheme } from 'next-themes';
 import { useSession, signOut } from 'next-auth/react';
-import { useEffect, useState } from 'react';
+import { useId, useRef, useState, useSyncExternalStore } from 'react';
 import {
   User,
   Users,
@@ -27,7 +27,7 @@ import {
   Database,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { useFinZenStore } from '@/store/finzen-store';
+import { useFinZenStore, type UserPreferences } from '@/store/finzen-store';
 import { translations } from '@/lib/finzen/i18n';
 import { CURRENCIES, type CurrencyCode, type Locale } from '@/lib/finzen/currency';
 import {
@@ -37,19 +37,75 @@ import { localeFlag, localizedPair } from '@/lib/finzen/localize';
 import { cn } from '@/lib/utils';
 import { CategoriesManager } from '@/components/finzen/categories-manager';
 import { ApiKeyManager } from '@/components/finzen/api-key-manager';
+import { TelegramManager } from '@/components/finzen/telegram-manager';
 import { ConfirmDelete } from '@/components/finzen/ui/confirm-delete';
 import { CurrencySelect } from '@/components/finzen/ui/currency-select';
+import packageJson from '../../../package.json';
 
 // [UX fix, auditoría P2-2] Las filas de cuenta eran botones muertos: ahora son
 // acordeones con información REAL de la sesión y del store.
+
+/** Suscripción no-op: la detección de hidratación no observa ningún sistema externo. */
+const subscribeNoop = () => () => {};
+
+function InfoRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between py-2">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className="text-sm font-medium text-right break-all min-w-0 pl-4">{value}</span>
+    </div>
+  );
+}
+
+function ComingSoon({ label }: { label: string }) {
+  return (
+    <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-surface-2 text-muted-foreground shrink-0">
+      {label}
+    </span>
+  );
+}
+
 export function SettingsView() {
-  const { locale, setLocale, baseCurrency, setBaseCurrency, categories, accounts, transactions, resetStore } = useFinZenStore();
+  const {
+    locale,
+    baseCurrency,
+    categories,
+    accounts,
+    transactions,
+    resetStore,
+    updatePreferences,
+  } = useFinZenStore();
   const { theme, setTheme } = useTheme();
   const { data: session } = useSession();
-  const [mounted, setMounted] = useState(false);
+  const baseCurrencySelectId = useId();
+  const themeGroupLabelId = useId();
+  const languageGroupLabelId = useId();
   const [deleting, setDeleting] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const [savingPreferences, setSavingPreferences] = useState(false);
+  const preferenceSaveInFlight = useRef(false);
+  // [react-hooks 7.x] Detección de hidratación sin setState en efecto: `false`
+  // durante el prerender y el primer render, `true` después (mismo idiom que
+  // global-error.tsx y platform.ts — sin flash de hidratación).
+  const mounted = useSyncExternalStore(subscribeNoop, () => true, () => false);
   const t = translations[locale];
+
+  async function savePreferences(prefs: UserPreferences) {
+    // El ref bloquea también dos eventos que lleguen antes del próximo render;
+    // el estado mantiene los controles deshabilitados y anuncia el progreso.
+    if (preferenceSaveInFlight.current) return;
+    preferenceSaveInFlight.current = true;
+    setSavingPreferences(true);
+    try {
+      await updatePreferences(prefs);
+      const currentLocale = useFinZenStore.getState().locale;
+      toast.success(translations[currentLocale]['settings.preferencesSaved']);
+    } catch {
+      toast.error(t['settings.preferencesSaveFailed']);
+    } finally {
+      preferenceSaveInFlight.current = false;
+      setSavingPreferences(false);
+    }
+  }
 
   // [UX fix, auditoría P2-2] Exportar datos desde Ajustes: era un botón muerto.
   // Misma lógica probada del Import Center (export completo, sin filtros).
@@ -90,23 +146,6 @@ export function SettingsView() {
     }
   }
 
-  function InfoRow({ label, value }: { label: string; value: string }) {
-    return (
-      <div className="flex items-center justify-between py-2">
-        <span className="text-xs text-muted-foreground">{label}</span>
-        <span className="text-sm font-medium text-right break-all min-w-0 pl-4">{value}</span>
-      </div>
-    );
-  }
-
-  function ComingSoon() {
-    return (
-      <span className="text-[10px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded bg-surface-2 text-muted-foreground shrink-0">
-        {t['common.soon']}
-      </span>
-    );
-  }
-
   const items = [
     {
       icon: User,
@@ -132,7 +171,7 @@ export function SettingsView() {
         <div className="text-sm text-muted-foreground space-y-2">
           <InfoRow label={t['settings.members']} value={session?.user?.name || '—'} />
           <p>{t['settings.householdDev']}</p>
-          <ComingSoon />
+          <ComingSoon label={t['common.soon']} />
         </div>
       ),
     },
@@ -154,7 +193,7 @@ export function SettingsView() {
         <div className="divide-y divide-border">
           <InfoRow label={t['settings.passwords']} value={t['settings.passwordAlgoValue']} />
           <InfoRow label={t['settings.sessions']} value={t['settings.sessionsValue']} />
-          <div className="pt-2"><ComingSoon /><span className="text-xs text-muted-foreground ml-1.5">{t['settings.twoFactorDev']}</span></div>
+          <div className="pt-2"><ComingSoon label={t['common.soon']} /><span className="text-xs text-muted-foreground ml-1.5">{t['settings.twoFactorDev']}</span></div>
         </div>
       ),
     },
@@ -165,7 +204,7 @@ export function SettingsView() {
       content: (
         <div className="text-sm text-muted-foreground space-y-2">
           <p>{t['settings.plaidHint']}</p>
-          <ComingSoon />
+          <ComingSoon label={t['common.soon']} />
         </div>
       ),
     },
@@ -209,17 +248,26 @@ export function SettingsView() {
 
         {/* Theme */}
         <div className="mb-4">
-          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5 mb-2">
+          <span
+            id={themeGroupLabelId}
+            className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5 mb-2"
+          >
             <Moon className="w-3 h-3" />
             {t['settings.theme']}
-          </label>
-          <div className="grid grid-cols-3 gap-2">
+          </span>
+          <div
+            role="group"
+            aria-labelledby={themeGroupLabelId}
+            className="grid grid-cols-3 gap-2"
+          >
             {(['light', 'dark', 'system'] as const).map((mode) => (
               <button
                 key={mode}
+                type="button"
                 onClick={() => setTheme(mode)}
+                aria-pressed={mounted && theme === mode}
                 className={cn(
-                  'h-10 rounded-md border text-sm font-medium transition-colors',
+                  'h-11 min-h-11 rounded-md border text-sm font-medium transition-colors',
                   mounted && theme === mode
                     ? 'border-primary bg-primary/10 text-primary'
                     : 'border-border hover:bg-surface-2'
@@ -233,17 +281,29 @@ export function SettingsView() {
 
         {/* Language */}
         <div className="mb-4">
-          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5 mb-2">
+          <span
+            id={languageGroupLabelId}
+            className="text-xs font-medium text-muted-foreground uppercase tracking-wide flex items-center gap-1.5 mb-2"
+          >
             <Globe className="w-3 h-3" />
             {t['settings.language']}
-          </label>
-          <div className="grid grid-cols-2 gap-2">
+          </span>
+          <div
+            role="group"
+            aria-labelledby={languageGroupLabelId}
+            className="grid grid-cols-2 gap-2"
+          >
             {(['es', 'en'] as Locale[]).map((l) => (
               <button
                 key={l}
-                onClick={() => setLocale(l)}
+                type="button"
+                onClick={() => {
+                  if (l !== locale) void savePreferences({ preferredLang: l });
+                }}
+                disabled={savingPreferences}
+                aria-pressed={locale === l}
                 className={cn(
-                  'h-10 rounded-md border text-sm font-medium transition-colors',
+                  'h-11 min-h-11 rounded-md border text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60',
                   locale === l
                     ? 'border-primary bg-primary/10 text-primary'
                     : 'border-border hover:bg-surface-2'
@@ -257,15 +317,24 @@ export function SettingsView() {
 
         {/* Base currency */}
         <div>
-          <label className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2 block">
+          <label htmlFor={baseCurrencySelectId} className="text-xs font-medium text-muted-foreground uppercase tracking-wide mb-2 block">
             {t['settings.currency']}
           </label>
           <CurrencySelect
+            id={baseCurrencySelectId}
             value={baseCurrency as CurrencyCode}
-            onChange={(v) => setBaseCurrency(v)}
+            onChange={(v) => {
+              if (v !== baseCurrency) void savePreferences({ baseCurrency: v });
+            }}
             showName
-            className="h-10"
+            disabled={savingPreferences}
+            className="h-11 min-h-11"
           />
+          {savingPreferences && (
+            <p className="mt-3 text-xs text-muted-foreground" role="status">
+              {t['tx.saving']}
+            </p>
+          )}
         </div>
       </Card>
 
@@ -274,6 +343,9 @@ export function SettingsView() {
 
       {/* AI Agent Integration */}
       <ApiKeyManager />
+
+      {/* Telegram pilot — 6 estados honestos (spec §6.8, Incremento C8) */}
+      <TelegramManager />
 
       {/* Data & danger zone */}
       <Card className="px-4 py-2">
@@ -349,7 +421,7 @@ export function SettingsView() {
 
       {/* Footer */}
       <div className="text-center text-xs text-muted-foreground py-2">
-        {t['app.name']} v2.0.0 · Turso + Auth
+        {t['app.name']} v{packageJson.version} · Turso + Auth
       </div>
     </div>
   );

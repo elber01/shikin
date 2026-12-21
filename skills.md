@@ -12,6 +12,7 @@
 > - 🔧 **extraer** — la lógica existe pero vive inline en handlers; mover a `src/lib/services/` (Fase 1).
 > - 🔄 **migrar a servidor** — hoy solo funciona en el navegador.
 > - 🌐 **requiere fuente externa** — necesita un proveedor externo con caché.
+> - 🧪 **piloto interno** — capacidad del Incremento C (Telegram): sesión interna del dueño + webhook propio del bot; **no** es tool MCP y queda **fuera** de la biyección R11. Implementado y revisado el 20-dic-2026; la migración real y el bot con credenciales reales siguen pendientes del dueño.
 >
 > **Catálogo vivo (Fase 2 — convención 13 de `SDD.md` §5):** este catálogo es la
 > **fuente de verdad de los contratos Entrada/Salida** de cada skill, y es
@@ -207,7 +208,7 @@
 - **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/route.ts` + `addBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
 - **Entrada:** `{ categoryId: string, plannedAmount: number, alertThresholdPct?: number (def 80, clamp 1..100) }`
 - **Salida:** `201 { id, budgetId, categoryId, plannedAmount, alertThresholdPct, category: {…} }`
-- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar. Ruta **interna** (sesión NextAuth), no v1 pública.
+- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. **Incremento B (implementado 16-dic-2026):** «de sistema» es estricto — solo `userId: null` **Y** `isSystem: true` (una `isSystem: true` privada de otro usuario **no** autoriza); y `POST /api/budgets` valida su lote de items igual que aquí (`422 invalid_category`, lote sin escrituras) — `docs/specs/security-hardening.md`. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar. Ruta **interna** (sesión NextAuth), no v1 pública.
 - **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto inexistente o de otro usuario) · `422 invalid_category` (categoría inexistente o de otro usuario) · `422 invalid_amount` (no finito o < 0).
 - **Estado MCP:** 🔧 extraer (servicio ya separado; falta exponerla como tool).
 - **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` · manual en la UI (Presupuestos → añadir partida a un presupuesto existente → recargar → persiste).
@@ -310,7 +311,7 @@
 - **Ubicación Backend:** `src/lib/finzen/csv.ts` (`parseCSVLine`) + `src/components/finzen/import-view.tsx` → `POST /api/restore` + `restoreForUser()` en `src/lib/services/restore-service.ts`.
 - **Entrada:** `File` (CSV) → `{ transactions, accounts }` (el `POST /api/restore` fuerza el `userId` de la sesión y salta los ids existentes).
 - **Salida:** `{ restoredAccounts, restoredTransactions }` (conteo de lo importado).
-- **Notas:** el parsing ocurre **en el cliente** (`FileReader`); el servidor solo persiste. La importación preserva `id`, `tags` e `importSource` **verbatim** (los usa el undo de lote).
+- **Notas:** el parsing ocurre **en el cliente** (`FileReader`); el servidor solo persiste. La importación preserva `id`, `tags` e `importSource` **verbatim** (los usa el undo de lote). **Incremento B (implementado 16-dic-2026):** el restore que la persiste omite las filas cross-tenant — `docs/specs/security-hardening.md`.
 - **Errores:** `401 unauthorized` (sin sesión) · `400 invalid_payload` (el restore rechaza un payload inválido).
 - **Estado MCP:** 🔄 migrar a servidor (parsing hoy con `FileReader` en cliente).
 - **Verificación:** `src/lib/services/__tests__/restore-service.db.test.ts` · manual en la UI (Importar → CSV → confirmar).
@@ -321,7 +322,7 @@
 - **Ubicación Backend:** `src/lib/finzen/ofx.ts` (`parseOfxStatement`) + `src/lib/finzen/bank-presets.ts` (presets BPD/Banreservas/BHD/APAP/genérico + `parseBankAmount`) + `src/components/finzen/bank-import-flow.tsx`.
 - **Entrada:** estado de cuenta CSV u OFX/QFX (texto) → `{ transactions: [{ date, amount, description, type, fitid? }] }`.
 - **Salida:** wizard con preview, dedup `date|amount|desc|account` y commit con `importSource: 'bank'`.
-- **Notas:** el parsing y el preset de banco viven **en el cliente**; el commit usa `POST /api/restore`. El lote importado es **reversible** (undo de lote con recibo HMAC).
+- **Notas:** el parsing y el preset de banco viven **en el cliente**; el commit usa `POST /api/restore`. El lote importado es **reversible** (undo de lote con recibo HMAC). **Incremento B (implementado 16-dic-2026):** el restore que lo persiste omite las filas cross-tenant — `docs/specs/security-hardening.md`.
 - **Errores:** `401 unauthorized` (sin sesión) · `400 invalid_payload` (el restore rechaza un payload inválido).
 - **Estado MCP:** 🔄 migrar a servidor (parsing hoy en cliente).
 - **Verificación:** manual en la UI (Importar → estado de cuenta → preview → commit).
@@ -332,11 +333,44 @@
 - **Ubicación Backend:** `src/app/api/restore/route.ts` + `restoreForUser()` en `src/lib/services/restore-service.ts`.
 - **Entrada:** `{ transactions, accounts }` (el `userId` se fuerza al de la sesión; los ids existentes se saltan).
 - **Salida:** `{ restoredAccounts, restoredTransactions }`.
-- **Notas:** la restauración es **idempotente** (salta los ids existentes) y **preserva** `id`, `tags` e `importSource` verbatim: el color de una categoría se conserva tal cual (HEX incluido) ⇒ el runtime lo normaliza al pintar.
+- **Notas:** la restauración es **idempotente** (salta los ids existentes) y **preserva** `id`, `tags` e `importSource` verbatim: el color de una categoría se conserva tal cual (HEX incluido) ⇒ el runtime lo normaliza al pintar. **Incremento B (implementado 16-dic-2026):** una transacción del respaldo que referencie cuenta/categoría de **otro usuario** se **omite** (cross-tenant), conservando shape, conteo e idempotencia — `docs/specs/security-hardening.md`.
 - **Errores:** `401 unauthorized` (sin sesión) · `400 invalid_payload` (payload mínimo incompleto).
 - **Estado MCP:** 🔧 extraer (servicio ya separado; falta exponerla como tool).
 - **Verificación:** `src/lib/services/__tests__/restore-service.db.test.ts` · E2E de la Fase 1 (importación masiva).
 - **Spec:** *(pendiente)* — la spec de ingesta está declarada como pendiente en `SDD.md` §8.2.
+
+### `telegram_link_connection`
+- **Descripción:** Vincula el DM de Telegram del dueño con su cuenta Shikin mediante un código de un solo uso, y lo revoca desde Ajustes.
+- **Ubicación Backend:** `src/lib/services/telegram-connection-service.ts` + rutas `src/app/api/telegram/{connection,link-code}/route.ts` + `src/components/finzen/telegram-manager.tsx` (+ `src/lib/telegram/security.ts` y `ui-state.ts`). Detalle y contratos: docs/specs/telegram-agent.md.
+- **Entrada:** `{}` en GET/POST/DELETE — el `userId` sale de la sesión interna; el vínculo se completa con `/start <código>` desde el webhook.
+- **Salida:** `GET` → `200 { success, connection: null | { externalIdSuffix, status, linkedAt, revokedAt, botConfigured, enabled } }` · `POST` → `201 { success, linkCode: { code, expiresAt, ttlSeconds: 600, botUsername, deepLink } }` — el código crudo se muestra **una sola vez** · `DELETE` → `200 { success, revoked: true }`.
+- **Notas:** el código se guarda **solo como hash SHA-256**, TTL 10 min, **un solo uso**, revocable; el chatId debe estar además en la **allowlist** de servidor; máx. una conexión activa por usuario y un chatId vinculado a una conexión; revocar invalida códigos pendientes y cancela drafts pendientes; **sin metadata sensible** en respuestas ni logs (el identificador externo sale solo como sufijo enmascarado).
+- **Errores:** `401 unauthorized` · `409 telegram_already_linked` · `404 connection_not_found` · in-band `invalid_link_code`, `link_code_expired`, `telegram_not_linked`.
+- **Estado MCP:** 🧪 piloto interno — no MCP: sesión interna del dueño + webhook propio; fuera de la biyección R11.
+- **Verificación:** `src/lib/services/__tests__/telegram-connection-{service,routes}.db.test.ts` + `src/lib/telegram/__tests__/{security,telegram-ui-state}.test.ts` + `src/lib/finzen/__tests__/telegram-manager-contract.test.ts`; criterios manuales 1 y 5 de `docs/specs/telegram-agent.md` §8 pendientes con bot de prueba.
+- **Spec:** `docs/specs/telegram-agent.md`
+
+### `telegram_transaction_draft`
+- **Descripción:** Convierte un mensaje de texto de Telegram en un borrador de gasto/ingreso propuesto por el LLM y validado de forma determinista, sin escribir nada.
+- **Ubicación Backend:** `src/lib/services/telegram-draft-service.ts` + `telegram-update-service.ts` + `telegram-webhook-service.ts`, contratos/clientes en `src/lib/telegram/{contracts,clients,draft-contract,security}.ts` y webhook en `src/app/api/telegram/webhook/route.ts`. Contratos y shapes: docs/specs/telegram-agent.md.
+- **Entrada:** update de Telegram con `message.text` ≤ 500 caracteres de un chat allowlisted y vinculado; una operación por mensaje; monedas DOP/USD.
+- **Salida:** preview in-band del bot con el `DraftProposal` validado — `{ direction, amount, currency, accountId, category existing|create, occurredOn, description }` — y botones Confirmar/Cancelar; persiste un `TelegramDraft` pendiente 15 min. **No crea Transaction ni Category.**
+- **Notas:** runtime LLM **OpenAI-compatible por server env** — `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` — con `fetch` + `zod`, **cero dependencias nuevas**; máx. **3 rondas / 12 s**; solo tools read-only `list_accounts`, `list_categories` y `propose_transaction_draft` — tool desconocida o de escritura prohibida; el prompt se trata como **datos**; validación **determinista** — el texto del modelo nunca es confianza; **sin confidence inventada**; dedup por `update_id`; sin fotos/audio; sin transferencias, borrados, ediciones, cuentas ni consultas; sin WhatsApp.
+- **Errores:** `413 payload_too_large` · `400 invalid_json` · `401 unauthorized` · `429 rate_limited` · `503 rate_limit_unavailable` · in-band `unsupported_content`, `text_too_long`, `multiple_operations`, `invalid_direction`, `invalid_amount`, `invalid_currency`, `account_not_found`, `category_not_found`, `invalid_date`, `invalid_description`, `llm_not_configured`, `llm_unavailable`, `llm_timeout`, `llm_invalid_tool`.
+- **Estado MCP:** 🧪 piloto interno — no MCP: webhook propio del bot; fuera de la biyección R11.
+- **Verificación:** `src/lib/telegram/__tests__/{contracts,clients,draft-contract}.test.ts`, `src/lib/services/__tests__/{telegram-update-service,telegram-draft-service,telegram-webhook-flow,telegram-webhook-route}.db.test.ts`; criterios manuales 2, 3, 4 y 6 de `docs/specs/telegram-agent.md` §8 pendientes con bot de prueba.
+- **Spec:** `docs/specs/telegram-agent.md`
+
+### `telegram_transaction_confirmation`
+- **Descripción:** Confirma un borrador pendiente desde el callback del bot y crea exactamente una transacción de doble entrada vía el executor compartido de v1.
+- **Ubicación Backend:** `src/lib/services/telegram-confirmation-service.ts` sobre el executor extendido de `src/lib/services/transactions-service.ts`; callback/orquestación en `src/app/api/telegram/webhook/route.ts` + `telegram-webhook-service.ts`. Contratos: docs/specs/telegram-agent.md.
+- **Entrada:** callback `draft:<draftId>` con su `callbackId`; el `userId` sale de la conexión, **nunca** del payload.
+- **Salida:** `TelegramDraft` en `confirmed` + la única `Transaction` con `tags: 'telegram'` e `importSource: 'telegram'` — mismo shape público del executor de v1; respuesta in-band del bot.
+- **Notas:** confirmación **atómica en una transacción de Prisma** — reclamo condicional del draft, referencias resueltas con el client tx, creación de la única transacción real ↔ `x_<categoryId>`, marcado final de draft/update; **rollback completo si falla — cero escrituras en el camino de error**; dedup por `callbackId`; **concurrentes no duplican**; el preview nunca creó Transaction ni Category. El executor se extiende con options **aditivas** — `client`/`metadata`/`resolved` — con defaults **byte-idénticos** para v1 — `api_v1` — sin tocar v1/agent/mcp/auth.
+- **Errores:** in-band `draft_not_found`, `draft_expired`, `draft_already_used`, `account_not_found`, `category_not_found`, `internal_error`.
+- **Estado MCP:** 🧪 piloto interno — no MCP: las 14 tools del MCP quedan intactas y fuera de superficie.
+- **Verificación:** `src/lib/services/__tests__/telegram-confirmation-service.db.test.ts` + `telegram-executor.db.test.ts` + flujo del webhook; criterios manuales 2 y 3 de `docs/specs/telegram-agent.md` §8 pendientes con bot de prueba.
+- **Spec:** `docs/specs/telegram-agent.md`
 
 ## 5. Operación (`scripts/`, ESM + Bun)
 
@@ -424,11 +458,11 @@
 - **Ubicación Backend:** `src/hooks/use-global-shortcuts.ts` + `src/components/finzen/command-palette.tsx` + `src/components/finzen/shortcuts-dialog.tsx` + `src/lib/finzen/shortcuts.ts`.
 - **Entrada:** teclado (`⌘K`/`Ctrl+K`, `?`, `Alt+1..7`, `Alt+N`).
 - **Salida:** la acción correspondiente (paleta, diálogo de ayuda, cambio de vista, alta).
-- **Notas:** los atajos se ignoran con el foco en un campo editable o con un modal abierto (única excepción: `⌘K`/`Ctrl+K`). La tabla de atajos vive en **una** constante compartida por el handler y el diálogo.
+- **Notas:** los atajos se ignoran con el foco en un campo editable o con un modal abierto (única excepción: `⌘K`/`Ctrl+K`). La tabla de atajos vive en **una** constante compartida por el handler y el diálogo. **Incremento A:** los overlays mantienen el foco/Radix y el cierre se localiza; labels y selectores accesibles siguen `docs/specs/design-system-i18n.md`.
 - **Errores:** ninguno — conflicto de foco no produce error visible.
 - **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
-- **Verificación:** `bun run verify` + recorrido manual por teclado.
-- **Spec:** *(pendiente)* — la spec de diseño está declarada como pendiente en `SDD.md` §8.2.
+- **Verificación:** `bun run verify` + recorrido manual por teclado + contratos estáticos de labels/overlay/targets de la spec A.
+- **Spec:** `docs/specs/design-system-i18n.md`
 
 ### `destructive_undo`
 - **Descripción:** Permite deshacer un borrado (10 s) restaurando la fila con su id original, con prueba de propiedad por recibo HMAC.
@@ -446,11 +480,11 @@
 - **Ubicación Backend:** `src/app/error.tsx` + `src/app/global-error.tsx` + `src/components/finzen/view-error-boundary.tsx` + `src/lib/finzen/error-report.ts`.
 - **Entrada:** un error de render (excepción de React).
 - **Salida:** la pantalla de fallback con reintento + vuelta al dashboard.
-- **Notas:** los errores de **acciones** del usuario (borrar, guardar) se muestran como **toast**, nunca como pantalla completa: los boundaries solo contienen errores de render/lifecycle. El logging es saneado (tipo, digest y stack; nunca datos personales).
+- **Notas:** los errores de **acciones** del usuario (borrar, guardar) se muestran como **toast**, nunca como pantalla completa: los boundaries solo contienen errores de render/lifecycle. El logging es saneado (tipo, digest y stack; nunca datos personales). **Incremento A:** un fallo de `loadData` no es un boundary de render: se representa con `hasLoaded/loadError`, reintento y conservación de datos previos (`docs/specs/design-system-i18n.md`).
 - **Errores:** ninguno — el boundary **contiene** el error.
 - **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
-- **Verificación:** `bun run verify` + provocar un error de render en modo desarrollo.
-- **Spec:** *(pendiente)* — la spec de diseño está declarada como pendiente en `SDD.md` §8.2.
+- **Verificación:** `bun run verify` + provocar un error de render en modo desarrollo + transiciones de carga inicial/refresco definidas en la spec A.
+- **Spec:** `docs/specs/design-system-i18n.md`
 
 ### `shared_rate_limit`
 - **Descripción:** Limita las peticiones por API key con un contador **compartido** entre rutas y lambdas (Turso/libSQL), con fallback degradado en memoria.
@@ -468,7 +502,7 @@
 - **Ubicación Backend:** `src/lib/http/deprecation.ts` (`withLegacyDeprecation`, `legacyDeprecationHeaders`, `LEGACY_API_SUNSET`, `LEGACY_SUCCESSOR`).
 - **Entrada:** la respuesta de la ruta legacy + la lista de sucesores v1.
 - **Salida:** la misma respuesta **más** `Deprecation: true`, `Sunset: Sun, 14 Feb 2027 00:00:00 GMT` y `Link … rel="successor-version"`.
-- **Notas:** los errores se normalizan al shape `{ success:false, error:<snake_case>, message }` **sin tocar el shape de éxito**; la fecha de `Sunset` es una constante compartida y el test de contrato verifica que coincide literalmente con `SDD.md` (anti-drift).
+- **Notas:** los errores se normalizan al shape `{ success:false, error:<snake_case>, message }` **sin tocar el shape de éxito**; la fecha de `Sunset` es una constante compartida y el test de contrato verifica que coincide literalmente con `SDD.md` (anti-drift). **Incremento B (implementado 16-dic-2026):** el `POST /api/agent/transactions` responde `400 invalid_transaction` (código ya existente, headers intactos) también cuando la cuenta/categoría referida es inválida o de otro usuario — `docs/specs/security-hardening.md`.
 - **Errores:** ninguno — es un envoltorio de respuesta.
 - **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
 - **Verificación:** `src/lib/http/__tests__/deprecation.test.ts` · `src/lib/services/__tests__/legacy-contract.test.ts`.
@@ -476,10 +510,10 @@
 
 ### `add_endpoint_interno`
 - **Descripción:** Receta para añadir una ruta interna (con sesión de NextAuth) como adaptador delgado.
-- **Ubicación Backend:** `src/app/api/transactions/route.ts` (patrón de ruta interna) + `src/lib/auth/auth-options.ts` (`authOptions`) + `getServerSession()` de `next-auth`.
+- **Ubicación Backend:** `src/app/api/transactions/route.ts` (patrón de ruta interna) + `src/lib/auth/session.ts` (`getSessionUserId()`) + `src/lib/auth/auth-options.ts` (`authOptions`).
 - **Entrada:** el método HTTP y el body del transporte.
 - **Salida:** la respuesta JSON de la ruta (200/201/4xx).
-- **Notas:** receta de `AGENTS.md` §6: `getServerSession(authOptions)` + early return 401 sin `session.user.id` → parseo del transporte → **servicio** con el `userId` de la sesión → status + body. La lógica de negocio **nunca** va en el handler.
+- **Notas:** receta de `AGENTS.md` §6: `getSessionUserId()` (sesión + `ensureDb`) + early return 401 sin `userId` → parseo del transporte → **servicio** con el `userId` de la sesión → status + body. La lógica de negocio **nunca** va en el handler.
 - **Errores:** `401 unauthorized` (sin sesión) — los demás códigos los decide el servicio.
 - **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
 - **Verificación:** `bun run verify` + test de la ruta en `src/lib/services/__tests__/`.
@@ -534,11 +568,11 @@
 - **Ubicación Backend:** `package.json` (scripts `lint`, `typecheck`, `test`, `verify`, `build`) + `vitest.config.mts`.
 - **Entrada:** el árbol de trabajo del repo.
 - **Salida:** un `bun run verify` en verde (o el detalle exacto del fallo).
-- **Notas:** `bun run verify` = **lint + typecheck + test + build**; `bun run test` itera rápido. Los tests **nunca** apuntan a `db/custom.db` ni a Turso: la BD de test es un SQLite temporal que se borra al terminar. No existe cierre con la barrera en rojo.
+- **Notas:** `bun run verify` = **lint + typecheck + test + build**; `bun run test` itera rápido. Los tests **nunca** apuntan a `db/custom.db` ni a Turso: la BD de test es un SQLite temporal que se borra al terminar. No existe cierre con la barrera en rojo. **Dependencias (Incremento B):** `bun audit --production` es la verificación periódica y su matriz viva es `docs/dependency-audit-2026-12-14.md`; bump **selectivo** con `verify` en verde por paso (nunca big bang, nunca `bun audit fix` como política); los avisos no abordables quedan visibles en la matriz. **Incremento A:** además de `verify`, se comprueban transiciones de carga/preferencias, paridad i18n y contratos accesibles de `docs/specs/design-system-i18n.md`; las verificaciones manuales no ejecutadas se declaran pendientes.
 - **Errores:** ninguno — el comando falla con el detalle del paso que rompió.
 - **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
 - **Verificación:** es el propio verificador de la receta.
-- **Spec:** *(pendiente)* — la spec de desarrollo está declarada como pendiente en `SDD.md` §8.2.
+- **Spec:** `docs/specs/design-system-i18n.md`
 
 ### `transaction_drilldown`
 - **Descripción:** Receta para que todo drill-down (categoría, cuenta, periodo) vaya a `?view=transactions` con filtros en la URL.
@@ -560,7 +594,7 @@
 - **Errores:** ninguno — un test que falla **es** el resultado (verificación en rojo = hay que arreglar).
 - **Estado MCP:** 🔧 extraer (receta de desarrollo; sin tool).
 - **Verificación:** `bun run test` (rápido) o `bun run verify` (barrera completa).
-- **Spec:** *(pendiente)* — la spec de desarrollo está declarada como pendiente en `SDD.md` §8.2.
+- **Spec:** `docs/specs/design-system-i18n.md`
 
 ## 7. Catálogo vivo: reglas verificables (R1–R11)
 
@@ -577,7 +611,7 @@
 | **R4** | **Bidireccional rutas v1 ↔ skills:** las route files v1 se **escanean del filesystem** (`src/app/api/v1/**` → todo `route.ts`); cada una está citada en ≥1 skill, y toda skill con `Estado MCP: ✅ lista` que declare una ruta v1 la declara de verdad | `tests/skills-catalog.test.ts` | Una ruta v1 **nueva** sin skill = **hueco de capacidad** (hoy: `GET /api/v1/accounts`, `PATCH`/`DELETE` de `/api/v1/expenses|incomes` ⇒ cerradas en la Fase 2 con `list_accounts`, `update_transaction`, `delete_transaction`). El test lo demuestra con un **control negativo**: una ruta v1 inyectada (o creada en un árbol temporal fuera del repo) sin skill ⇒ la aserción falla |
 | **R5** | Toda skill **invocable** del orquestador existe aquí con el mismo nombre y estado MCP; y toda skill `✅ lista` o `🚀 expuesta` de §1–§3 tiene fila en `agents/orchestrator.md` | `tests/skills-catalog.test.ts` | Un nombre renombrado en un sitio y no en el otro |
 | **R6** | Toda spec de `docs/specs/` tiene las **9 secciones** de la plantilla y referencia ≥1 skill existente; y toda skill con `Spec:` apunta a una spec real (o marca `*(pendiente)*`) | `tests/specs.test.ts` | Una spec a medio escribir, o una spec que cita una skill inexistente |
-| **R7** | **Presupuesto de `any`:** el nº de `: any` / `as any` / `<any>` en `src/**` **no supera el techo actual, que es el recuento EXACTO (11)**, y la **capa API (`src/app/api/**`) está en 0** | `tests/no-any-regression.test.ts` | `AGENTS.md` §5 («sin `as any`») deja de ser una frase: un `any` **nuevo** (en un fichero nuevo incluido) **de esas tres formas** rompe el build. El lint no puede hacerlo (`no-explicit-any` está apagado y `noImplicitAny: false`) ⇒ el techo lo verifica un **test**; el techo se mantiene **igual al recuento real** (lock), de modo que `+1 any` ⇒ **rojo** y `+1 any` en la capa API ⇒ **rojo**. **Límite declarado:** el patrón no cuenta `Record<string, any>` (única forma de evasión verificada) |
+| **R7** | **Presupuesto de `any`:** el nº de `: any` / `as any` / `<any>` en `src/**` **no supera el techo actual, que es el recuento EXACTO (6)**, y la **capa API (`src/app/api/**`) está en 0** | `tests/no-any-regression.test.ts` | `AGENTS.md` §5 («sin `as any`») deja de ser una frase: un `any` **nuevo** (en un fichero nuevo incluido) **de esas tres formas** rompe el build. El lint no puede hacerlo (`no-explicit-any` está apagado y `noImplicitAny: false`) ⇒ el techo lo verifica un **test**; el techo se mantiene **igual al recuento real** (lock), de modo que `+1 any` ⇒ **rojo** y `+1 any` en la capa API ⇒ **rojo**. **Límite declarado:** el patrón no cuenta `Record<string, any>` (única forma de evasión verificada) |
 | **R8** | **DMMF ↔ schema:** los 9 modelos de `prisma/schema.prisma` coinciden con `Prisma.dmmf.datamodel.models` | `src/lib/services/__tests__/db-types.db.test.ts` | Alguien edita el schema y olvida `bun run db:generate` ⇒ el test falla diciendo qué ejecutar |
 | **R9** | **Ruta ↔ DTO:** las claves JSON que devuelve cada ruta interna (`/api/transactions`, `/api/accounts`, `/api/categories`, `/api/budgets`) == `keyof` del DTO correspondiente | `src/lib/services/__tests__/db-types.db.test.ts` | La ruta deja de incluir `category` o añade un campo ⇒ el cliente y el DTO divergen (el drift que hoy no se ve) |
 | **R10** | **Fidelidad skill ↔ código** (subconjunto curado: las skills MCP-ready): los **códigos de error** listados en la skill = los `code:` reales del servicio | `tests/skills-catalog.test.ts` | La skill promete `invalid_currency` y el servicio devuelve `invalid_moneda` |

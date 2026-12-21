@@ -36,7 +36,15 @@ const VIEWS: Record<ViewKey, ComponentType> = {
 };
 
 export function AppShell() {
-  const { activeView, sidebarCollapsed, loadData, loading, transactions, accounts, locale } = useFinZenStore();
+  const {
+    activeView,
+    sidebarCollapsed,
+    loadData,
+    loading,
+    hasLoaded,
+    loadError,
+    locale,
+  } = useFinZenStore();
   const t = translations[locale];
 
   // Atajos globales — se activan UNA sola vez (no en cada vista).
@@ -47,10 +55,37 @@ export function AppShell() {
     loadData();
   }, [loadData]);
 
-  // Show loading state on first load
-  if (loading && transactions.length === 0 && accounts.length === 0) {
+  // Antes del primer éxito nunca se presenta una colección vacía como si
+  // fuera el estado financiero real del usuario.
+  if (!hasLoaded) {
+    if (loadError === 'load_failed') {
+      return (
+        <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-4">
+          <div
+            className="w-full max-w-md rounded-xl border border-border bg-surface p-6 text-center"
+            role="alert"
+          >
+            <h1 className="text-xl font-semibold">{t['load.failedTitle']}</h1>
+            <p className="mt-2 text-sm text-muted-foreground">{t['load.failedBody']}</p>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className="mt-6 h-11 min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            >
+              {t['common.retry']}
+            </button>
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <div className="min-h-screen flex items-center justify-center" role="status" aria-label={t['a11y.loadingPanel']}>
+      <div
+        className="min-h-screen flex items-center justify-center"
+        role="status"
+        aria-label={t['a11y.loadingPanel']}
+        aria-busy={loading}
+      >
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
@@ -83,6 +118,21 @@ export function AppShell() {
         )}
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6">
+          {loadError === 'load_failed' && (
+            <div
+              role="alert"
+              className="mb-4 flex flex-col gap-3 rounded-lg border border-border bg-surface p-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <p className="text-sm text-muted-foreground">{t['load.refreshFailed']}</p>
+              <button
+                type="button"
+                onClick={() => void loadData()}
+                className="h-11 min-h-11 shrink-0 rounded-md border border-border px-4 text-sm font-medium transition-colors hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+              >
+                {t['common.retry']}
+              </button>
+            </div>
+          )}
           <ViewErrorBoundary key={activeView}>
             <ViewTransition key={activeView}>
               <ActiveView />

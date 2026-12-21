@@ -26,6 +26,7 @@ import {
 import {
   computeNetWorth,
   computeMonthlyFlows,
+  computePreviousMonthlyFlow,
   computeNetWorthHistory,
   computeDelta,
   type MonthlyFlow,
@@ -109,7 +110,7 @@ export function DashboardView() {
   const { totals, prevTotals } = useMemo(() => {
     // computeMonthlyFlows es la única fuente de verdad de los flujos por mes.
     const current = computeMonthlyFlows(transactions, baseCurrency, 1, viewYear, viewMonth)[0];
-    const previous = computeMonthlyFlows(transactions, baseCurrency, 2, viewYear, viewMonth - 1)[0];
+    const previous = computePreviousMonthlyFlow(transactions, baseCurrency, viewYear, viewMonth);
     const toTotals = (flow: MonthlyFlow) => {
       const savings = flow.income - flow.expenses;
       return {
@@ -240,7 +241,7 @@ export function DashboardView() {
             type="month"
             value={selectedMonth || `${viewDate.getFullYear()}-${String(viewDate.getMonth() + 1).padStart(2, '0')}`}
             onChange={(e) => setSelectedMonth(e.target.value)}
-            className="h-9 text-xs rounded-md border border-border bg-surface-2 px-2 text-foreground"
+            className="h-11 min-h-11 text-xs rounded-md border border-border bg-surface-2 px-2 text-foreground"
             aria-label={t['common.selectMonth']}
           />
           {selectedMonth && (
@@ -248,12 +249,12 @@ export function DashboardView() {
               variant="ghost"
               size="sm"
               onClick={() => setSelectedMonth('')}
-              className="h-9 text-xs"
+              className="h-11 min-h-11 text-xs"
             >
               {t['common.today']}
             </Button>
           )}
-          <Button onClick={() => setAddSheetOpen(true)} className="h-10">
+          <Button onClick={() => setAddSheetOpen(true)} className="h-11 min-h-11">
             + {t['nav.add']}
           </Button>
         </div>

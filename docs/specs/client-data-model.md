@@ -11,7 +11,7 @@
 - **Skills:** transversal (store `loadData`, `addTransaction`, `updateTransaction`, `deleteTransaction`, `addAccount`, `addCategory`, `addBudgetItem`, … y el undo)
 - **Rutas:** `src/app/api/transactions/route.ts`, `src/app/api/accounts/route.ts`, `src/app/api/categories/route.ts`, `src/app/api/budgets/route.ts`, `src/app/api/budgets/[budgetId]/items/route.ts` (lectura), `src/app/api/undo/route.ts`
 - **Servicio:** `src/types/db.ts` (DTOs), `src/types/db.assert.ts` (aserciones de compilación), `src/lib/finzen/dto-normalize.ts` (normalización)
-- **Última actualización:** `2026-12-02`
+- **Última actualización:** `2026-12-18` (Incremento A implementado — ver `docs/specs/design-system-i18n.md`)
 
 ## 1. Objetivo
 
@@ -90,6 +90,12 @@ Hace `Promise.all` de `/api/accounts`, `/api/transactions`, `/api/categories`,
 `/api/budgets` y `/api/me`; normaliza los cuatro primeros y **loguea solo el
 número de filas descartadas** (nunca datos personales).
 
+**Incremento A (implementado 18-dic-2026):** `loadData` conserva su
+retorno booleano y añade `hasLoaded` + `loadError` al estado. Una colección
+vacía tras éxito es válida; un fallo inicial muestra error + reintento, y un
+fallo de refresco conserva los datos previos con aviso no destructivo. Contrato
+completo: `docs/specs/design-system-i18n.md` §3.
+
 ## 3. Contrato de salida
 
 ### Los alias del store
@@ -115,6 +121,9 @@ export type Budget = BudgetDto;
 | `accounts` | `Account[]` |
 | `categories` | `Category[]` |
 | `budget` | `Budget \| null` (el primero de `GET /api/budgets`) |
+| `loading` | `boolean` (existente: petición de datos en curso) |
+| `hasLoaded` | `boolean` (**A:** al menos una carga completa exitosa) |
+| `loadError` | `'load_failed' \| null` (**A:** error de carga inicial o refresco, sin mensaje crudo) |
 
 ### Los snapshots de undo
 
@@ -155,6 +164,9 @@ la detección explícita del cliente generado desfasado la aporta el test R8
 | `type` inválida en la BD | la fila se **descarta** (no se inventa un tipo) |
 | Otro campo malformado | la fila se **descarta** |
 | Filas descartadas | `console.warn('[finzen] Filas descartadas por formato inválido:', <número>)` — **solo el número**, nunca datos personales |
+| Fallo antes del primer éxito (**A**) | `hasLoaded: false`, `loadError: 'load_failed'`; UI de error + reintento, nunca empty state financiero |
+| Fallo de refresco (**A**) | `hasLoaded: true`, `loadError: 'load_failed'`; datos previos intactos + aviso `role="alert"` |
+| Fallo de `PATCH /api/me` (**A**) | el store conserva o restaura las preferencias previas; toast i18n, sin mensaje crudo |
 
 No hay códigos de error HTTP: la frontera es interna (no es parte del contrato
 v1, que tiene su propia forma de wire en `docs/specs/api-v1.md`).
@@ -202,6 +214,17 @@ v1, que tiene su propia forma de wire en `docs/specs/api-v1.md`).
 10. **Un cambio de schema exige** `bun run db:generate` y revisar las
     aserciones; el orden es *schema → generate → aserciones → tipos del
     cliente → tests*.
+11. **El Incremento B no toca la frontera** (aprobado 14-dic-2026):
+    `docs/specs/security-hardening.md` añade propiedad de referencias y
+    atomicidad en el servidor **sin cambiar el schema, los DTOs derivados ni
+    los normalizadores** — el hardening valida lo que entra, no la forma que
+    sale. El root cause del límite de arriba (validar el `type` al escribir en
+    las internas) **sigue pendiente de decisión aparte**: B no lo arregla.
+12. **Incremento A (implementado 18-dic-2026):** `hasLoaded` distingue una
+    respuesta vacía válida de un fallo; `loadError` nunca contiene texto del
+    servidor. Las preferencias se persisten por `updatePreferences` y solo se
+    confirma el cambio local tras éxito (o se revierte el optimismo). Detalle:
+    `docs/specs/design-system-i18n.md`.
 
 ### Límites conocidos
 
@@ -240,6 +263,7 @@ v1, que tiene su propia forma de wire en `docs/specs/api-v1.md`).
 | Guards canónicos del dominio | `src/lib/finzen/__tests__/domain.test.ts` |
 | El hash del recibo HMAC no cambia al derivar los snapshots | `src/lib/services/__tests__/undo-receipt.test.ts` |
 | Presupuesto de `any` (regla R7) | `tests/no-any-regression.test.ts` |
+| **A:** éxito vacío, fallo inicial, refresco fallido y preferencias | helpers/mocks del store definidos en `docs/specs/design-system-i18n.md` §8 |
 | Barrera de calidad | `bun run verify` |
 
 ## 9. Skills y specs relacionadas

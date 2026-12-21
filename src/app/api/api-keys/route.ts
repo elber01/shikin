@@ -1,18 +1,17 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { generateApiKeyString, hashApiKey, getKeyPrefix } from '@/lib/auth/api-key';
 
 // GET — list all API keys for the authenticated user
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const keys = await db.apiKey.findMany({
-    where: { userId: session.user.id },
+    where: { userId },
     select: {
       id: true,
       name: true,
@@ -31,8 +30,8 @@ export async function GET() {
 
 // POST — create a new API key
 export async function POST(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -49,7 +48,7 @@ export async function POST(req: Request) {
 
   const apiKey = await db.apiKey.create({
     data: {
-      userId: session.user.id,
+      userId,
       name: name.trim(),
       keyHash,
       keyPrefix,

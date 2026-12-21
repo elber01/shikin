@@ -13,6 +13,7 @@ import { useTheme } from 'next-themes';
 import Image from 'next/image';
 import { useSession, signOut } from 'next-auth/react';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useFinZenStore } from '@/store/finzen-store';
 import { translations } from '@/lib/finzen/i18n';
@@ -25,12 +26,26 @@ export function Sidebar() {
   const { theme, setTheme } = useTheme();
   const [mounted, setMounted] = useState(false);
   const { data: session } = useSession();
-  const { activeView, sidebarCollapsed, toggleSidebar, locale, setLocale, commandPaletteOpen, setCommandPaletteOpen, resetStore } =
-    useFinZenStore();
+  const {
+    activeView,
+    sidebarCollapsed,
+    toggleSidebar,
+    locale,
+    updatePreferences,
+    commandPaletteOpen,
+    setCommandPaletteOpen,
+    resetStore,
+  } = useFinZenStore();
   const navigate = useViewNavigation();
   const isMac = useIsMacPlatform();
   const shortcutHint = isMac ? '⌘K' : 'Ctrl+K';
   const t = translations[locale];
+
+  function handleLanguageToggle() {
+    void updatePreferences({ preferredLang: otherLocale(locale) }).catch(() => {
+      toast.error(t['settings.preferencesSaveFailed']);
+    });
+  }
 
   // Datos reales de sesión — nada de placeholders
   const userName = session?.user?.name || session?.user?.email || '—';
@@ -171,7 +186,7 @@ export function Sidebar() {
         </button>
 
         <button
-          onClick={() => setLocale(otherLocale(locale))}
+          onClick={handleLanguageToggle}
           className={cn(
             'w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm hover:bg-surface-2',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface',

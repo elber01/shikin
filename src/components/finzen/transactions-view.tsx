@@ -261,7 +261,7 @@ export function TransactionsView() {
           <Button
             variant="outline"
             size="sm"
-            className="h-9 min-h-9 text-xs"
+            className="h-11 min-h-11 text-xs"
             onClick={clearFilters}
           >
             {t['transactions.removeFilters']}
@@ -278,12 +278,12 @@ export function TransactionsView() {
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t['transactions.search']}
             aria-label={t['transactions.search']}
-            className="pl-9 h-10"
+            className="pl-9 h-11 min-h-11"
           />
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 *:min-w-0">
           <Select value={datePreset} onValueChange={handlePeriodChange}>
-            <SelectTrigger className="h-9 text-xs w-full" aria-label={t['transactions.filterPeriod']}>
+            <SelectTrigger className="h-11 min-h-11 text-xs w-full" aria-label={t['transactions.filterPeriod']}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -302,7 +302,7 @@ export function TransactionsView() {
               patchFilters({ type: v === 'all' ? null : (v as TransactionTypeFilter) })
             }
           >
-            <SelectTrigger className="h-9 text-xs w-full" aria-label={t['transactions.filterType']}>
+            <SelectTrigger className="h-11 min-h-11 text-xs w-full" aria-label={t['transactions.filterType']}>
               <SelectValue placeholder={t['transactions.allTypes']} />
             </SelectTrigger>
             <SelectContent>
@@ -320,7 +320,7 @@ export function TransactionsView() {
             {/* Nombre accesible GENÉRICO: el valor seleccionado se anuncia
                 aparte (un `aria-label` con "Todas las categorías" pisaba el
                 valor real). */}
-            <SelectTrigger className="h-9 text-xs w-full" aria-label={t['transactions.filterCategory']}>
+            <SelectTrigger className="h-11 min-h-11 text-xs w-full" aria-label={t['transactions.filterCategory']}>
               <Filter className="w-3 h-3 mr-1" />
               <SelectValue placeholder={t['transactions.allCategories']} />
             </SelectTrigger>
@@ -343,7 +343,7 @@ export function TransactionsView() {
             onValueChange={(v) => patchFilters({ accountId: v === 'all' ? null : v })}
           >
             {/* Nombre accesible GENÉRICO (no pisa el valor seleccionado). */}
-            <SelectTrigger className="h-9 text-xs w-full" aria-label={t['transactions.filterAccount']}>
+            <SelectTrigger className="h-11 min-h-11 text-xs w-full" aria-label={t['transactions.filterAccount']}>
               <SelectValue placeholder={t['transactions.allAccounts']} />
             </SelectTrigger>
             <SelectContent>
@@ -369,7 +369,7 @@ export function TransactionsView() {
                 type="date"
                 value={filters.from ?? ''}
                 onChange={(e) => patchFilters({ from: e.target.value || null })}
-                className="h-9 text-xs"
+                className="h-11 min-h-11 text-xs"
               />
             </label>
             <label className="flex flex-col gap-1">
@@ -378,7 +378,7 @@ export function TransactionsView() {
                 type="date"
                 value={filters.to ?? ''}
                 onChange={(e) => patchFilters({ to: e.target.value || null })}
-                className="h-9 text-xs"
+                className="h-11 min-h-11 text-xs"
               />
             </label>
           </div>

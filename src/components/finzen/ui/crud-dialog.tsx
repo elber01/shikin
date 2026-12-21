@@ -3,7 +3,9 @@
 import type { FormEvent, ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { translations } from '@/lib/finzen/i18n';
 import { cn } from '@/lib/utils';
+import { useFinZenStore } from '@/store/finzen-store';
 
 export interface CrudDialogProps {
   open: boolean;
@@ -51,6 +53,8 @@ export function CrudDialog({
   maxWidth = 'sm',
   contentClassName,
 }: CrudDialogProps) {
+  const locale = useFinZenStore((state) => state.locale);
+  const t = translations[locale];
   const body = (
     <>
       {children}
@@ -64,7 +68,10 @@ export function CrudDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn(MAX_WIDTH[maxWidth], contentClassName)}>
+      <DialogContent
+        closeLabel={t['common.close']}
+        className={cn(MAX_WIDTH[maxWidth], contentClassName)}
+      >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>

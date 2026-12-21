@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import {
   deleteCategoryForUser,
   updateCategoryForUser,
@@ -45,8 +44,8 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized', code: 'unauthorized' }, { status: 401 });
   }
 
@@ -54,7 +53,7 @@ export async function PATCH(
 
   // Thin adapter — every rule (incl. color normalization) lives in the service.
   const result = await updateCategoryForUser(
-    session.user.id,
+    userId,
     id,
     await readCategoryInput(req)
   );
@@ -73,15 +72,15 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized', code: 'unauthorized' }, { status: 401 });
   }
 
   const { id } = await params;
 
   // Thin adapter — ownership + referential integrity live in the service.
-  const result = await deleteCategoryForUser(session.user.id, id);
+  const result = await deleteCategoryForUser(userId, id);
 
   if (!result.ok) {
     const status =

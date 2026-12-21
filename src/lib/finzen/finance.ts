@@ -132,6 +132,19 @@ export function computeMonthlyFlows(
 }
 
 /**
+ * Flujo del mes natural inmediatamente anterior al mes visualizado.
+ * Una sola ventana de un mes evita comparar accidentalmente con dos meses atrás.
+ */
+export function computePreviousMonthlyFlow(
+  transactions: FlowTx[],
+  baseCurrency: CurrencyCode,
+  viewYear: number,
+  viewMonth: number
+): MonthlyFlow {
+  return computeMonthlyFlows(transactions, baseCurrency, 1, viewYear, viewMonth - 1)[0];
+}
+
+/**
  * Reconstruye la historia del net worth hacia atrás a partir del valor actual:
  * netWorth(M) = netWorthActual − Σ flujos netos de los meses POSTERIORES a M.
  * Aproximación válida porque cada income/expense mueve cuentas reales

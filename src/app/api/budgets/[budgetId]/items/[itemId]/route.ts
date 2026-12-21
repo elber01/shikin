@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import {
   deleteBudgetItemForUser,
   updateBudgetItemForUser,
@@ -11,8 +10,8 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ budgetId: string; itemId: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -24,7 +23,7 @@ export async function PATCH(
 
   // 2. Servicio (ownership + validación de `plannedAmount`).
   //    `plannedAmount` inválido → 422 invalid_amount (antes escribía `NaN`).
-  const result = await updateBudgetItemForUser(session.user.id, budgetId, itemId, {
+  const result = await updateBudgetItemForUser(userId, budgetId, itemId, {
     plannedAmount,
     alertThresholdPct,
   });
@@ -48,14 +47,14 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ budgetId: string; itemId: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const { budgetId, itemId } = await params;
 
-  const result = await deleteBudgetItemForUser(session.user.id, budgetId, itemId);
+  const result = await deleteBudgetItemForUser(userId, budgetId, itemId);
   if (!result.ok) {
     return NextResponse.json(
       { error: result.resource === 'budget' ? 'Budget not found' : 'Budget item not found' },

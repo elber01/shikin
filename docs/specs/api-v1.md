@@ -9,7 +9,7 @@
 - **Skills:** `record_expense`, `record_income`, `update_transaction`, `delete_transaction`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `list_categories`, `create_account`, `update_account`, `delete_account`, `list_accounts`
 - **Rutas:** `src/app/api/v1/expenses/route.ts`, `src/app/api/v1/expenses/[id]/route.ts`, `src/app/api/v1/incomes/route.ts`, `src/app/api/v1/incomes/[id]/route.ts`, `src/app/api/v1/summary/route.ts`, `src/app/api/v1/accounts/route.ts`, `src/app/api/v1/accounts/[id]/route.ts`, `src/app/api/v1/net-worth/route.ts`, `src/app/api/v1/budget-progress/route.ts`, `src/app/api/v1/alerts/route.ts`, `src/app/api/v1/categories/route.ts`
 - **Servicio:** `src/lib/services/transactions-service.ts`, `src/lib/services/accounts-service.ts`, `src/lib/services/analytics-service.ts`, `src/lib/services/alerts-service.ts`, `src/lib/services/categories-service.ts`
-- **Última actualización:** `2026-12-02`
+- **Última actualización:** `2026-12-14`
 
 ## 1. Objetivo
 
@@ -27,6 +27,16 @@ servicios (Fase 1) y la derivación de tipos (Fase 2) fueron **preservadoras**
 Cada ruta es un **adaptador delgado**: auth → permiso → parseo del
 transporte → servicio → status + body. Las reglas viven en
 `src/lib/services/` (convención 12 de `SDD.md` §5).
+
+**Nota B (implementada y revisada 16-dic-2026):** el Incremento B
+(`docs/specs/security-hardening.md`) **no cambia ni un byte** de este
+contrato. Sus dos toques internos son invisibles al wire: (a) las lecturas de
+cuentas que **proyectan** las respuestas de los servicios pasan a estar scoped
+por `userId` (para datos sanos el resultado es idéntico); (b) la corrección de
+referencias cross-tenant vive en las rutas internas, en el restore y en el
+**legacy** (`400 invalid_transaction` — ver
+`docs/specs/legacy-deprecation.md`), no aquí. Los límites conocidos de §6
+siguen intactos y **fuera de alcance de B**.
 
 ## 2. Contrato de entrada
 

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -49,6 +49,12 @@ export function AccountsView() {
   const t = translations[locale];
   const { offerUndo } = useUndo();
   const navigate = useViewNavigation();
+  const nameInputId = useId();
+  const accountTypeSelectId = useId();
+  const subTypeSelectId = useId();
+  const currencySelectId = useId();
+  const balanceInputId = useId();
+  const institutionInputId = useId();
   const [createOpen, setCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -114,14 +120,18 @@ export function AccountsView() {
     return (
       <>
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">{t['accounts.name']}</Label>
-          <Input value={name} onChange={e => setName(e.target.value)} placeholder={t['accounts.namePlaceholder']} className="h-11" required />
+          <Label htmlFor={nameInputId} className="text-xs text-muted-foreground">
+            {t['accounts.name']}
+          </Label>
+          <Input id={nameInputId} value={name} onChange={e => setName(e.target.value)} placeholder={t['accounts.namePlaceholder']} className="h-11" required />
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['accounts.type']}</Label>
+            <Label htmlFor={accountTypeSelectId} className="text-xs text-muted-foreground">
+              {t['accounts.type']}
+            </Label>
             <Select value={accountType} onValueChange={setAccountType}>
-              <SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
+              <SelectTrigger id={accountTypeSelectId} className="h-11"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="asset">{t['accounts.asset']}</SelectItem>
                 <SelectItem value="liability">{t['accounts.liability']}</SelectItem>
@@ -129,9 +139,11 @@ export function AccountsView() {
             </Select>
           </div>
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['accounts.subtype']}</Label>
+            <Label htmlFor={subTypeSelectId} className="text-xs text-muted-foreground">
+              {t['accounts.subtype']}
+            </Label>
             <Select value={subType} onValueChange={setSubType}>
-              <SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
+              <SelectTrigger id={subTypeSelectId} className="h-11"><SelectValue /></SelectTrigger>
               <SelectContent>{SUB_TYPES.map(st => { const m = SUB_TYPE_META[st]; const Ic = m.icon; return (
                 <SelectItem key={st} value={st}><span className="flex items-center gap-2"><Ic className="w-4 h-4" />{localizedPair(m.labelEs, m.label, locale)}</span></SelectItem>
               ); })}</SelectContent>
@@ -141,6 +153,7 @@ export function AccountsView() {
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-2">
             <CurrencySelect
+              id={currencySelectId}
               value={currency}
               onChange={setCurrency}
               label={t['common.currency']}
@@ -149,12 +162,16 @@ export function AccountsView() {
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{accountType === 'liability' ? t['accounts.debtAmount'] : t['accounts.balance']}</Label>
-            <Input type="text" inputMode="decimal" value={balance} onChange={e => setBalance(e.target.value.replace(/[^\d.,-]/g, ''))} placeholder="0.00" className="h-11 font-mono text-right" />
+            <Label htmlFor={balanceInputId} className="text-xs text-muted-foreground">
+              {accountType === 'liability' ? t['accounts.debtAmount'] : t['accounts.balance']}
+            </Label>
+            <Input id={balanceInputId} type="text" inputMode="decimal" value={balance} onChange={e => setBalance(e.target.value.replace(/[^\d.,-]/g, ''))} placeholder="0.00" className="h-11 font-mono text-right" />
           </div>
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['accounts.institution']}</Label>
-            <Input value={institution} onChange={e => setInstitution(e.target.value)} placeholder={t['common.optional']} className="h-11" />
+            <Label htmlFor={institutionInputId} className="text-xs text-muted-foreground">
+              {t['accounts.institution']}
+            </Label>
+            <Input id={institutionInputId} value={institution} onChange={e => setInstitution(e.target.value)} placeholder={t['common.optional']} className="h-11" />
           </div>
         </div>
       </>

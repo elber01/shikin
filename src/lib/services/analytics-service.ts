@@ -27,6 +27,7 @@ import {
   computeTotalEquity,
   computeTotalLiabilities,
 } from '@/lib/finzen/finance';
+import { isCategoryAvailableToUser } from '@/lib/services/reference-ownership-core';
 
 /** `baseCurrency` del usuario (o la indicada), normalizada a `CurrencyCode`. */
 function resolveBaseCurrency(raw: string | null | undefined): CurrencyCode {
@@ -164,7 +165,7 @@ export async function getMonthlySummaryForUser(
       currency: true,
       description: true,
       occurredOn: true,
-      category: { select: { name: true, nameEs: true, icon: true } },
+      category: { select: { name: true, nameEs: true, icon: true, userId: true, isSystem: true } },
     },
   });
 
@@ -176,16 +177,19 @@ export async function getMonthlySummaryForUser(
     savings,
     savingsRatio: parseFloat(savingsRatio.toFixed(2)),
     transactionCount: monthTransactions.length,
-    recentTransactions: recent.map((tx) => ({
-      id: tx.id,
-      type: tx.type,
-      amount: tx.amount,
-      currency: tx.currency,
-      description: tx.description,
-      date: tx.occurredOn.toISOString().split('T')[0],
-      category: tx.category?.name || null,
-      categoryEs: tx.category?.nameEs || tx.category?.name || null,
-    })),
+    recentTransactions: recent.map((tx) => {
+      const category = isCategoryAvailableToUser(tx.category, userId) ? tx.category : null;
+      return {
+        id: tx.id,
+        type: tx.type,
+        amount: tx.amount,
+        currency: tx.currency,
+        description: tx.description,
+        date: tx.occurredOn.toISOString().split('T')[0],
+        category: category?.name || null,
+        categoryEs: category?.nameEs || category?.name || null,
+      };
+    }),
     period: {
       month: viewDate.getMonth() + 1,
       year: viewDate.getFullYear(),
@@ -243,7 +247,7 @@ export async function getV1MonthlySummaryForUser(
       amount: true,
       currency: true,
       categoryId: true,
-      category: { select: { id: true, name: true, nameEs: true } },
+      category: { select: { id: true, name: true, nameEs: true, userId: true, isSystem: true } },
     },
   });
 
@@ -256,7 +260,8 @@ export async function getV1MonthlySummaryForUser(
   function aggregateByCategory(items: typeof txs): V1CategoryAggregate[] {
     const map = new Map<string, V1CategoryAggregate>();
     for (const t of items) {
-      const catName = t.category?.nameEs || t.category?.name || 'Sin categoría';
+      const category = isCategoryAvailableToUser(t.category, userId) ? t.category : null;
+      const catName = category?.nameEs || category?.name || 'Sin categoría';
       const existing = map.get(catName) || { category: catName, total: 0, count: 0 };
       existing.total += t.amount;
       existing.count += 1;
@@ -384,20 +389,22 @@ export async function getBudgetProgressForUser(
   }
 
   const items: BudgetProgressItem[] = budget
-    ? budget.items.map((item) => {
-        const spent = spentByCategory.get(item.categoryId) ?? 0;
-        const planned = item.plannedAmount;
-        return {
-          category: item.category?.name || 'Unknown',
-          categoryEs: item.category?.nameEs || item.category?.name || 'Unknown',
-          icon: item.category?.icon || '📦',
-          planned,
-          spent,
-          remaining: planned - spent,
-          pct: planned > 0 ? (spent / planned) * 100 : 0,
-          threshold: item.alertThresholdPct,
-        };
-      })
+    ? budget.items
+        .filter((item) => isCategoryAvailableToUser(item.category, userId))
+        .map((item) => {
+          const spent = spentByCategory.get(item.categoryId) ?? 0;
+          const planned = item.plannedAmount;
+          return {
+            category: item.category?.name || 'Unknown',
+            categoryEs: item.category?.nameEs || item.category?.name || 'Unknown',
+            icon: item.category?.icon || '📦',
+            planned,
+            spent,
+            remaining: planned - spent,
+            pct: planned > 0 ? (spent / planned) * 100 : 0,
+            threshold: item.alertThresholdPct,
+          };
+        })
     : [];
 
   return { currency, period: { from, to, scope: scopeKind }, items };

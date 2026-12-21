@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import { addBudgetItemForUser } from '@/lib/services/budgets-service';
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -13,8 +12,8 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ budgetId: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 });
   }
 
@@ -28,7 +27,7 @@ export async function POST(
   }
   const body = isRecord(raw) ? raw : {};
 
-  const result = await addBudgetItemForUser(session.user.id, budgetId, {
+  const result = await addBudgetItemForUser(userId, budgetId, {
     categoryId: typeof body.categoryId === 'string' ? body.categoryId : '',
     plannedAmount: Number(body.plannedAmount),
     alertThresholdPct:

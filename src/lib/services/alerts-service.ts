@@ -18,6 +18,7 @@ import {
 } from '@/lib/finzen/alerts';
 import type { CurrencyCode } from '@/lib/finzen/currency';
 import { isCurrencyCode } from '@/lib/finzen/domain';
+import { availableCategoryWhere } from '@/lib/services/reference-ownership';
 
 export interface AlertsForUserOptions {
   /** Fecha de referencia (mes de referencia de las reglas). */
@@ -65,11 +66,11 @@ export async function getAlertsForUser(
 
   const budget = await db.budget.findFirst({
     where: { userId },
-    include: { items: { include: { category: true } } },
+    include: { items: true },
   });
 
   const categories = await db.category.findMany({
-    where: { OR: [{ userId }, { userId: null }] },
+    where: availableCategoryWhere(userId),
     select: { id: true, name: true, nameEs: true },
   });
 

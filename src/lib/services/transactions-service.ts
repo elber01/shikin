@@ -1,3 +1,4 @@
+import type { Category, Prisma, Transaction } from '@prisma/client';
 import { db } from '@/lib/db';
 import { isCurrencyCode, isTransactionType } from '@/lib/finzen/domain';
 import {
@@ -7,7 +8,16 @@ import {
 } from '@/lib/finzen/v1-helpers';
 import type { TransactionUndoSnapshot } from '@/lib/finzen/undo';
 import { validateDoubleEntry } from '@/lib/services/double-entry';
+import {
+  findAvailableCategoryForUser,
+  findRealAccountForUser,
+  isVirtualAccountId,
+  listAvailableCategoriesForUser,
+  listRealAccountsForUser,
+  validateTransactionReferencesForUser,
+} from '@/lib/services/reference-ownership';
 import { issueUndoReceipt } from '@/lib/services/undo-receipt';
+import type { TransactionRow } from '@/types/db';
 
 export type DeleteTransactionErrorCode = 'not_found' | 'invalid_transaction';
 
@@ -237,6 +247,209 @@ export async function deleteTransactionForUser(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Rutas internas de sesión — alta, listado y edición
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Payload histórico de `POST /api/transactions`. */
+export interface InternalTransactionCreatePayload {
+  type: string;
+  amount?: number | string;
+  currency?: string;
+  fromAccountId?: string;
+  toAccountId?: string;
+  categoryId?: string | null;
+  description?: string;
+  occurredOn: string;
+  tags?: string[] | string;
+  importSource?: string;
+}
+
+/** Payload histórico de `PATCH /api/transactions/[id]`. */
+export interface InternalTransactionUpdatePayload {
+  type?: string;
+  amount?: number | string;
+  currency?: string;
+  fromAccountId?: string;
+  toAccountId?: string;
+  categoryId?: string | null;
+  description?: string;
+  occurredOn?: string;
+  tags?: string[] | string;
+  importSource?: string;
+}
+
+export type InternalTransactionErrorCode =
+  | 'invalid_amount'
+  | 'invalid_payload'
+  | 'not_found';
+
+export type InternalTransactionFailure = {
+  ok: false;
+  code: InternalTransactionErrorCode;
+  message: string;
+};
+
+export type InternalTransactionMutationResult =
+  | { ok: true; transaction: Transaction }
+  | InternalTransactionFailure;
+
+/** Categorías realmente proyectables para este usuario (propias o globales). */
+async function availableCategoryMapForUser(
+  userId: string,
+  categoryIds: readonly (string | null)[]
+): Promise<Map<string, Category>> {
+  const ids = categoryIds.filter((id): id is string => typeof id === 'string' && id.length > 0);
+  const categories = await listAvailableCategoriesForUser({ ids, userId });
+  return new Map(categories.map((category) => [category.id, category]));
+}
+
+function internalReferenceFailure(
+  reference: 'account' | 'category'
+): InternalTransactionFailure {
+  return {
+    ok: false,
+    code: 'not_found',
+    message: reference === 'account' ? 'Account not found' : 'Category not found',
+  };
+}
+
+/**
+ * Lista la forma histórica de `GET /api/transactions` (fila + `category`).
+ * Una referencia heredada a una categoría inexistente o ajena se proyecta como
+ * `category: null`; sus metadatos nunca se leen fuera del scope del usuario.
+ */
+export async function listInternalTransactionsForUser(
+  userId: string,
+  limit: number
+): Promise<TransactionRow[]> {
+  const transactions = await db.transaction.findMany({
+    where: { userId },
+    orderBy: { occurredOn: 'desc' },
+    take: limit,
+  });
+  const categoryMap = await availableCategoryMapForUser(
+    userId,
+    transactions.map((transaction) => transaction.categoryId)
+  );
+
+  return transactions.map((transaction) => ({
+    ...transaction,
+    category: transaction.categoryId
+      ? categoryMap.get(transaction.categoryId) ?? null
+      : null,
+  }));
+}
+
+/**
+ * Alta interna preservando el payload y los mensajes históricos. TODAS las
+ * cuentas reales y la categoría se validan antes del único `create`.
+ */
+export async function createInternalTransactionForUser(
+  userId: string,
+  payload: InternalTransactionCreatePayload
+): Promise<InternalTransactionMutationResult> {
+  const amount = payload.amount;
+  if (!amount || Number(amount) <= 0) {
+    return { ok: false, code: 'invalid_amount', message: 'Invalid amount' };
+  }
+
+  const fromAccountId = payload.fromAccountId;
+  const toAccountId = payload.toAccountId;
+  if (!fromAccountId || !toAccountId) {
+    return {
+      ok: false,
+      code: 'invalid_payload',
+      message: 'Source and destination required',
+    };
+  }
+
+  const categoryId = payload.categoryId || null;
+  const references = await validateTransactionReferencesForUser(userId, {
+    fromAccountId,
+    toAccountId,
+    categoryId,
+  });
+  if (!references.ok) return internalReferenceFailure(references.reference);
+
+  const transaction = await db.transaction.create({
+    data: {
+      userId,
+      type: payload.type,
+      amount: Number(amount),
+      currency: payload.currency || 'USD',
+      fromAccountId,
+      toAccountId,
+      categoryId,
+      description: payload.description || '',
+      occurredOn: new Date(
+        payload.occurredOn.includes('T')
+          ? payload.occurredOn
+          : payload.occurredOn + 'T12:00:00'
+      ),
+      tags: Array.isArray(payload.tags) ? payload.tags.join(',') : payload.tags || '',
+      importSource: payload.importSource || 'manual',
+    },
+  });
+
+  return { ok: true, transaction };
+}
+
+/**
+ * Edición interna. El ESTADO FINAL se valida únicamente cuando cambia una
+ * referencia; renombrar/editar campos de un asiento heredado no lo vuelve
+ * inutilizable. Todo rechazo ocurre antes del `update` (0 escrituras).
+ */
+export async function updateInternalTransactionForUser(
+  userId: string,
+  id: string,
+  payload: InternalTransactionUpdatePayload
+): Promise<InternalTransactionMutationResult> {
+  const existing = await db.transaction.findFirst({
+    where: { id, userId },
+  });
+  if (!existing) {
+    return { ok: false, code: 'not_found', message: 'Not found' };
+  }
+
+  const fromAccountId = payload.fromAccountId ?? existing.fromAccountId;
+  const toAccountId = payload.toAccountId ?? existing.toAccountId;
+  const categoryId = payload.categoryId ?? existing.categoryId;
+  const referencesChanged =
+    fromAccountId !== existing.fromAccountId ||
+    toAccountId !== existing.toAccountId ||
+    categoryId !== existing.categoryId;
+
+  if (referencesChanged) {
+    const references = await validateTransactionReferencesForUser(userId, {
+      fromAccountId,
+      toAccountId,
+      categoryId,
+    });
+    if (!references.ok) return internalReferenceFailure(references.reference);
+  }
+
+  const transaction = await db.transaction.update({
+    where: { id: existing.id },
+    data: {
+      type: payload.type ?? existing.type,
+      amount: payload.amount !== undefined ? Number(payload.amount) : existing.amount,
+      currency: payload.currency ?? existing.currency,
+      fromAccountId,
+      toAccountId,
+      categoryId,
+      description: payload.description ?? existing.description,
+      occurredOn: payload.occurredOn ? new Date(payload.occurredOn) : existing.occurredOn,
+      tags: Array.isArray(payload.tags)
+        ? payload.tags.join(',')
+        : payload.tags ?? existing.tags,
+      importSource: payload.importSource ?? existing.importSource,
+    },
+  });
+
+  return { ok: true, transaction };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Helpers de validación (reglas preservadas de los handlers v1)
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -336,6 +549,83 @@ function toDateKey(date: Date): string {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * Opciones ADITIVAS del executor compartido (Incremento C2; spec
+ * `docs/specs/telegram-agent.md` §6.5). Sin `options` el comportamiento v1 es
+ * byte-idéntico (`tags`/`importSource` `'api_v1'`, `db` global, resolución
+ * desde el payload).
+ */
+export interface RecordTransactionOptions {
+  /**
+   * Client de una transacción interactiva de Prisma: TODAS las consultas y la
+   * única escritura del executor lo usan, así nada escapa de la tx del
+   * llamador (§6.4). Default: el `db` global — el camino v1 intacto.
+   */
+  client?: Prisma.TransactionClient;
+  /**
+   * Metadatos de procedencia, cada campo con su default `'api_v1'`
+   * (contrato v1 congelado). El piloto Telegram escribe `'telegram'` en
+   * ambos (§6.5).
+   */
+  metadata?: { tags?: string; importSource?: string };
+  /**
+   * Referencias ya validadas por el llamador (la confirmación de un draft de
+   * Telegram). Se RE-LEEN estrictamente con el `client` — la cuenta por
+   * `{ id, userId }` y la categoría por disponibilidad propia o global
+   * estricta (`userId: null` Y `isSystem: true`) — de modo que una referencia
+   * desaparecida o ajena entre la validación previa y la escritura lanza
+   * `ResolvedReferenceMissingError` y fuerza el rollback completo (§6.4.5).
+   *
+   * - Con `resolved.categoryId`: la categoría existe y el asiento respeta
+   *   `direction` (la convención de doble entrada es la misma que v1; el
+   *   `direction` de una categoría existente NO se fuerza — igual que en v1,
+   *   la validación determinista del draft es la que rechaza la dirección
+   *   incompatible con `category_not_found`).
+   * - Sin `resolved.categoryId`: la categoría se resuelve por texto
+   *   (`payload.category`) con fuzzy match + autocreación, ahora DENTRO de la
+   *   tx (§6.4.2) — así Telegram puede usar una categoría nueva por texto.
+   *
+   * INVARIANTE (§6.5): `resolved` solo se acepta con `client`.
+   */
+  resolved?: { accountId: string; categoryId?: string };
+}
+
+/**
+ * Excepción INTERNA del executor: una referencia `resolved` ya no existe (o ya
+ * no está disponible para el usuario) en el momento de escribir. NUNCA se
+ * expone en una respuesta v1/MCP/legacy: el camino v1 no pasa opciones (sus
+ * manejadores siguen mapeando el resultado `{ ok: false }`), y el piloto
+ * Telegram la captura para responder in-band con un código saneado
+ * (`account_not_found` / `category_not_found`). La transacción interactiva de
+ * Prisma hace rollback completo (0 escrituras). El mensaje NO incluye ids ni
+ * metadatos de la fila faltante (saneado por diseño).
+ */
+export class ResolvedReferenceMissingError extends Error {
+  readonly reference: 'account' | 'category';
+
+  constructor(reference: 'account' | 'category') {
+    super(
+      reference === 'account'
+        ? 'The resolved account no longer exists or is not available for this user'
+        : 'The resolved category no longer exists or is not available for this user'
+    );
+    this.name = 'ResolvedReferenceMissingError';
+    this.reference = reference;
+  }
+}
+
+/**
+ * Invariante §6.5 violado: `resolved` se pasó sin `client`. Es un error de
+ * programación (solo el código interno construye `resolved`); se lanza ANTES
+ * de cualquier consulta o escritura.
+ */
+export class ResolvedRequiresClientError extends Error {
+  constructor() {
+    super('The "resolved" option requires an interactive transaction client');
+    this.name = 'ResolvedRequiresClientError';
+  }
+}
+
+/**
  * Registra un GASTO (API v1).
  *
  * Doble entrada POR CONSTRUCCIÓN: `fromAccountId` = cuenta REAL,
@@ -345,9 +635,10 @@ function toDateKey(date: Date): string {
  */
 export async function recordExpenseForUser(
   userId: string,
-  payload: RecordTransactionPayload
+  payload: RecordTransactionPayload,
+  options: RecordTransactionOptions = {}
 ): Promise<RecordTransactionResult> {
-  return recordTransactionForUser(userId, payload, 'expense');
+  return recordTransactionForUser(userId, payload, 'expense', options);
 }
 
 /**
@@ -358,17 +649,34 @@ export async function recordExpenseForUser(
  */
 export async function recordIncomeForUser(
   userId: string,
-  payload: RecordTransactionPayload
+  payload: RecordTransactionPayload,
+  options: RecordTransactionOptions = {}
 ): Promise<RecordTransactionResult> {
-  return recordTransactionForUser(userId, payload, 'income');
+  return recordTransactionForUser(userId, payload, 'income', options);
 }
 
-/** Implementación compartida de `recordExpenseForUser` / `recordIncomeForUser`. */
-async function recordTransactionForUser(
+/**
+ * Implementación compartida de `recordExpenseForUser` / `recordIncomeForUser`.
+ * Exportada para el confirmador del piloto Telegram, que elige la dirección a
+ * partir del draft confirmado (spec §3.4/§6.4) usando las mismas opciones
+ * aditivas.
+ */
+export async function recordTransactionForUser(
   userId: string,
   payload: RecordTransactionPayload,
-  direction: 'expense' | 'income'
+  direction: 'expense' | 'income',
+  options: RecordTransactionOptions = {}
 ): Promise<RecordTransactionResult> {
+  // Invariante §6.5: `resolved` solo se acepta con `client` — los ids ya
+  // validados solo son seguros dentro de la transacción interactiva. El
+  // rechazo ocurre ANTES de cualquier consulta o escritura (0 escrituras).
+  if (options.resolved && !options.client) {
+    throw new ResolvedRequiresClientError();
+  }
+
+  // Todas las consultas y la única escritura usan ESTE client: el de la tx
+  // interactiva del llamador (Telegram) o el `db` global (v1, intacto).
+  const client = options.client ?? db;
   // 1. amount
   const amountResult = parseAmount(payload.amount);
   if (!amountResult.ok) {
@@ -390,50 +698,92 @@ async function recordTransactionForUser(
   }
   const occurredOn = dateResult.date;
 
-  // 5. Categoría (fuzzy match + autocreación)
-  const categoryText = typeof payload.category === 'string' ? payload.category : undefined;
-  const cat = await resolveCategoryByName(userId, categoryText, direction);
+  // 5. Categoría.
+  //    - `resolved.categoryId`: RE-LECTURA estricta con el client — propia o
+  //      global estricta (`userId: null` Y `isSystem: true`). Una categoría
+  //      desaparecida o ajena lanza la excepción interna que fuerza el
+  //      rollback completo (§6.4.5).
+  //    - Sin `resolved.categoryId` (también con `resolved` presente): fuzzy
+  //      match + autocreación de v1, ahora con el client — la categoría nueva
+  //      nace DENTRO de la tx del llamador (§6.4.2).
+  let cat: { id: string | null; created: boolean; name: string | null };
+  if (options.resolved?.categoryId) {
+    const category = await findAvailableCategoryForUser(
+      { id: options.resolved.categoryId, userId },
+      client
+    );
+    if (!category) throw new ResolvedReferenceMissingError('category');
+    cat = { id: category.id, created: false, name: category.nameEs || category.name };
+  } else {
+    const categoryText = typeof payload.category === 'string' ? payload.category : undefined;
+    cat = await resolveCategoryByName(userId, categoryText, direction, client);
+  }
 
-  // 6. Cuenta — PRIORIDAD: account_id > accountId > account > default.
-  //    Una cuenta explícita que no existe → `account_not_found` (sin fallback).
-  const { account: resolvedAcc, source } = await resolveAccountFromPayload(userId, {
-    account_id: typeof payload.account_id === 'string' ? payload.account_id : undefined,
-    accountId: typeof payload.accountId === 'string' ? payload.accountId : undefined,
-    account: typeof payload.account === 'string' ? payload.account : undefined,
-  });
-
-  let acc = resolvedAcc;
+  // 6. Cuenta.
+  //    - `resolved.accountId`: RE-LECTURA estricta por { id, userId } con el
+  //      client (§6.4.2). Sin fallback al default — la referencia ya fue
+  //      elegida y validada; desaparecida o ajena ⇒ excepción interna
+  //      (rollback completo), nunca un asiento contra otra cuenta.
+  //    - Sin `resolved`: PRIORIDAD v1 intacta — account_id > accountId >
+  //      account > default. Una cuenta explícita que no existe →
+  //      `account_not_found` (sin fallback).
+  let acc: { id: string; name: string; currency: string } | null = null;
   let usedDefault = false;
-  if (!acc && source === null) {
-    acc = await getDefaultExpenseAccount(userId, cur);
-    usedDefault = true;
-  }
-  if (!acc) {
-    const field = accountFieldName(payload);
-    return {
-      ok: false,
-      code: 'account_not_found',
-      message: `The "${field}" you provided doesn't exist or doesn't belong to your user.`,
-      field,
-    };
-  }
-  if (!acc && usedDefault) {
-    // Rama INALCANZABLE (bug histórico conservado: el `if (!acc)` anterior ya
-    // devuelve). Se mantiene para no cambiar el contrato v1 (deuda D8).
-    return {
-      ok: false,
-      code: 'no_account',
-      message:
-        'No asset account found for this user. Open the app and create a checking account first, or pass the "account_id" field.',
-    };
+  let source: 'account_id' | 'account' | null = null;
+
+  if (options.resolved) {
+    const account = await findRealAccountForUser(
+      { id: options.resolved.accountId, userId },
+      client
+    );
+    if (!account) throw new ResolvedReferenceMissingError('account');
+    acc = account;
+    source = 'account_id';
+  } else {
+    const { account: resolvedAcc, source: payloadSource } = await resolveAccountFromPayload(
+      userId,
+      {
+        account_id: typeof payload.account_id === 'string' ? payload.account_id : undefined,
+        accountId: typeof payload.accountId === 'string' ? payload.accountId : undefined,
+        account: typeof payload.account === 'string' ? payload.account : undefined,
+      },
+      client
+    );
+
+    acc = resolvedAcc;
+    source = payloadSource;
+    if (!acc && source === null) {
+      acc = await getDefaultExpenseAccount(userId, cur, client);
+      usedDefault = true;
+    }
+    if (!acc) {
+      const field = accountFieldName(payload);
+      return {
+        ok: false,
+        code: 'account_not_found',
+        message: `The "${field}" you provided doesn't exist or doesn't belong to your user.`,
+        field,
+      };
+    }
+    if (!acc && usedDefault) {
+      // Rama INALCANZABLE (bug histórico conservado: el `if (!acc)` anterior ya
+      // devuelve). Se mantiene para no cambiar el contrato v1 (deuda D8).
+      return {
+        ok: false,
+        code: 'no_account',
+        message:
+          'No asset account found for this user. Open the app and create a checking account first, or pass the "account_id" field.',
+      };
+    }
   }
 
-  // 7. Doble entrada por construcción
+  // 7. Doble entrada por construcción (idéntica en ambas rutas: la convención
+  //    real ↔ `x_<categoryId>` es innegociable y `direction` fija los lados)
   const virtualAccountId = cat.id ? `x_${cat.id}` : 'x_undefined';
   const fromAccountId = direction === 'expense' ? acc.id : virtualAccountId;
   const toAccountId = direction === 'expense' ? virtualAccountId : acc.id;
 
-  const tx = await db.transaction.create({
+  const tx = await client.transaction.create({
     data: {
       userId,
       type: direction,
@@ -444,8 +794,8 @@ async function recordTransactionForUser(
       categoryId: cat.id,
       description: desc.full,
       occurredOn,
-      tags: 'api_v1',
-      importSource: 'api_v1',
+      tags: options.metadata?.tags ?? 'api_v1',
+      importSource: options.metadata?.importSource ?? 'api_v1',
     },
     include: { category: true },
   });
@@ -507,7 +857,6 @@ async function updateApiTransactionForUser(
   // 1. Ownership: la fila debe ser del usuario Y del tipo esperado.
   const existing = await db.transaction.findFirst({
     where: { id, userId, type: direction },
-    include: { category: true },
   });
   if (!existing) {
     return {
@@ -599,18 +948,19 @@ async function updateApiTransactionForUser(
   const updated = await db.transaction.update({
     where: { id: existing.id },
     data,
-    include: { category: true },
   });
 
-  // Cuenta real de la respuesta (la que NO es virtual).
+  // Proyecciones con scope: una referencia histórica ajena nunca expone
+  // nombre/moneda de cuenta ni metadatos de categoría del otro usuario.
   const realAccountId = direction === 'expense' ? updated.fromAccountId : updated.toAccountId;
-  const acc =
-    realAccountId && !realAccountId.startsWith('x_')
-      ? await db.account.findFirst({
-          where: { id: realAccountId },
-          select: { id: true, name: true, currency: true },
-        })
-      : null;
+  const [acc, category] = await Promise.all([
+    realAccountId && !isVirtualAccountId(realAccountId)
+      ? findRealAccountForUser({ id: realAccountId, userId })
+      : null,
+    updated.categoryId
+      ? findAvailableCategoryForUser({ id: updated.categoryId, userId })
+      : null,
+  ]);
 
   return {
     ok: true,
@@ -619,7 +969,7 @@ async function updateApiTransactionForUser(
       id: updated.id,
       amount: updated.amount,
       currency: updated.currency,
-      category: updated.category?.nameEs || updated.category?.name || null,
+      category: category?.nameEs || category?.name || null,
       description: updated.description,
       date: toDateKey(updated.occurredOn),
       account: acc ? { id: acc.id, name: acc.name, currency: acc.currency } : null,
@@ -691,7 +1041,6 @@ export async function listTransactionsForUser(
           where: { ...v1Where, type: 'expense' },
           orderBy: { occurredOn: 'desc' },
           take: limit,
-          include: { category: true },
         })
       : [],
     wantsIncomes
@@ -699,7 +1048,6 @@ export async function listTransactionsForUser(
           where: { ...v1Where, type: 'income' },
           orderBy: { occurredOn: 'desc' },
           take: limit,
-          include: { category: true },
         })
       : [],
   ]);
@@ -712,21 +1060,17 @@ export async function listTransactionsForUser(
       )
     )
   );
-  const accounts = accountIds.length
-    ? await db.account.findMany({
-        where: { id: { in: accountIds } },
-        select: { id: true, name: true, currency: true },
-      })
-    : [];
+  const accounts = await listRealAccountsForUser({ ids: accountIds, userId });
   const acctMap = new Map(accounts.map((a) => [a.id, a]));
 
   const shapeExpense = (t: (typeof expenses)[number]): ApiTransactionListItem => {
     const acct = acctMap.get(t.fromAccountId);
+    const category = t.categoryId ? categoryMap.get(t.categoryId) : undefined;
     return {
       id: t.id,
       amount: t.amount,
       currency: t.currency,
-      category: t.category?.nameEs || t.category?.name || null,
+      category: category?.nameEs || category?.name || null,
       description: t.description,
       date: toDateKey(t.occurredOn),
       account: acct ? { id: acct.id, name: acct.name, currency: acct.currency } : null,
@@ -735,11 +1079,12 @@ export async function listTransactionsForUser(
 
   const shapeIncome = (t: (typeof incomes)[number]): ApiTransactionListItem => {
     const acct = acctMap.get(t.toAccountId);
+    const category = t.categoryId ? categoryMap.get(t.categoryId) : undefined;
     return {
       id: t.id,
       amount: t.amount,
       currency: t.currency,
-      category: t.category?.nameEs || t.category?.name || null,
+      category: category?.nameEs || category?.name || null,
       description: t.description,
       date: toDateKey(t.occurredOn),
       account: acct ? { id: acct.id, name: acct.name, currency: acct.currency } : null,
@@ -761,33 +1106,39 @@ export async function listTransactionsForUser(
   const legacyTxs = wantsLegacy
     ? await db.transaction.findMany({
         where: legacyWhere,
-        include: {
-          category: { select: { id: true, name: true, nameEs: true, icon: true, color: true } },
-        },
         orderBy: { occurredOn: 'desc' },
         take: limit,
       })
     : [];
 
-  const transactions: LegacyTransactionShape[] = legacyTxs.map((tx) => ({
-    id: tx.id,
-    type: tx.type,
-    amount: tx.amount,
-    currency: tx.currency,
-    description: tx.description,
-    date: toDateKey(tx.occurredOn),
-    categoryId: tx.categoryId,
-    category: tx.category
-      ? {
-          name: tx.category.name,
-          nameEs: tx.category.nameEs,
-          icon: tx.category.icon,
-          color: tx.category.color,
-        }
-      : null,
-    tags: tx.tags ? tx.tags.split(',') : [],
-    importSource: tx.importSource,
-  }));
+  const categoryMap = await availableCategoryMapForUser(userId, [
+    ...expenses.map((transaction) => transaction.categoryId),
+    ...incomes.map((transaction) => transaction.categoryId),
+    ...legacyTxs.map((transaction) => transaction.categoryId),
+  ]);
+
+  const transactions: LegacyTransactionShape[] = legacyTxs.map((tx) => {
+    const category = tx.categoryId ? categoryMap.get(tx.categoryId) : undefined;
+    return {
+      id: tx.id,
+      type: tx.type,
+      amount: tx.amount,
+      currency: tx.currency,
+      description: tx.description,
+      date: toDateKey(tx.occurredOn),
+      categoryId: tx.categoryId,
+      category: category
+        ? {
+            name: category.name,
+            nameEs: category.nameEs,
+            icon: category.icon,
+            color: category.color,
+          }
+        : null,
+      tags: tx.tags ? tx.tags.split(',') : [],
+      importSource: tx.importSource,
+    };
+  });
 
   return {
     expenses: expenses.map(shapeExpense),
@@ -884,6 +1235,8 @@ export async function recordRawTransactionForUser(
   // 5. Cuentas + guard de doble entrada
   const categoryId = payload.categoryId ?? null;
   const virtualAccountId = categoryId ? `x_${categoryId}` : null;
+  // Un destino vacío conserva la resolución histórica de gasto: se materializa
+  // la cuenta virtual de la categoría, nunca una referencia real vacía.
   const resolvedToAccountId =
     payload.toAccountId ||
     (payload.type === 'expense' && virtualAccountId ? virtualAccountId : payload.fromAccountId);
@@ -903,7 +1256,26 @@ export async function recordRawTransactionForUser(
     };
   }
 
-  // 6. Escritura
+  // 6. Propiedad de TODAS las referencias reales y de la categoría. Una fila
+  //    inexistente o ajena se proyecta con el mismo código ya existente; el
+  //    mensaje no incluye ids, nombres ni ningún metadato de la otra fila.
+  const references = await validateTransactionReferencesForUser(userId, {
+    fromAccountId: payload.fromAccountId,
+    toAccountId: resolvedToAccountId,
+    categoryId,
+  });
+  if (!references.ok) {
+    return {
+      ok: false,
+      code: 'invalid_transaction',
+      message:
+        references.reference === 'account'
+          ? 'Account not found or not available for this user'
+          : 'Category not found or not available for this user',
+    };
+  }
+
+  // 7. Escritura
   try {
     const transaction = await db.transaction.create({
       data: {

@@ -17,6 +17,12 @@ import { restoreForUser } from '@/lib/services/restore-service';
 
 const USER_A = 'user-restore-a';
 const OTHER_USER = 'user-restore-b';
+const OWN_ACCOUNT = 'acc-restore-hardening-a';
+const FOREIGN_ACCOUNT = 'acc-restore-hardening-b';
+const CATEGORY_OWN = 'cat-restore-hardening-a';
+const CATEGORY_GLOBAL = 'cat-restore-hardening-global';
+const CATEGORY_FOREIGN = 'cat-restore-hardening-b';
+const CATEGORY_FOREIGN_SYSTEM = 'cat-restore-hardening-b-system';
 
 describe('restore-service — importación masiva idempotente', () => {
   beforeAll(async () => {
@@ -24,6 +30,56 @@ describe('restore-service — importación masiva idempotente', () => {
       data: [
         { id: USER_A, email: 'restore-a@example.invalid', name: 'Restore A', passwordHash: 'not-a-real-hash' },
         { id: OTHER_USER, email: 'restore-b@example.invalid', name: 'Restore B', passwordHash: 'not-a-real-hash' },
+      ],
+    });
+
+    await db.account.createMany({
+      data: [
+        {
+          id: OWN_ACCOUNT,
+          userId: USER_A,
+          name: 'Cuenta propia hardening',
+          currency: 'USD',
+          currentBalance: 100,
+        },
+        {
+          id: FOREIGN_ACCOUNT,
+          userId: OTHER_USER,
+          name: 'Cuenta ajena intacta',
+          currency: 'USD',
+          currentBalance: 700,
+        },
+      ],
+    });
+
+    await db.category.createMany({
+      data: [
+        {
+          id: CATEGORY_OWN,
+          userId: USER_A,
+          name: 'Categoría propia',
+          direction: 'expense',
+        },
+        {
+          id: CATEGORY_GLOBAL,
+          userId: null,
+          name: 'Categoría global',
+          direction: 'expense',
+          isSystem: true,
+        },
+        {
+          id: CATEGORY_FOREIGN,
+          userId: OTHER_USER,
+          name: 'Categoría ajena',
+          direction: 'expense',
+        },
+        {
+          id: CATEGORY_FOREIGN_SYSTEM,
+          userId: OTHER_USER,
+          name: 'Sistema privado ajeno',
+          direction: 'expense',
+          isSystem: true,
+        },
       ],
     });
   });
@@ -218,5 +274,213 @@ describe('restore-service — importación masiva idempotente', () => {
     expect(result.restoredTransactions).toBe(1);
     expect(await db.transaction.count({ where: { userId: USER_A } })).toBe(beforeTx + 1);
     expect(await db.transaction.findUnique({ where: { id: 'tx-restore-mala' } })).toBeNull();
+  });
+
+  it.each(['fromAccountId', 'toAccountId'] as const)(
+    'omite una transacción con cuenta ajena en %s e importa la legítima del mismo lote',
+    async (field) => {
+      const beforeA = await db.transaction.count({ where: { userId: USER_A } });
+      const beforeB = await db.transaction.count({ where: { userId: OTHER_USER } });
+      const rejectedId = `tx-restore-cross-account-${field}`;
+      const restoredId = `tx-restore-legit-account-${field}`;
+      const crossTenant: Record<string, unknown> = {
+        id: rejectedId,
+        type: 'transfer',
+        amount: 25,
+        currency: 'USD',
+        fromAccountId: OWN_ACCOUNT,
+        toAccountId: OWN_ACCOUNT,
+        occurredOn: '2026-12-01T12:00:00.000Z',
+      };
+      crossTenant[field] = FOREIGN_ACCOUNT;
+
+      const result = await restoreForUser(USER_A, {
+        transactions: [
+          crossTenant,
+          {
+            id: restoredId,
+            type: 'expense',
+            amount: 8,
+            currency: 'USD',
+            fromAccountId: OWN_ACCOUNT,
+            toAccountId: `x_${CATEGORY_OWN}`,
+            categoryId: CATEGORY_OWN,
+            occurredOn: '2026-12-01T12:00:00.000Z',
+          },
+        ],
+      });
+
+      expect(result).toEqual({ restoredAccounts: 0, restoredTransactions: 1 });
+      expect(await db.transaction.findUnique({ where: { id: rejectedId } })).toBeNull();
+      expect(await db.transaction.findUnique({ where: { id: restoredId } })).toMatchObject({
+        userId: USER_A,
+        fromAccountId: OWN_ACCOUNT,
+        categoryId: CATEGORY_OWN,
+      });
+      expect(await db.transaction.count({ where: { userId: USER_A } })).toBe(beforeA + 1);
+      expect(await db.transaction.count({ where: { userId: OTHER_USER } })).toBe(beforeB);
+    }
+  );
+
+  it.each(['fromAccountId', 'toAccountId'] as const)(
+    'omite una transacción con %s vacío y no escribe ninguna fila',
+    async (field) => {
+      const before = await db.transaction.count({ where: { userId: USER_A } });
+      const rowId = `tx-restore-empty-account-${field}`;
+      const transaction: Record<string, unknown> = {
+        id: rowId,
+        type: 'expense',
+        amount: 18,
+        currency: 'USD',
+        fromAccountId: OWN_ACCOUNT,
+        toAccountId: `x_${CATEGORY_OWN}`,
+        categoryId: CATEGORY_OWN,
+        occurredOn: '2026-12-02T12:00:00.000Z',
+      };
+      transaction[field] = '';
+
+      const result = await restoreForUser(USER_A, { transactions: [transaction] });
+
+      expect(result).toEqual({ restoredAccounts: 0, restoredTransactions: 0 });
+      expect(await db.transaction.findUnique({ where: { id: rowId } })).toBeNull();
+      expect(await db.transaction.count({ where: { userId: USER_A } })).toBe(before);
+    }
+  );
+
+  it('la colisión con una cuenta de B no la reescribe ni habilita importar contra ella', async () => {
+    const beforeForeignAccount = await db.account.findUnique({
+      where: { id: FOREIGN_ACCOUNT },
+    });
+    const beforeB = await db.transaction.count({ where: { userId: OTHER_USER } });
+
+    const result = await restoreForUser(USER_A, {
+      accounts: [
+        {
+          id: FOREIGN_ACCOUNT,
+          name: 'Cuenta suplantada',
+          currency: 'DOP',
+          currentBalance: 999_999,
+        },
+      ],
+      transactions: [
+        {
+          id: 'tx-restore-account-collision-rejected',
+          type: 'expense',
+          amount: 50,
+          currency: 'USD',
+          fromAccountId: FOREIGN_ACCOUNT,
+          toAccountId: `x_${CATEGORY_OWN}`,
+          categoryId: CATEGORY_OWN,
+          occurredOn: '2026-12-02T12:00:00.000Z',
+        },
+        {
+          id: 'tx-restore-account-collision-legit',
+          type: 'expense',
+          amount: 5,
+          currency: 'USD',
+          fromAccountId: OWN_ACCOUNT,
+          toAccountId: `x_${CATEGORY_OWN}`,
+          categoryId: CATEGORY_OWN,
+          occurredOn: '2026-12-02T12:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result).toEqual({ restoredAccounts: 0, restoredTransactions: 1 });
+    expect(
+      await db.transaction.findUnique({ where: { id: 'tx-restore-account-collision-rejected' } })
+    ).toBeNull();
+    expect(
+      await db.transaction.findUnique({ where: { id: 'tx-restore-account-collision-legit' } })
+    ).toMatchObject({ userId: USER_A, fromAccountId: OWN_ACCOUNT });
+    expect(
+      await db.account.findUnique({ where: { id: FOREIGN_ACCOUNT } })
+    ).toEqual(beforeForeignAccount);
+    expect(await db.transaction.count({ where: { userId: OTHER_USER } })).toBe(beforeB);
+  });
+
+  it.each([CATEGORY_FOREIGN, CATEGORY_FOREIGN_SYSTEM])(
+    'omite una transacción con categoría ajena/no global (%s) y no la cuenta',
+    async (categoryId) => {
+      const beforeA = await db.transaction.count({ where: { userId: USER_A } });
+      const rowId = `tx-restore-cross-category-${categoryId}`;
+
+      const result = await restoreForUser(USER_A, {
+        transactions: [
+          {
+            id: rowId,
+            type: 'expense',
+            amount: 15,
+            currency: 'USD',
+            fromAccountId: OWN_ACCOUNT,
+            toAccountId: `x_${categoryId}`,
+            categoryId,
+            occurredOn: '2026-12-03T12:00:00.000Z',
+          },
+        ],
+      });
+
+      expect(result).toEqual({ restoredAccounts: 0, restoredTransactions: 0 });
+      expect(await db.transaction.findUnique({ where: { id: rowId } })).toBeNull();
+      expect(await db.transaction.count({ where: { userId: USER_A } })).toBe(beforeA);
+    }
+  );
+
+  it('acepta una categoría GLOBAL estricta y conserva el conteo/shape de éxito', async () => {
+    const result = await restoreForUser(USER_A, {
+      transactions: [
+        {
+          id: 'tx-restore-global-category',
+          type: 'expense',
+          amount: 12,
+          currency: 'USD',
+          fromAccountId: OWN_ACCOUNT,
+          toAccountId: `x_${CATEGORY_GLOBAL}`,
+          categoryId: CATEGORY_GLOBAL,
+          occurredOn: '2026-12-04T12:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result).toEqual({ restoredAccounts: 0, restoredTransactions: 1 });
+    expect(
+      await db.transaction.findUnique({ where: { id: 'tx-restore-global-category' } })
+    ).toMatchObject({ userId: USER_A, categoryId: CATEGORY_GLOBAL });
+  });
+
+  it('la colisión con una transacción de B no reescribe ni reasigna la fila ajena', async () => {
+    const foreignTx = await db.transaction.create({
+      data: {
+        id: 'tx-restore-foreign-existing',
+        userId: OTHER_USER,
+        type: 'expense',
+        amount: 33,
+        currency: 'USD',
+        fromAccountId: FOREIGN_ACCOUNT,
+        toAccountId: `x_${CATEGORY_FOREIGN}`,
+        categoryId: CATEGORY_FOREIGN,
+        description: 'Original de B',
+        occurredOn: new Date('2026-12-05T12:00:00.000Z'),
+      },
+    });
+
+    const result = await restoreForUser(USER_A, {
+      transactions: [
+        {
+          id: foreignTx.id,
+          type: 'expense',
+          amount: 999,
+          currency: 'DOP',
+          fromAccountId: OWN_ACCOUNT,
+          toAccountId: `x_${CATEGORY_OWN}`,
+          categoryId: CATEGORY_OWN,
+          description: 'Intento de sobrescritura',
+          occurredOn: '2026-12-06T12:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result).toEqual({ restoredAccounts: 0, restoredTransactions: 0 });
+    expect(await db.transaction.findUnique({ where: { id: foreignTx.id } })).toEqual(foreignTx);
   });
 });

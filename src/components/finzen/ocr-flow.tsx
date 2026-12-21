@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useRef } from 'react';
+import { useId, useState, useRef } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -24,6 +24,12 @@ type Step = 'upload' | 'scanning' | 'review' | 'done';
 export function OcrFlow({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   const { locale, accounts, categories, baseCurrency, addTransaction } = useFinZenStore();
   const t = translations[locale];
+  const merchantInputId = useId();
+  const amountInputId = useId();
+  const currencySelectId = useId();
+  const categorySelectId = useId();
+  const accountSelectId = useId();
+  const dateInputId = useId();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>('upload');
   const [progress, setProgress] = useState(0);
@@ -131,16 +137,16 @@ export function OcrFlow({ onOpenChange }: { onOpenChange: (open: boolean) => voi
         {step === 'review' && (
           <div className="space-y-4 mt-2">
             {imagePreview && <div className="flex gap-3"><div className="w-20 h-20 rounded-lg overflow-hidden border border-border shrink-0"><img src={imagePreview} alt="Receipt" className="w-full h-full object-cover" /></div><div className="flex-1">{receipt && <span className="text-xs text-muted-foreground">{receipt.confidence.toFixed(0)}%</span>}</div></div>}
-            <div className="space-y-2"><Label className="text-xs text-muted-foreground">{t['ocr.merchant']}</Label><Input value={merchant} onChange={e => setMerchant(e.target.value)} className="h-11" /></div>
+            <div className="space-y-2"><Label htmlFor={merchantInputId} className="text-xs text-muted-foreground">{t['ocr.merchant']}</Label><Input id={merchantInputId} value={merchant} onChange={e => setMerchant(e.target.value)} className="h-11" /></div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2"><Label className="text-xs text-muted-foreground">{t['tx.amount']}</Label><div className="relative"><Input type="text" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value.replace(/[^\d.,]/g, ''))} placeholder="0.00" className="h-11 font-mono text-right pr-10" /><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">{CURRENCIES[currency].symbol}</span></div></div>
-              <div className="space-y-2"><CurrencySelect value={currency} onChange={setCurrency} label={t['common.currency']} /></div>
+              <div className="space-y-2"><Label htmlFor={amountInputId} className="text-xs text-muted-foreground">{t['tx.amount']}</Label><div className="relative"><Input id={amountInputId} type="text" inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value.replace(/[^\d.,]/g, ''))} placeholder="0.00" className="h-11 font-mono text-right pr-10" /><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">{CURRENCIES[currency].symbol}</span></div></div>
+              <div className="space-y-2"><CurrencySelect id={currencySelectId} value={currency} onChange={setCurrency} label={t['common.currency']} /></div>
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-2"><Label className="text-xs text-muted-foreground">{t['common.category']}</Label><Select value={categoryId} onValueChange={setCategoryId}><SelectTrigger className="h-11"><SelectValue placeholder="—" /></SelectTrigger><SelectContent>{expenseCategories.map(c => <SelectItem key={c.id} value={c.id}><span className="flex items-center gap-2"><span>{c.icon}</span>{localizedCategoryName(c, locale)}</span></SelectItem>)}</SelectContent></Select></div>
-              <div className="space-y-2"><Label className="text-xs text-muted-foreground">{t['common.account']}</Label>{accounts.length > 0 ? <Select value={accountId} onValueChange={setAccountId}><SelectTrigger className="h-11"><SelectValue placeholder="—" /></SelectTrigger><SelectContent>{accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select> : <div className="h-11 rounded-md border-2 border-dashed border-warning/40 flex items-center justify-center"><span className="text-xs text-warning">{t['ocr.createAccountWarning']}</span></div>}</div>
+              <div className="space-y-2"><Label htmlFor={categorySelectId} className="text-xs text-muted-foreground">{t['common.category']}</Label><Select value={categoryId} onValueChange={setCategoryId}><SelectTrigger id={categorySelectId} className="h-11"><SelectValue placeholder="—" /></SelectTrigger><SelectContent>{expenseCategories.map(c => <SelectItem key={c.id} value={c.id}><span className="flex items-center gap-2"><span>{c.icon}</span>{localizedCategoryName(c, locale)}</span></SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-2"><Label htmlFor={accountSelectId} className="text-xs text-muted-foreground">{t['common.account']}</Label>{accounts.length > 0 ? <Select value={accountId} onValueChange={setAccountId}><SelectTrigger id={accountSelectId} className="h-11"><SelectValue placeholder="—" /></SelectTrigger><SelectContent>{accounts.map(a => <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>)}</SelectContent></Select> : <div className="h-11 rounded-md border-2 border-dashed border-warning/40 flex items-center justify-center"><span className="text-xs text-warning">{t['ocr.createAccountWarning']}</span></div>}</div>
             </div>
-            <div className="space-y-2"><Label className="text-xs text-muted-foreground">{t['tx.date']}</Label><Input type="date" value={date} onChange={e => setDate(e.target.value)} className="h-11" /></div>
+            <div className="space-y-2"><Label htmlFor={dateInputId} className="text-xs text-muted-foreground">{t['tx.date']}</Label><Input id={dateInputId} type="date" value={date} onChange={e => setDate(e.target.value)} className="h-11" /></div>
             <Button onClick={handleSave} className="w-full h-11">{t['ocr.saveExpense']}</Button>
           </div>
         )}

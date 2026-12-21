@@ -9,7 +9,7 @@
 - **Skills:** transversal (afecta a `record_expense`, `record_income`, `update_transaction`, `delete_transaction` y a la ruta legacy `POST /api/agent/transactions`)
 - **Rutas:** `src/app/api/v1/expenses/route.ts`, `src/app/api/v1/incomes/route.ts`, `src/app/api/v1/expenses/[id]/route.ts`, `src/app/api/v1/incomes/[id]/route.ts`, `src/app/api/agent/transactions/route.ts`
 - **Servicio:** `src/lib/services/double-entry.ts` (guard puro), `src/lib/services/transactions-service.ts` (constructor de asientos)
-- **Última actualización:** `2026-12-01`
+- **Última actualización:** `2026-12-14`
 
 ## 1. Objetivo
 
@@ -158,6 +158,15 @@ categoría y a la vez ser "inexistente" como cuenta.
    ingreso, el servicio comprueba que el lado virtual sea exactamente
    `x_<categoryId>` de la categoría del snapshot ⇒ si no, `invalid_transaction`
    con **0 escrituras**.
+9. **[IMPLEMENTADO — Incremento B] La propiedad de referencias es ORTONORMAL
+   al guard**: el hardening (`docs/specs/security-hardening.md`) añade la
+   validación de **propiedad** (cuenta real del `userId`; categoría propia o
+   global `userId: null` **Y** `isSystem: true`) en las rutas internas y en el
+   legacy **sin tocar el guard puro ni sus 2 casos inequívocos**. B no añade
+   casos de doble entrada: valida a quién pertenece lo referenciado, no la
+   forma del asiento. El `400 invalid_transaction` del legacy pasa a
+   dispararse también por referencia ajena/inexistente (código ya existente,
+   headers intactos).
 
 ## 7. i18n y a11y
 
@@ -195,3 +204,5 @@ categoría y a la vez ser "inexistente" como cuenta.
 - `docs/specs/services.md` — dónde vive el guard y cómo lo usa el adaptador.
 - `docs/specs/undo.md` — la comprobación de la convención al restaurar.
 - `docs/specs/accounts-categories.md` — cuentas reales y categorías.
+- `docs/specs/security-hardening.md` — la propiedad de las referencias que B
+  valida (ortogonal al guard).

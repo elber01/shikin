@@ -9,7 +9,7 @@
 - **Skills:** `create_account`, `update_account`, `delete_account`, `list_accounts`, `list_categories`, `normalize_category_color`
 - **Rutas:** `src/app/api/accounts/route.ts`, `src/app/api/accounts/[id]/route.ts`, `src/app/api/categories/route.ts`, `src/app/api/categories/[id]/route.ts`, `src/app/api/v1/accounts/route.ts`, `src/app/api/v1/accounts/[id]/route.ts`, `src/app/api/v1/categories/route.ts`, `src/app/api/agent/accounts/route.ts`, `src/app/api/agent/categories/route.ts`
 - **Servicio:** `src/lib/services/accounts-service.ts`, `src/lib/services/categories-service.ts`, `src/lib/finzen/category-color.ts`
-- **Última actualización:** `2026-12-01`
+- **Última actualización:** `2026-12-14`
 
 ## 1. Objetivo
 
@@ -204,7 +204,10 @@ viven en `src/lib/services/accounts-service.ts` y
 8. **Las categorías de sistema** (`userId: null`, `isSystem: true`) son
    visibles en la UI interna (`includeSystem: true`) pero **no** editables ni
    borrables por las rutas internas; en v1 **no se listan** (la resolución de
-   categoría solo busca las propias).
+   categoría solo busca las propias). **[IMPLEMENTADO — Incremento B]** la
+   condición estricta `userId: null` **Y** `isSystem: true` pasa a aplicarse en
+   **todas** las validaciones que aceptan categorías (una `isSystem: true`
+   privada de otro usuario **no autoriza**) — `docs/specs/security-hardening.md`.
 9. **`sortOrder`**: al crear, `max(sortOrder) + 1` del usuario.
 10. **No hay dedup por nombre**: el schema no tiene `unique` sobre `name` ⇒
     dos cuentas (o categorías) pueden llamarse igual.
@@ -262,3 +265,5 @@ v1 que las consumen).
 - `docs/specs/undo.md` — los recibos que emiten los DELETE.
 - `docs/specs/budgets.md` — la integridad categoría ↔ partida de presupuesto.
 - `docs/specs/client-data-model.md` — los DTOs de `Account` y `Category`.
+- `docs/specs/security-hardening.md` — la categoría global estricta y las
+  proyecciones scoped (Incremento B, aprobado).

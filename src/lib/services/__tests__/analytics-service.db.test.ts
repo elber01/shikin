@@ -22,9 +22,16 @@ import {
 
 const USER_C = 'user-an-c';
 const USER_D = 'user-an-d';
+const USER_E = 'user-an-e';
 
 const CAT_EXPENSE = 'cat-an-expense';
 const CAT_INCOME = 'cat-an-income';
+const CAT_FOREIGN = 'cat-an-foreign-private';
+const CAT_GLOBAL = 'cat-an-global';
+const ACCOUNT_E = 'acc-an-e';
+const TX_E_FOREIGN = 'tx-an-e-foreign-category';
+const TX_E_GLOBAL = 'tx-an-e-global-category';
+const TX_E_UNCATEGORIZED = 'tx-an-e-uncategorized';
 
 describe('analytics-service — patrimonio, resumen y presupuesto', () => {
   beforeAll(async () => {
@@ -148,10 +155,126 @@ describe('analytics-service — patrimonio, resumen y presupuesto', () => {
         },
       },
     });
+
+    // Fixtures aislados para proyecciones históricas: E es dueño de las
+    // transacciones/presupuesto, pero una referencia apunta a la privada de D.
+    await db.user.create({
+      data: {
+        id: USER_E,
+        email: 'an-e@example.invalid',
+        name: 'AN E',
+        passwordHash: 'not-a-real-hash',
+        baseCurrency: 'USD',
+        preferredLang: 'es',
+      },
+    });
+    await db.account.create({
+      data: {
+        id: ACCOUNT_E,
+        userId: USER_E,
+        name: 'Cuenta propia E',
+        accountType: 'asset',
+        currency: 'USD',
+        currentBalance: 0,
+      },
+    });
+    await db.category.createMany({
+      data: [
+        {
+          id: CAT_FOREIGN,
+          userId: USER_D,
+          name: 'Nombre privado de D',
+          nameEs: 'Categoría privada de D',
+          icon: '🔒',
+          direction: 'expense',
+        },
+        {
+          id: CAT_GLOBAL,
+          userId: null,
+          name: 'Global utilities',
+          nameEs: 'Servicios globales',
+          icon: '🌐',
+          direction: 'expense',
+          isSystem: true,
+        },
+      ],
+    });
+    await db.transaction.createMany({
+      data: [
+        {
+          id: TX_E_FOREIGN,
+          userId: USER_E,
+          type: 'expense',
+          amount: 25,
+          currency: 'USD',
+          fromAccountId: ACCOUNT_E,
+          toAccountId: `x_${CAT_FOREIGN}`,
+          categoryId: CAT_FOREIGN,
+          description: 'Gasto histórico con categoría no disponible',
+          occurredOn: new Date(2026, 10, 9, 12, 0, 0),
+          tags: 'legacy',
+          importSource: 'manual',
+        },
+        {
+          id: TX_E_GLOBAL,
+          userId: USER_E,
+          type: 'expense',
+          amount: 75,
+          currency: 'USD',
+          fromAccountId: ACCOUNT_E,
+          toAccountId: `x_${CAT_GLOBAL}`,
+          categoryId: CAT_GLOBAL,
+          description: 'Gasto con categoría global válida',
+          occurredOn: new Date(2026, 10, 8, 12, 0, 0),
+          tags: 'manual',
+          importSource: 'manual',
+        },
+        {
+          id: TX_E_UNCATEGORIZED,
+          userId: USER_E,
+          type: 'expense',
+          amount: 5,
+          currency: 'USD',
+          fromAccountId: ACCOUNT_E,
+          toAccountId: 'x_uncategorized',
+          categoryId: null,
+          description: 'Gasto sin categoría',
+          occurredOn: new Date(2026, 10, 7, 12, 0, 0),
+          tags: 'manual',
+          importSource: 'manual',
+        },
+      ],
+    });
+    await db.budget.create({
+      data: {
+        id: 'budget-an-e',
+        userId: USER_E,
+        name: 'Presupuesto histórico E',
+        period: 'monthly',
+        startDate: new Date(2026, 10, 1, 12, 0, 0),
+        endDate: new Date(2026, 10, 30, 12, 0, 0),
+        items: {
+          create: [
+            {
+              id: 'budget-an-e-item-foreign',
+              categoryId: CAT_FOREIGN,
+              plannedAmount: 100,
+              alertThresholdPct: 80,
+            },
+            {
+              id: 'budget-an-e-item-global',
+              categoryId: CAT_GLOBAL,
+              plannedAmount: 200,
+              alertThresholdPct: 80,
+            },
+          ],
+        },
+      },
+    });
   });
 
   afterAll(async () => {
-    await db.user.deleteMany({ where: { id: { in: [USER_C, USER_D] } } });
+    await db.user.deleteMany({ where: { id: { in: [USER_C, USER_D, USER_E] } } });
     await db.$disconnect();
     Reflect.deleteProperty(globalThis, 'prisma');
   });
@@ -208,6 +331,25 @@ describe('analytics-service — patrimonio, resumen y presupuesto', () => {
     expect(result.recentTransactions.every((tx) => tx.id !== 'tx-an-other-user')).toBe(true);
   });
 
+  it('las recientes legacy ocultan una categoría histórica no disponible y conservan una global', async () => {
+    const result = await getMonthlySummaryForUser(USER_E, '2026-11', 'USD');
+    const foreign = result.recentTransactions.find((tx) => tx.id === TX_E_FOREIGN);
+    const global = result.recentTransactions.find((tx) => tx.id === TX_E_GLOBAL);
+    const uncategorized = result.recentTransactions.find(
+      (tx) => tx.id === TX_E_UNCATEGORIZED
+    );
+
+    expect(result.recentTransactions).toHaveLength(3);
+    expect(foreign).toMatchObject({ category: null, categoryEs: null });
+    expect(global).toMatchObject({
+      category: 'Global utilities',
+      categoryEs: 'Servicios globales',
+    });
+    expect(uncategorized).toMatchObject({ category: null, categoryEs: null });
+    expect(JSON.stringify(result.recentTransactions)).not.toContain('Nombre privado de D');
+    expect(JSON.stringify(result.recentTransactions)).not.toContain('Categoría privada de D');
+  });
+
   it('el resumen v1 NO convierte (contrato congelado) y usa la moneda MÁS FRECUENTE', async () => {
     const result = await getV1MonthlySummaryForUser(USER_C, '2026-11');
 
@@ -226,6 +368,20 @@ describe('analytics-service — patrimonio, resumen y presupuesto', () => {
   it('el resumen v1 excluye las transacciones de otro usuario', async () => {
     const result = await getV1MonthlySummaryForUser(USER_C, '2026-11');
     expect(result.expenses.total).toBe(100);
+  });
+
+  it('el resumen v1 agrega lo no disponible en Sin categoría sin filtrar el nombre ajeno', async () => {
+    const result = await getV1MonthlySummaryForUser(USER_E, '2026-11');
+
+    expect(result.expenses.total).toBe(105);
+    expect(result.expenses.count).toBe(3);
+    expect(result.expenses.byCategory).toEqual([
+      { category: 'Servicios globales', total: 75, count: 1 },
+      // 25 con categoría privada histórica + 5 realmente sin categoría.
+      { category: 'Sin categoría', total: 30, count: 2 },
+    ]);
+    expect(JSON.stringify(result)).not.toContain('Nombre privado de D');
+    expect(JSON.stringify(result)).not.toContain('Categoría privada de D');
   });
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -260,6 +416,32 @@ describe('analytics-service — patrimonio, resumen y presupuesto', () => {
     expect(result.period.to).toBe('2026-11-30');
     expect(result.items[0].spent).toBe(300); // 200 (oct) + 100 (nov)
     expect(result.items[0].pct).toBe(75);
+  });
+
+  it('budget-progress excluye la partida no disponible y conserva la global con su gasto', async () => {
+    const result = await getBudgetProgressForUser(
+      USER_E,
+      { kind: 'month', month: '2026-11' },
+      'USD'
+    );
+
+    expect(result.items).toEqual([
+      {
+        category: 'Global utilities',
+        categoryEs: 'Servicios globales',
+        icon: '🌐',
+        planned: 200,
+        spent: 75,
+        remaining: 125,
+        pct: 37.5,
+        threshold: 80,
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toContain('Nombre privado de D');
+    expect(JSON.stringify(result)).not.toContain('Categoría privada de D');
+
+    // Control A/B: la exclusión es de lectura; las dos partidas persisten.
+    expect(await db.budgetItem.count({ where: { budgetId: 'budget-an-e' } })).toBe(2);
   });
 
   it('sin presupuesto la lista de partidas está vacía (sin inventar datos)', async () => {

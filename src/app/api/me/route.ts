@@ -1,17 +1,17 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import { db } from '@/lib/db';
+import { deleteUserAccountForUser } from '@/lib/services/user-service';
 
 // Get current user profile (including preferences)
 export async function GET() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   const user = await db.user.findUnique({
-    where: { id: session.user.id },
+    where: { id: userId },
     select: {
       id: true,
       email: true,
@@ -31,8 +31,8 @@ export async function GET() {
 
 // Update user preferences (lang, currency, theme)
 export async function PATCH(req: Request) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -40,7 +40,7 @@ export async function PATCH(req: Request) {
   const { preferredLang, baseCurrency, theme, name } = body;
 
   const updated = await db.user.update({
-    where: { id: session.user.id },
+    where: { id: userId },
     data: {
       preferredLang: preferredLang ?? undefined,
       baseCurrency: baseCurrency ?? undefined,
@@ -61,33 +61,22 @@ export async function PATCH(req: Request) {
 }
 
 // Delete account permanently (settings → danger zone).
-// El schema no tiene FKs — la cascada es manual. Orden: dependencias primero.
 export async function DELETE() {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
-  const userId = session.user.id as string;
 
   try {
-    await db.transaction.deleteMany({ where: { userId } });
-
-    const budgets = await db.budget.findMany({ where: { userId }, select: { id: true } });
-    if (budgets.length > 0) {
-      await db.budgetItem.deleteMany({ where: { budgetId: { in: budgets.map((b) => b.id) } } });
+    const result = await deleteUserAccountForUser(userId);
+    if (!result.ok) {
+      return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
-    await db.budget.deleteMany({ where: { userId } });
-
-    await db.account.deleteMany({ where: { userId } });
-    await db.category.deleteMany({ where: { userId } });
-    await db.apiKey.deleteMany({ where: { userId } });
-    await db.session.deleteMany({ where: { userId } });
-
-    await db.user.delete({ where: { id: userId } });
 
     return NextResponse.json({ success: true });
   } catch (error) {
-    console.error('[finzen] DELETE /api/me failed:', error);
+    const name = error instanceof Error ? error.name : 'UnknownError';
+    console.error('[finzen] DELETE /api/me failed', { name });
     return NextResponse.json({ error: 'Failed to delete account' }, { status: 500 });
   }
 }

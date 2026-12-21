@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useId, useRef } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -22,7 +22,7 @@ import { format } from 'date-fns';
 import { dateFnsLocale } from '@/lib/finzen/date-locale';
 import { toast } from 'sonner';
 import { useFinZenStore } from '@/store/finzen-store';
-import { translations } from '@/lib/finzen/i18n';
+import { translations, type TranslationKey } from '@/lib/finzen/i18n';
 import { CURRENCIES, type CurrencyCode } from '@/lib/finzen/currency';
 import { toStorageISOString } from '@/lib/finzen/date-utils';
 import { localizedCategoryName } from '@/lib/finzen/localize';
@@ -30,8 +30,22 @@ import type { TransactionType } from '@/store/finzen-store';
 import { ConfirmDelete } from '@/components/finzen/ui/confirm-delete';
 import { CurrencySelect } from '@/components/finzen/ui/currency-select';
 import { useUndo } from '@/hooks/use-undo';
+import {
+  validateTransactionForm,
+  type TransactionFormType,
+  type TransactionFormValidationError,
+} from '@/lib/finzen/transaction-form-validation';
 
-type TxType = 'expense' | 'income' | 'transfer';
+type TxType = TransactionFormType;
+
+const VALIDATION_ERROR_MESSAGE: Record<TransactionFormValidationError, TranslationKey> = {
+  invalid_amount: 'tx.invalidAmount',
+  source_account_required: 'tx.selectSourceAccount',
+  expense_category_required: 'tx.selectExpenseCategory',
+  income_category_required: 'tx.selectIncomeCategory',
+  destination_account_required: 'tx.selectDestinationAccount',
+  transfer_accounts_required: 'tx.selectBothAccounts',
+};
 
 export function AddTransactionSheet() {
   const {
@@ -49,6 +63,13 @@ export function AddTransactionSheet() {
   } = useFinZenStore();
   const t = translations[locale];
   const { offerUndo } = useUndo();
+  const amountInputId = useId();
+  const currencySelectId = useId();
+  const fromAccountSelectId = useId();
+  const toAccountSelectId = useId();
+  const categorySelectId = useId();
+  const descriptionInputId = useId();
+  const dateButtonId = useId();
 
   const isEditMode = editingTransactionId !== null;
   const editingTx = editingTransactionId
@@ -183,25 +204,17 @@ export function AddTransactionSheet() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const numericAmount = Number(amount.replace(',', '.'));
-    if (!numericAmount || numericAmount <= 0) {
-      toast.error(t['tx.saveFailed'], { description: t['tx.invalidAmount'] });
-      return;
-    }
-    // Validation per type
-    if (txType === 'expense' && !fromAccountId) {
-      toast.error(t['tx.saveFailed'], { description: t['tx.selectSourceAccount'] });
-      return;
-    }
-    if (txType === 'income' && !categoryId) {
-      toast.error(t['tx.saveFailed'], { description: t['tx.selectIncomeCategory'] });
-      return;
-    }
-    if (txType === 'income' && !toAccountId) {
-      toast.error(t['tx.saveFailed'], { description: t['tx.selectDestinationAccount'] });
-      return;
-    }
-    if (txType === 'transfer' && (!fromAccountId || !toAccountId)) {
-      toast.error(t['tx.saveFailed'], { description: t['tx.selectBothAccounts'] });
+    const validationError = validateTransactionForm({
+      type: txType,
+      amount: numericAmount,
+      fromAccountId,
+      toAccountId,
+      categoryId,
+    });
+    if (validationError) {
+      toast.error(t['tx.saveFailed'], {
+        description: t[VALIDATION_ERROR_MESSAGE[validationError]],
+      });
       return;
     }
 
@@ -271,6 +284,7 @@ export function AddTransactionSheet() {
     <Sheet open={addSheetOpen} onOpenChange={handleClose}>
       <SheetContent
         side="bottom"
+        closeLabel={t['common.close']}
         className="h-[92vh] sm:h-auto sm:max-h-[88vh] sm:max-w-lg sm:m-auto sm:rounded-xl overflow-y-auto scroll-area"
       >
         <SheetHeader>
@@ -301,10 +315,16 @@ export function AddTransactionSheet() {
 
           {/* Amount + currency */}
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['tx.amount']}</Label>
+            <Label htmlFor={amountInputId} className="text-xs text-muted-foreground">
+              {t['tx.amount']}
+            </Label>
+            <Label htmlFor={currencySelectId} className="sr-only">
+              {t['common.currency']}
+            </Label>
             <div className="flex gap-2">
               <div className="relative flex-1">
                 <Input
+                  id={amountInputId}
                   type="text"
                   inputMode="decimal"
                   value={amount}
@@ -316,35 +336,38 @@ export function AddTransactionSheet() {
                   {CURRENCIES[currency].symbol}
                 </span>
               </div>
-              <CurrencySelect value={currency} onChange={setCurrency} className="w-24 h-14" />
+              <CurrencySelect
+                id={currencySelectId}
+                value={currency}
+                onChange={setCurrency}
+                className="w-24 h-14"
+              />
             </div>
           </div>
 
           {/* From / To — adapts based on transaction type */}
           {txType === 'expense' && (
             /* Expense: From account → To category */
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 *:min-w-0">
               <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">{t['tx.fromAccount']}</Label>
+                <Label htmlFor={fromAccountSelectId} className="text-xs text-muted-foreground">{t['tx.fromAccount']}</Label>
                 <Select value={fromAccountId} onValueChange={setFromAccountId}>
-                  <SelectTrigger className="h-11 w-full">
+                  <SelectTrigger id={fromAccountSelectId} className="h-11 w-full">
                     <SelectValue placeholder="—" />
                   </SelectTrigger>
                   <SelectContent>
-                    {accounts
-                      .filter((a) => a.subType !== 'credit_card' || a.currentBalance !== 0)
-                      .map((a) => (
-                        <SelectItem key={a.id} value={a.id}>
-                          {a.name}
-                        </SelectItem>
-                      ))}
+                    {accounts.map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.name}
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">{t['tx.toCategory']}</Label>
+                <Label htmlFor={categorySelectId} className="text-xs text-muted-foreground">{t['tx.toCategory']}</Label>
                 <Select value={categoryId} onValueChange={setCategoryId}>
-                  <SelectTrigger className="h-11 w-full">
+                  <SelectTrigger id={categorySelectId} className="h-11 w-full">
                     <SelectValue placeholder="—" />
                   </SelectTrigger>
                   <SelectContent>
@@ -364,13 +387,13 @@ export function AddTransactionSheet() {
 
           {txType === 'income' && (
             /* Income: From category (source) → To account (destination) */
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 *:min-w-0">
               <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">
+                <Label htmlFor={categorySelectId} className="text-xs text-muted-foreground">
                   {t['tx.categorySource']}
                 </Label>
                 <Select value={categoryId} onValueChange={setCategoryId}>
-                  <SelectTrigger className="h-11 w-full">
+                  <SelectTrigger id={categorySelectId} className="h-11 w-full">
                     <SelectValue placeholder="—" />
                   </SelectTrigger>
                   <SelectContent>
@@ -386,9 +409,9 @@ export function AddTransactionSheet() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">{t['tx.toAccount']}</Label>
+                <Label htmlFor={toAccountSelectId} className="text-xs text-muted-foreground">{t['tx.toAccount']}</Label>
                 <Select value={toAccountId} onValueChange={setToAccountId}>
-                  <SelectTrigger className="h-11 w-full">
+                  <SelectTrigger id={toAccountSelectId} className="h-11 w-full">
                     <SelectValue placeholder="—" />
                   </SelectTrigger>
                   <SelectContent>
@@ -405,11 +428,11 @@ export function AddTransactionSheet() {
 
           {txType === 'transfer' && (
             /* Transfer: From account → To account */
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 *:min-w-0">
               <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">{t['tx.fromAccount']}</Label>
+                <Label htmlFor={fromAccountSelectId} className="text-xs text-muted-foreground">{t['tx.fromAccount']}</Label>
                 <Select value={fromAccountId} onValueChange={setFromAccountId}>
-                  <SelectTrigger className="h-11 w-full">
+                  <SelectTrigger id={fromAccountSelectId} className="h-11 w-full">
                     <SelectValue placeholder="—" />
                   </SelectTrigger>
                   <SelectContent>
@@ -422,9 +445,9 @@ export function AddTransactionSheet() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label className="text-xs text-muted-foreground">{t['tx.toAccount']}</Label>
+                <Label htmlFor={toAccountSelectId} className="text-xs text-muted-foreground">{t['tx.toAccount']}</Label>
                 <Select value={toAccountId} onValueChange={setToAccountId}>
-                  <SelectTrigger className="h-11 w-full">
+                  <SelectTrigger id={toAccountSelectId} className="h-11 w-full">
                     <SelectValue placeholder="—" />
                   </SelectTrigger>
                   <SelectContent>
@@ -443,8 +466,11 @@ export function AddTransactionSheet() {
 
           {/* Description */}
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['tx.description']}</Label>
+            <Label htmlFor={descriptionInputId} className="text-xs text-muted-foreground">
+              {t['tx.description']}
+            </Label>
             <Input
+              id={descriptionInputId}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder={t['tx.descriptionPlaceholder']}
@@ -454,10 +480,12 @@ export function AddTransactionSheet() {
 
           {/* Date */}
           <div className="space-y-2">
-            <Label className="text-xs text-muted-foreground">{t['tx.date']}</Label>
+            <Label htmlFor={dateButtonId} className="text-xs text-muted-foreground">
+              {t['tx.date']}
+            </Label>
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="outline" className="w-full h-11 justify-start font-normal">
+                <Button id={dateButtonId} variant="outline" className="w-full h-11 justify-start font-normal">
                   <CalendarIcon className="w-4 h-4 mr-2" />
                   {format(date, 'PPP', { locale: dateFnsLocale(locale) })}
                 </Button>
@@ -473,12 +501,11 @@ export function AddTransactionSheet() {
             </Popover>
           </div>
 
-          {/* Receipt attachment (mock) — [UX fix] badge honesto: es un botón
-              que aún no funciona; no debe parecer funcional */}
+          {/* Receipt attachment — acción futura honestamente deshabilitada. */}
           <button
             type="button"
-            className="w-full h-11 rounded-md border border-dashed border-border text-sm text-muted-foreground hover:bg-surface-2 flex items-center justify-center gap-2"
-            onClick={() => toast.info(t['tx.receiptSoon'])}
+            disabled
+            className="w-full h-11 rounded-md border border-dashed border-border text-sm text-muted-foreground cursor-not-allowed opacity-60 flex items-center justify-center gap-2"
           >
             <Paperclip className="w-4 h-4" />
             {t['tx.attachReceipt']}

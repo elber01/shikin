@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import { Label } from '@/components/ui/label';
 import {
   Select,
@@ -21,6 +22,12 @@ export interface CurrencySelectProps {
   disabled?: boolean;
   /** Clases del trigger (p. ej. `w-24 h-14` en el sheet de transacción). */
   className?: string;
+  /** Id del trigger para asociarlo a un Label externo o al etiquetado interno. */
+  id?: string;
+  /** Nombre accesible alternativo cuando no existe una etiqueta asociada. */
+  'aria-label'?: string;
+  /** Referencia accesible alternativa a una o varias etiquetas externas. */
+  'aria-labelledby'?: string;
 }
 
 /**
@@ -35,14 +42,24 @@ export function CurrencySelect({
   showName = false,
   disabled,
   className,
+  id,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
 }: CurrencySelectProps) {
+  const generatedId = useId();
+  const triggerId = id ?? generatedId;
   const select = (
     <Select
       value={value}
       onValueChange={(v) => onChange(v as CurrencyCode)}
       disabled={disabled}
     >
-      <SelectTrigger className={cn('h-11', className)}>
+      <SelectTrigger
+        id={triggerId}
+        aria-label={ariaLabel}
+        aria-labelledby={ariaLabelledBy}
+        className={cn('h-11', className)}
+      >
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
@@ -62,7 +79,9 @@ export function CurrencySelect({
 
   return (
     <div className="space-y-2">
-      <Label className="text-xs text-muted-foreground">{label}</Label>
+      <Label htmlFor={triggerId} className="text-xs text-muted-foreground">
+        {label}
+      </Label>
       {select}
     </div>
   );

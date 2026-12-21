@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth/auth-options';
+import { getSessionUserId } from '@/lib/auth/session';
 import { db } from '@/lib/db';
 import { deleteAccountForUser } from '@/lib/services/accounts-service';
 
@@ -8,8 +7,8 @@ export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -18,7 +17,7 @@ export async function PATCH(
   const { name, subType, accountType, currency, currentBalance, institution } = body;
 
   const existing = await db.account.findFirst({
-    where: { id, userId: session.user.id },
+    where: { id, userId },
   });
 
   if (!existing) {
@@ -44,8 +43,8 @@ export async function DELETE(
   req: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) {
+  const userId = await getSessionUserId();
+  if (!userId) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -53,7 +52,7 @@ export async function DELETE(
 
   // Delegate to the service layer — refuses to delete accounts with linked
   // transactions (409) to preserve the double-entry history.
-  const result = await deleteAccountForUser(session.user.id, id);
+  const result = await deleteAccountForUser(userId, id);
   if (!result.ok) {
     if (result.code === 'not_found') {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
