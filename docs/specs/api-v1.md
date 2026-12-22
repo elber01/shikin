@@ -9,7 +9,7 @@
 - **Skills:** `record_expense`, `record_income`, `update_transaction`, `delete_transaction`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `list_categories`, `create_account`, `update_account`, `delete_account`, `list_accounts`
 - **Rutas:** `src/app/api/v1/expenses/route.ts`, `src/app/api/v1/expenses/[id]/route.ts`, `src/app/api/v1/incomes/route.ts`, `src/app/api/v1/incomes/[id]/route.ts`, `src/app/api/v1/summary/route.ts`, `src/app/api/v1/accounts/route.ts`, `src/app/api/v1/accounts/[id]/route.ts`, `src/app/api/v1/net-worth/route.ts`, `src/app/api/v1/budget-progress/route.ts`, `src/app/api/v1/alerts/route.ts`, `src/app/api/v1/categories/route.ts`
 - **Servicio:** `src/lib/services/transactions-service.ts`, `src/lib/services/accounts-service.ts`, `src/lib/services/analytics-service.ts`, `src/lib/services/alerts-service.ts`, `src/lib/services/categories-service.ts`
-- **Última actualización:** `2026-12-14`
+- **Última actualización:** `2026-12-22`
 
 ## 1. Objetivo
 
@@ -49,6 +49,10 @@ siguen intactos y **fuera de alcance de B**.
   (`hasPermission`) lo aplican **solo** las rutas que lo llaman: el §4 lista
   exactamente cuáles; `GET /api/v1/summary`, `GET /api/v1/accounts`,
   `GET /api/v1/expenses` y `GET /api/v1/incomes` **no** lo aplican.
+  **Ola 2 (spec-first 22-dic-2026, pendiente de implementación):** esas 4
+  rutas pasarán a exigir `read` ⇒ una key write-only recibirá `403
+  forbidden` (código ya existente; el lock de 9 códigos no cambia). Cambio
+  declarado en `SDD.md` §2 (Nota Ola 2); spec: `docs/specs/auth-hardening.md`.
 - La key se valida por **hash SHA-256** (`src/lib/auth/api-key.ts`); la key
   cruda nunca se loguea ni se guarda.
 - **Rate limit compartido**: 60 req/min por key (cubeto `key:<sha256>`,
@@ -245,7 +249,7 @@ público en producción y exigiría una v2:
 | `planned` sin moneda | `getBudgetProgressForUser()` | `BudgetItem` no tiene columna de moneda: `planned` se devuelve tal cual y `spent` sí se convierte a `baseCurrency` ⇒ son magnitudes heterogéneas |
 | `GET /api/v1/accounts` no valida `type`/`currency` | `listAccountsForUser()` | un `type` desconocido no casa con ninguna cuenta → lista vacía (**sin** 422); `currency` no se restringe a `DOP`/`USD` |
 | `GET /api/v1/expenses`·`/incomes` **ignora** un `month` malformado | `listTransactionsForUser()` (`transactions-service.ts:672`) | el `month` se normaliza a `null` si no cumple `^\d{4}-\d{2}$` ⇒ el listado sale **sin filtro de mes** (no es `400 invalid_month`) |
-| 4 GET sin check de permiso | `GET summary` · `GET accounts` · `GET expenses` · `GET incomes` | esas rutas **no** llaman a `hasPermission`: una key sin `read` sí puede leerlas (el §4 lista qué rutas sí lo aplican) |
+| 4 GET sin check de permiso | `GET summary` · `GET accounts` · `GET expenses` · `GET incomes` | esas rutas **no** llaman a `hasPermission`: una key sin `read` sí puede leerlas (el §4 lista qué rutas sí lo aplican). **Será cerrado en la Ola 2** (spec-first 22-dic-2026, pendiente de implementación: las 4 exigirán `read` ⇒ keys write-only → `403 forbidden`; spec `docs/specs/auth-hardening.md`) |
 | `GET /api/v1/summary` acepta meses inexistentes | `getV1MonthlySummaryForUser()` (`analytics-service.ts:230-232`) | `month` solo se valida con la regex `^\d{4}-\d{2}$`: `2026-13` se acepta y la fecha se desborda al calendario (⇒ enero de 2027). `alerts`/`budget-progress` sí lo rechazan (`parseMonthKey()`) |
 
 ## 7. i18n y a11y

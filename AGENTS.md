@@ -339,6 +339,28 @@ build) es la barrera de calidad mínima.
   valida el par real↔virtual (`x_<categoryId>`) en los casos inequívocos y
   responde `400 invalid_transaction` si no lo respeta.
 
+### Rate limit de auth y permisos v1 (Ola 2 — spec-first 22-dic-2026; spec `docs/specs/auth-hardening.md`)
+
+> **Estado:** DISEÑADO, **pendiente de implementación** (Paso 0 de la Ola 2).
+
+- **Scopes de auth (identificadores SIEMPRE hasheados — SHA-256; nunca el
+  email, la IP ni la contraseña en claro):** `login:<sha256(email|ip)>` ·
+  `login-ip:<sha256(ip)>` · `register:<sha256(ip)>` ·
+  `password-forgot:<sha256(email)>` · `password-forgot-ip:<sha256(ip)>` ·
+  `password-change:<sha256(userId)>`. Mismo limitador compartido de
+  `src/lib/services/rate-limit.ts` (tabla `RateLimitBucket`); el **scope
+  nunca se loguea** (misma regla que 11-A0).
+- **Degradación:** idéntica a 11-A0 — si el almacén compartido falla, se
+  sirve con el contador en memoria y log saneado, **nunca 5xx** (un 5xx en
+  login sería un outage autoinfligido). El modo `strict` sigue reservado
+  al MCP: `FINZEN_RATE_LIMIT_FAIL_MODE=strict` **no** afecta a auth.
+- **Lecturas v1 con permiso `read`:** desde la Ola 2, `GET
+  /api/v1/summary|accounts|expenses|incomes` exigen `read` vía
+  `hasPermission` ⇒ una key write-only recibe `403 forbidden` (código ya
+  existente; el lock de 9 códigos de `v1-contract.test.ts` no cambia).
+  Cambio declarado en `SDD.md` §2 (Nota Ola 2) y anotado en
+  `docs/specs/api-v1.md`.
+
 ### Capa de servicios (convención 12 — Fase 1)
 - **Regla:** la lógica de negocio vive en `src/lib/services/`; los route
   handlers de `src/app/api/**` son **adaptadores delgados** (auth → permiso →
