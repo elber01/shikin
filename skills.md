@@ -339,6 +339,17 @@
 - **Verificación:** `src/lib/services/__tests__/restore-service.db.test.ts` · E2E de la Fase 1 (importación masiva).
 - **Spec:** *(pendiente)* — la spec de ingesta está declarada como pendiente en `SDD.md` §8.2.
 
+### `create_category`
+- **Descripción:** Crea una categoría propia del usuario para clasificar gastos e ingresos, normalizando el color a una clave de token (`cat-1..cat-12`).
+- **Ubicación Backend:** `src/app/api/v1/categories/route.ts` (`POST`) + `createCategoryForUser()` en `src/lib/services/categories-service.ts`.
+- **Entrada:** `{ name: string (requerido), nameEs?: string, nameEn?: string, icon?: string, color?: string (clave `cat-N` o HEX heredado, opcional), direction?: string (defecto `expense`, sin validación estricta) }` — el `userId` sale de la API key, nunca del body.
+- **Salida:** `201 { success: true, category: { id, name, nameEs, nameEn, icon, color, direction, isSystem } }`.
+- **Notas:** `color` acepta claves `cat-N` y HEX heredados; se normaliza a token vía `normalizeCategoryColor` (fallback `cat-12` si está vacío o es basura). `direction` por defecto `expense`, acepta cualquier string (sin código `invalid_direction`). `name` requerido: si falta → `422 name_required` con **0 escrituras en BD**. No se expone como tool MCP (fuera de superficie MCP por decisión de diseño).
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `422 invalid_json` · `422 name_required` · `429 rate_limited`.
+- **Estado MCP:** ✅ lista.
+- **Verificación:** `src/lib/services/__tests__/v1-endpoints.db.test.ts` (BD temporal) · manual con `curl POST /api/v1/categories`.
+- **Spec:** `docs/specs/accounts-categories.md` · `docs/specs/api-v1.md`
+
 ### `telegram_link_connection`
 - **Descripción:** Vincula el DM de Telegram del dueño con su cuenta Shikin mediante un código de un solo uso, y lo revoca desde Ajustes.
 - **Ubicación Backend:** `src/lib/services/telegram-connection-service.ts` + rutas `src/app/api/telegram/{connection,link-code}/route.ts` + `src/components/finzen/telegram-manager.tsx` (+ `src/lib/telegram/security.ts` y `ui-state.ts`). Detalle y contratos: docs/specs/telegram-agent.md.

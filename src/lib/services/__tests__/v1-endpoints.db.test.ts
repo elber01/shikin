@@ -44,7 +44,7 @@ const { requestWithKey } = await import('./route-mocks');
 const { GET: netWorthRoute } = await import('@/app/api/v1/net-worth/route');
 const { GET: budgetProgressRoute } = await import('@/app/api/v1/budget-progress/route');
 const { GET: alertsRoute } = await import('@/app/api/v1/alerts/route');
-const { GET: categoriesRoute } = await import('@/app/api/v1/categories/route');
+const { GET: categoriesRoute, POST: categoriesPostRoute } = await import('@/app/api/v1/categories/route');
 
 const USER_ID = authState.userId;
 const ACCOUNT_ID = 'acc-v1-new';
@@ -317,15 +317,102 @@ describe('API v1 — endpoints nuevos de la Fase 1', () => {
   });
 
   // ───────────────────────────────────────────────────────────────────────────
+  // POST /api/v1/categories
+  // ───────────────────────────────────────────────────────────────────────────
+
+  const postCategories = (body: unknown, withKey = true) =>
+    categoriesPostRoute(
+      new Request('http://localhost/api/v1/categories', {
+        method: 'POST',
+        headers: withKey
+          ? { 'x-api-key': 'fz_test_key_de_prueba', 'content-type': 'application/json' }
+          : { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    );
+
+  it('POST válido con `name` → 201, categoría creada con color normalizado', async () => {
+    const before = await db.category.count({ where: { userId: USER_ID } });
+    const res = await postCategories({ name: 'Compras' });
+
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.category.name).toBe('Compras');
+    expect(body.category.nameEs).toBe('Compras');
+    expect(body.category.nameEn).toBe('Compras');
+    expect(body.category.icon).toBe('📦');
+    expect(body.category.color).toBe('cat-12'); // fallback al no enviar color
+    expect(body.category.direction).toBe('expense'); // default
+    expect(body.category.isSystem).toBe(false);
+    expect(Object.keys(body.category).sort()).toEqual([
+      'color',
+      'direction',
+      'icon',
+      'id',
+      'isSystem',
+      'name',
+      'nameEn',
+      'nameEs',
+    ]);
+    const after = await db.category.count({ where: { userId: USER_ID } });
+    expect(after).toBe(before + 1);
+  });
+
+  it('POST con `color` HEX heredado → normaliza a clave de token', async () => {
+    const res = await postCategories({ name: 'Ocio', color: '#FF5733' });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(/^cat-(1[0-2]|[1-9])$/.test(body.category.color)).toBe(true);
+  });
+
+  it('POST sin `name` → 422 name_required, 0 escrituras en BD', async () => {
+    const before = await db.category.count({ where: { userId: USER_ID } });
+    const res = await postCategories({ color: 'cat-3' }); // sin name
+
+    expect(res.status).toBe(422);
+    const body = await res.json();
+    expect(body.success).toBe(false);
+    expect(body.error).toBe('name_required');
+    expect(typeof body.message).toBe('string');
+    const after = await db.category.count({ where: { userId: USER_ID } });
+    expect(after).toBe(before); // 0 escrituras
+  });
+
+  it('POST sin API key → 401 missing_api_key', async () => {
+    const res = await postCategories({ name: 'Compras' }, false);
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body.success).toBe(false);
+    expect(body.error).toBe('missing_api_key');
+  });
+
+  it('POST key sin permiso write → 403 forbidden', async () => {
+    const prev = authState.permissions;
+    authState.permissions = ['read'];
+    try {
+      const res = await postCategories({ name: 'Compras' });
+      expect(res.status).toBe(403);
+      const body = await res.json();
+      expect(body.success).toBe(false);
+      expect(body.error).toBe('forbidden');
+    } finally {
+      authState.permissions = prev;
+    }
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
   // Auth
   // ───────────────────────────────────────────────────────────────────────────
 
-  it('sin API key las 4 rutas responden 401 missing_api_key', async () => {
+  it('sin API key las 5 rutas responden 401 missing_api_key', async () => {
     const routes = [
       netWorthRoute,
       budgetProgressRoute,
       alertsRoute,
       categoriesRoute,
+      categoriesPostRoute,
     ];
 
     for (const route of routes) {
