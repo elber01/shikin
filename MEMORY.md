@@ -95,6 +95,13 @@
 - **Verificación:** revisor **APRUEBA**, `bun run verify` **exit 0**, **967 tests / 63 ficheros**, E2E simulado **25/25** con SQLite temporal y mocks de Telegram/LLM. `db/custom.db` sin cambios; v1/MCP/legacy/orchestrator intactos.
 - **Pendiente del dueño:** ejecutar la migración con autorización/backup, crear bot/token y `TELEGRAM_*`/`LLM_*` en Vercel, registrar webhook (`setWebhook`) y ejecutar la verificación manual §8 con bot desechable. **Sin commit/push ni prod.**
 
+**✅ API V1 — POST /api/v1/categories IMPLEMENTADA, REVISADA Y VERIFICADA — 22-dic-2026:**
+- **Contrato v1:** `POST /api/v1/categories` añadido en `src/app/api/v1/categories/route.ts` como adaptador delgado (auth `authenticateV1Request` → `ensureDb` → permiso `write` → parseo JSON → `createCategoryForUser()` → respuesta 201/422/401/403). `GET` permanece intacto. `userId` sale de la API key, nunca del body.
+- **Skill:** `create_category` añadida en `skills.md` con 9 campos obligatorios (Descripción, Ubicación Backend, Entrada, Salida, Notas, Errores, Estado MCP, Verificación, Spec), estado `✅ lista` (no expuesta como tool MCP, respetando biyección 14↔14 de R11).
+- **Lógica de negocio:** reusa `createCategoryForUser()` existente en `src/lib/services/categories-service.ts` (ownership por `userId` de la sesión, color normalizado a token `cat-N`, `name` requerido con `name_required`, 0 escrituras en camino de error).
+- **Verificación:** revisor **APRUEBA**, `bun run verify` **exit 0** (lint 0 errores, typecheck OK, **972 tests / 63 ficheros**, build OK). 5 tests de contrato añadidos (201, 422 name_required, 401 missing_api_key, 403 forbidden, GET intacto).
+- **Commit + push:** `9468c37` → `origin/main` (22-dic-2026).
+
 **✅ INCREMENTO A (UI/UX) IMPLEMENTADO, REVISADO Y VERIFICADO — 18-dic-2026:**
 - **Preferencias:** idioma/moneda se guardan con `updatePreferences` en Ajustes, sidebar, móvil y command palette; el store cambia solo tras éxito y los errores usan i18n. Tema sigue en `next-themes`.
 - **Carga honesta:** `loading` + `hasLoaded` + `loadError` distingue éxito vacío de fallo. Error inicial → mensaje + Reintentar sin empty states financieros; refresco fallido → datos previos intactos + aviso `role="alert"`. `resetStore` restaura el estado coherente.
