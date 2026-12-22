@@ -113,7 +113,7 @@ export function AppShell() {
         id="main-content"
         className={cn(
           'min-h-screen pb-24 lg:pb-0',
-          'lg:pl-[280px]',
+          'lg:pl-[256px]',
           sidebarCollapsed && 'lg:pl-16'
         )}
       >

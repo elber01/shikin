@@ -31,6 +31,16 @@ interface ParsedBankTx {
 
 type Step = 'bank' | 'upload' | 'mapping' | 'preview' | 'done';
 
+function extractOfxFitids(tags: string | null | undefined, accountId: string, out: Set<string>) {
+  if (!tags) return;
+  for (const raw of tags.split(',')) {
+    const tag = raw.trim();
+    if (tag.startsWith('ofx:')) {
+      out.add(`${accountId}|${tag}`);
+    }
+  }
+}
+
 export function BankImportFlow() {
   const store = useFinZenStore();
   const { locale, accounts, categories, baseCurrency, transactions, addTransaction } = store;
@@ -157,17 +167,28 @@ export function BankImportFlow() {
     const sorted = parsed.map(p => p.date).sort();
     const income = parsed.filter(p => p.type === 'income').length;
     const existing = new Set<string>();
+    const existingFitids = new Set<string>();
     transactions.forEach(tx => {
       const datePart = tx.occurredOn.split('T')[0];
       const realAccountId = tx.type === 'income' ? tx.toAccountId : tx.fromAccountId;
       existing.add(`${datePart}|${tx.amount}|${(tx.description || '').toLowerCase().trim()}|${realAccountId}`);
+      extractOfxFitids(tx.tags, realAccountId, existingFitids);
     });
     let duplicates = 0;
     const seen = new Set<string>();
+    const seenFitids = new Set<string>();
     for (const p of parsed) {
+      const fitidKey = p.fitid ? `${targetAccountId}|ofx:${p.fitid}` : null;
       const key = `${p.date}|${p.amount}|${p.description.toLowerCase().trim()}|${targetAccountId}`;
-      if (existing.has(key) || seen.has(key)) duplicates++;
-      else seen.add(key);
+      const isDup =
+        (fitidKey && (existingFitids.has(fitidKey) || seenFitids.has(fitidKey))) ||
+        existing.has(key) ||
+        seen.has(key);
+      if (isDup) duplicates++;
+      else {
+        seen.add(key);
+        if (fitidKey) seenFitids.add(fitidKey);
+      }
     }
     return { min: sorted[0], max: sorted[sorted.length - 1], income, expense: parsed.length - income, duplicates };
   })() : null;
@@ -182,17 +203,21 @@ export function BankImportFlow() {
     const importBatchId = `bank_${preset?.key ?? 'generic'}_${Date.now()}`;
     const importedRows: ImportBatchUndoSnapshot['transactions'] = [];
     const existingTxKeys = new Set<string>();
+    const existingFitids = new Set<string>();
     transactions.forEach(tx => {
       const datePart = tx.occurredOn.split('T')[0];
       const realAccountId = tx.type === 'income' ? tx.toAccountId : tx.fromAccountId;
       existingTxKeys.add(`${datePart}|${tx.amount}|${(tx.description || '').toLowerCase().trim()}|${realAccountId}`);
+      extractOfxFitids(tx.tags, realAccountId, existingFitids);
     });
     for (const p of parsed) {
       const d = parseLocalDate(p.date);
       const dateKey = toLocalDateString(d);
+      const fitidKey = p.fitid ? `${targetAccountId}|ofx:${p.fitid}` : null;
       const txKey = `${dateKey}|${p.amount}|${p.description.toLowerCase().trim()}|${targetAccountId}`;
-      if (existingTxKeys.has(txKey)) { duplicates++; continue; }
+      if ((fitidKey && existingFitids.has(fitidKey)) || existingTxKeys.has(txKey)) { duplicates++; continue; }
       existingTxKeys.add(txKey);
+      if (fitidKey) existingFitids.add(fitidKey);
       let categoryId: string | undefined;
       const matched = matchCategory(p.description, categories);
       if (matched) {
@@ -200,7 +225,9 @@ export function BankImportFlow() {
         if (found) categoryId = found.id;
       }
       try {
-        const created = await addTransaction({ type: p.type as TransactionType, amount: p.amount, currency, fromAccountId: p.type === 'income' ? `x_${categoryId}` : targetAccountId, toAccountId: p.type === 'expense' ? `x_${categoryId}` : targetAccountId, categoryId, description: p.description, occurredOn: toStorageISOString(d), tags: [importBatchId], importSource: 'bank' });
+        const virtualAccountId = categoryId ? `x_${categoryId}` : 'x_uncategorized';
+        const tags = p.fitid ? [importBatchId, `ofx:${p.fitid}`] : [importBatchId];
+        const created = await addTransaction({ type: p.type as TransactionType, amount: p.amount, currency, fromAccountId: p.type === 'income' ? virtualAccountId : targetAccountId, toAccountId: p.type === 'expense' ? virtualAccountId : targetAccountId, categoryId, description: p.description, occurredOn: toStorageISOString(d), tags, importSource: 'bank' });
         importedRows.push({
           id: created.id,
           updatedAt: created.updatedAt,

@@ -171,9 +171,9 @@ export function ReportsView() {
           })
         : exportTransactionsCsv(filteredTx, ctx);
     downloadTextFile(
-      exportFilename('finzen-reports', format),
+      exportFilename('shikin-reports', format),
       content,
-      format === 'json' ? 'application/json' : 'text/csv'
+      format === 'json' ? 'application/json' : 'text/csv;charset=utf-8'
     );
     toast.success(t['common.exported'].replace('{format}', format.toUpperCase()));
   }

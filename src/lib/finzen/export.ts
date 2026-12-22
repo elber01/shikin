@@ -66,10 +66,12 @@ const CSV_HEADER = ['Date', 'Type', 'Amount', 'Currency', 'Description', 'Catego
 
 /**
  * Celda CSV: siempre entrecomillada, con las comillas internas duplicadas
- * (RFC 4180). Es el formato que ya usaban los tres componentes.
+ * (RFC 4180) y mitigación contra formula injection en hojas de cálculo
+ * (`=`, `+`, `-`, `@`, `\t`, `\r` al inicio se prefijan con apóstrofo).
  */
 function csvCell(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function isoDate(occurredOn: string | Date): string {
@@ -147,7 +149,10 @@ export function exportTransactionsJson(
  * exports (Blob + object URL + `<a download>`).
  */
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: mimeType });
+  const payload = mimeType.startsWith('text/csv') && !content.startsWith('\uFEFF')
+    ? `\uFEFF${content}`
+    : content;
+  const blob = new Blob([payload], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -171,7 +176,7 @@ export interface DownloadTransactionsOptions {
   ctx: ExportContext;
   /** Formato del archivo. */
   format: 'csv' | 'json';
-  /** Prefijo del nombre de archivo (def 'finzen-export'). */
+  /** Prefijo del nombre de archivo (def 'shikin-export'). */
   prefix?: string;
   /** Metadatos del JSON (solo se aplican si `format === 'json'`). */
   envelope?: Record<string, unknown>;
@@ -191,7 +196,7 @@ export function downloadTransactions(opts: DownloadTransactionsOptions): {
   filename: string;
   count: number;
 } {
-  const { rows, ctx, format, prefix = 'finzen-export', envelope } = opts;
+  const { rows, ctx, format, prefix = 'shikin-export', envelope } = opts;
   const filename = exportFilename(prefix, format);
   const content =
     format === 'json'
@@ -200,7 +205,7 @@ export function downloadTransactions(opts: DownloadTransactionsOptions): {
   downloadTextFile(
     filename,
     content,
-    format === 'json' ? 'application/json' : 'text/csv'
+    format === 'json' ? 'application/json' : 'text/csv;charset=utf-8'
   );
   return { filename, count: rows.length };
 }

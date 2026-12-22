@@ -2,6 +2,16 @@
 
 import { useState, useEffect, useId, useRef } from 'react';
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -60,6 +70,7 @@ export function AddTransactionSheet() {
     editingTransactionId,
     setEditingTransactionId,
     locale,
+    baseCurrency,
   } = useFinZenStore();
   const t = translations[locale];
   const { offerUndo } = useUndo();
@@ -78,13 +89,14 @@ export function AddTransactionSheet() {
 
   const [txType, setTxType] = useState<TxType>('expense');
   const [amount, setAmount] = useState('');
-  const [currency, setCurrency] = useState<CurrencyCode>('USD');
+  const [currency, setCurrency] = useState<CurrencyCode>(baseCurrency as CurrencyCode);
   const [fromAccountId, setFromAccountId] = useState('');
   const [toAccountId, setToAccountId] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [description, setDescription] = useState('');
   const [date, setDate] = useState<Date>(new Date());
   const [saving, setSaving] = useState(false);
+  const [discardConfirmOpen, setDiscardConfirmOpen] = useState(false);
 
   // [P0-2 fix] Snapshot del estado inicial del form: "dirty" significa
   // "difiere de lo cargado", no "tiene algún valor". Así el sheet de edición
@@ -122,7 +134,7 @@ export function AddTransactionSheet() {
     return JSON.stringify({
       txType: 'expense' as TxType,
       amount: '',
-      currency: 'USD' as CurrencyCode,
+      currency: baseCurrency as CurrencyCode,
       categoryId: '',
       description: '',
       fromAccountId: '',
@@ -134,7 +146,7 @@ export function AddTransactionSheet() {
   function reset() {
     setTxType('expense');
     setAmount('');
-    setCurrency('USD');
+    setCurrency(baseCurrency as CurrencyCode);
     setFromAccountId('');
     setToAccountId('');
     setCategoryId('');
@@ -190,15 +202,19 @@ export function AddTransactionSheet() {
 
   function handleClose(open: boolean) {
     if (!open && isFormDirty() && !saving) {
-      // Show confirmation only if the user will actually lose real changes
-      const confirmed = window.confirm(t['tx.closeConfirm']);
-      if (!confirmed) return; // User cancelled, keep sheet open
+      setDiscardConfirmOpen(true);
+      return;
     }
     setAddSheetOpen(open);
     if (!open) {
       setEditingTransactionId(null);
       setTimeout(reset, 200);
     }
+  }
+
+  function confirmDiscard() {
+    setDiscardConfirmOpen(false);
+    forceClose();
   }
 
   async function handleSubmit(e: React.FormEvent) {
@@ -234,7 +250,13 @@ export function AddTransactionSheet() {
       fromAccountId: resolvedFromAccountId,
       toAccountId: resolvedToAccountId,
       categoryId: txType === 'expense' || txType === 'income' ? categoryId : undefined,
-      description: description || (txType === 'expense' ? 'Expense' : txType === 'income' ? 'Income' : 'Transfer'),
+      description:
+        description ||
+        (txType === 'expense'
+          ? t['tx.defaultExpense']
+          : txType === 'income'
+          ? t['tx.defaultIncome']
+          : t['tx.defaultTransfer']),
       occurredOn: toStorageISOString(date),
       tags: [],
       importSource: 'manual' as const,
@@ -493,6 +515,7 @@ export function AddTransactionSheet() {
               <PopoverContent className="w-auto p-0" align="start">
                 <Calendar
                   mode="single"
+                  locale={dateFnsLocale(locale)}
                   selected={date}
                   onSelect={(d) => d && setDate(d)}
                   initialFocus
@@ -560,6 +583,23 @@ export function AddTransactionSheet() {
           </div>
         </form>
       </SheetContent>
+      <AlertDialog open={discardConfirmOpen} onOpenChange={setDiscardConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t['tx.discardConfirmTitle']}</AlertDialogTitle>
+            <AlertDialogDescription>{t['tx.closeConfirm']}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t['tx.keepEditing']}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={confirmDiscard}
+              className="bg-expense text-primary-foreground hover:bg-expense/90"
+            >
+              {t['tx.discard']}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Sheet>
   );
 }

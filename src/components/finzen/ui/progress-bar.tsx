@@ -15,6 +15,10 @@ export interface ProgressBarProps {
   size?: 'sm' | 'md';
   /** Etiqueta accesible del medidor. */
   label?: string;
+  /** Marcador opcional de ritmo (0..100), p. ej. avance del mes en curso. */
+  markerPct?: number;
+  /** Tooltip / título accesible del marcador de ritmo. */
+  markerLabel?: string;
   /** Anima el ancho al cambiar de valor (`true` por defecto). */
   animated?: boolean;
   className?: string;
@@ -46,10 +50,14 @@ export function ProgressBar({
   tone = 'auto',
   size = 'sm',
   label,
+  markerPct,
+  markerLabel,
   animated = true,
   className,
 }: ProgressBarProps) {
   const clamped = Math.max(0, Math.min(100, value));
+  const showMarker =
+    typeof markerPct === 'number' && markerPct > 0 && markerPct < 100;
   return (
     <div
       role="progressbar"
@@ -58,15 +66,25 @@ export function ProgressBar({
       aria-valuemax={100}
       aria-label={label}
       className={cn(
-        'rounded-full bg-surface-2 overflow-hidden',
+        'relative rounded-full bg-surface-2 overflow-visible',
         size === 'md' ? 'h-3' : 'h-2',
         className
       )}
     >
-      <div
-        className={cn('h-full rounded-full', animated && 'transition-all')}
-        style={{ width: `${clamped}%`, background: resolveTone(tone, value) }}
-      />
+      <div className="h-full w-full rounded-full overflow-hidden">
+        <div
+          className={cn('h-full rounded-full', animated && 'transition-all')}
+          style={{ width: `${clamped}%`, background: resolveTone(tone, value) }}
+        />
+      </div>
+      {showMarker && (
+        <span
+          aria-hidden="true"
+          title={markerLabel}
+          className="absolute -top-0.5 -bottom-0.5 w-0.5 rounded-full bg-foreground/65 pointer-events-none"
+          style={{ left: `${markerPct}%` }}
+        />
+      )}
     </div>
   );
 }

@@ -60,11 +60,11 @@ export function AccountsView() {
   const [name, setName] = useState('');
   const [subType, setSubType] = useState('checking');
   const [accountType, setAccountType] = useState('asset');
-  const [currency, setCurrency] = useState<CurrencyCode>('USD');
+  const [currency, setCurrency] = useState<CurrencyCode>(baseCurrency as CurrencyCode);
   const [balance, setBalance] = useState('');
   const [institution, setInstitution] = useState('');
 
-  function resetForm() { setName(''); setSubType('checking'); setAccountType('asset'); setCurrency('USD'); setBalance(''); setInstitution(''); }
+  function resetForm() { setName(''); setSubType('checking'); setAccountType('asset'); setCurrency(baseCurrency as CurrencyCode); setBalance(''); setInstitution(''); }
   function openCreate() { resetForm(); setEditingId(null); setCreateOpen(true); }
   function openEdit(id: string) {
     const a = accounts.find(x => x.id === id); if (!a) return;

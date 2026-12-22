@@ -156,9 +156,10 @@ describe('A3b — targets táctiles señalados', () => {
     drillDowns.forEach((control) => expect44pxTarget(control));
   });
 
-  it('Dashboard: mes, Today y Add', () => {
+  it('Dashboard: mes (stepper), Today y Add', () => {
     const controls = tsxControls('src/components/finzen/dashboard-view.tsx');
-    expect44pxTarget(oneControl(controls, 'input', 'type="month"'));
+    expect44pxTarget(oneControl(controls, 'button', 'shiftViewMonth(-1)'), true);
+    expect44pxTarget(oneControl(controls, 'button', 'shiftViewMonth(1)'), true);
     expect44pxTarget(oneControl(controls, 'Button', "setSelectedMonth('')"));
     expect44pxTarget(oneControl(controls, 'Button', 'setAddSheetOpen(true)'));
   });
@@ -197,10 +198,11 @@ describe('A3b — acabado honesto', () => {
     expect(receipt).not.toContain('hover:');
   });
 
-  it('el footer de Ajustes deriva la versión de package.json', () => {
+  it('el footer de Ajustes deriva la versión de package.json sin exponer el stack interno', () => {
     const source = readSource('src/components/finzen/settings-view.tsx');
     expect(source).toContain("import packageJson from '../../../package.json';");
-    expect(source).toContain("{t['app.name']} v{packageJson.version} · Turso + Auth");
+    expect(source).toContain("{t['app.name']} v{packageJson.version}");
+    expect(source).not.toContain('Turso + Auth');
     expect(source).not.toMatch(/v\d+\.\d+\.\d+/);
   });
 });

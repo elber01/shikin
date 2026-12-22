@@ -125,33 +125,38 @@ export function TransactionsView() {
     });
   }, [transactions, filters, categoryIsActive, accountIsActive]);
 
-  // Group by day
+  // Group by day with net daily subtotal (income - expense in baseCurrency)
   const grouped = useMemo(() => {
-    const groups: { label: string; items: typeof filtered }[] = [];
+    const groups: { label: string; net: number; items: typeof filtered }[] = [];
     let currentLabel = '';
+    const today = new Date();
+    const yesterdayStr = new Date(today.getTime() - 86400000).toDateString();
+    const todayStr = today.toDateString();
     for (const tx of filtered) {
       const d = new Date(tx.occurredOn);
-      const today = new Date();
-      const isToday = d.toDateString() === today.toDateString();
-      const isYesterday =
-        d.toDateString() === new Date(today.getTime() - 86400000).toDateString();
-      const label = isToday
-        ? t['transactions.today']
-        : isYesterday
-        ? t['transactions.yesterday']
-        : d.toLocaleDateString(intlLocale(locale), {
-            day: 'numeric',
-            month: 'long',
-            year: 'numeric',
-          });
+      const dStr = d.toDateString();
+      const label =
+        dStr === todayStr
+          ? t['transactions.today']
+          : dStr === yesterdayStr
+          ? t['transactions.yesterday']
+          : d.toLocaleDateString(intlLocale(locale), {
+              day: 'numeric',
+              month: 'long',
+              year: 'numeric',
+            });
       if (label !== currentLabel) {
-        groups.push({ label, items: [] });
+        groups.push({ label, net: 0, items: [] });
         currentLabel = label;
       }
-      groups[groups.length - 1].items.push(tx);
+      const group = groups[groups.length - 1];
+      group.items.push(tx);
+      const converted = convertAmount(tx.amount, tx.currency, baseCurrency as CurrencyCode);
+      if (tx.type === 'income') group.net += converted;
+      else if (tx.type === 'expense') group.net -= converted;
     }
     return groups;
-  }, [filtered, t, locale]);
+  }, [filtered, t, locale, baseCurrency]);
 
   // Totals
   const totals = useMemo(() => {
@@ -190,7 +195,7 @@ export function TransactionsView() {
       rows: filtered,
       ctx,
       format,
-      prefix: 'finzen-filtered',
+      prefix: 'shikin-filtered',
       envelope: {
         exportedAt: new Date().toISOString(),
         // Envelope ADITIVO: conserva dateFilter/categoryFilter/search y añade
@@ -410,8 +415,12 @@ export function TransactionsView() {
               surface="plain"
               className="text-center text-sm text-muted-foreground py-12"
               titleAs="p"
-              titleClassName="text-sm font-normal text-muted-foreground mb-0"
+              titleClassName="text-sm font-normal text-muted-foreground mb-4"
               title={t['transactions.noResultsForFilters']}
+              action={{
+                label: t['transactions.removeFilters'],
+                onClick: clearFilters,
+              }}
             />
           ) : (
             <EmptyState
@@ -426,8 +435,19 @@ export function TransactionsView() {
           <div className="space-y-3">
             {grouped.map((group) => (
               <div key={group.label}>
-                <div className="text-xs font-semibold text-muted-foreground uppercase tracking-wide px-3 py-1.5">
-                  {group.label}
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                  <span className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    {group.label}
+                  </span>
+                  {group.net !== 0 && (
+                    <span
+                      className="text-xs font-medium tabular-nums"
+                      style={{ color: group.net > 0 ? 'var(--income)' : 'var(--expense)' }}
+                    >
+                      {group.net > 0 ? '+' : ''}
+                      {formatMoney(group.net, baseCurrency as CurrencyCode, locale)}
+                    </span>
+                  )}
                 </div>
                 <div className="space-y-0.5">
                   {group.items.map((tx) => (

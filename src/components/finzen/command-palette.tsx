@@ -151,7 +151,7 @@ export function CommandPalette() {
       rows: transactions,
       ctx,
       format,
-      prefix: 'finzen-export',
+      prefix: 'shikin-export',
       envelope: {
         exportedAt: new Date().toISOString(),
         accounts,

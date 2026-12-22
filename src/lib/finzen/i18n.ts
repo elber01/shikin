@@ -587,6 +587,18 @@ const es = {
     'No pudimos mostrar esta vista. Tus datos siguen a salvo.',
   'errorBoundary.retry': 'Reintentar',
   'errorBoundary.dashboard': 'Ir al panel',
+  'auth.emailPlaceholder': 'tu@correo.com',
+  'apiKeys.showKey': 'Mostrar clave',
+  'apiKeys.hideKey': 'Ocultar clave',
+  'tx.discardConfirmTitle': '¿Descartar cambios?',
+  'tx.discard': 'Descartar',
+  'tx.keepEditing': 'Seguir editando',
+  'tx.defaultExpense': 'Gasto',
+  'tx.defaultIncome': 'Ingreso',
+  'tx.defaultTransfer': 'Transferencia',
+  'common.prevMonth': 'Mes anterior',
+  'common.nextMonth': 'Mes siguiente',
+  'budgets.paceLabel': 'Ritmo del mes ({pct}%)',
 } satisfies Record<string, string>;
 
 export type TranslationKey = keyof typeof es;
@@ -1171,6 +1183,18 @@ const en: Record<TranslationKey, string> = {
     'We could not display this view. Your data is still safe.',
   'errorBoundary.retry': 'Try again',
   'errorBoundary.dashboard': 'Go to dashboard',
+  'auth.emailPlaceholder': 'you@email.com',
+  'apiKeys.showKey': 'Show key',
+  'apiKeys.hideKey': 'Hide key',
+  'tx.discardConfirmTitle': 'Discard changes?',
+  'tx.discard': 'Discard',
+  'tx.keepEditing': 'Keep editing',
+  'tx.defaultExpense': 'Expense',
+  'tx.defaultIncome': 'Income',
+  'tx.defaultTransfer': 'Transfer',
+  'common.prevMonth': 'Previous month',
+  'common.nextMonth': 'Next month',
+  'budgets.paceLabel': 'Month pace ({pct}%)',
 };
 
 export const translations: Record<Locale, Record<TranslationKey, string>> = {

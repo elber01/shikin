@@ -119,7 +119,7 @@ export function SettingsView() {
       rows: transactions,
       ctx,
       format,
-      prefix: 'finzen-export',
+      prefix: 'shikin-export',
       envelope: {
         exportedAt: new Date().toISOString(),
         accounts,
@@ -421,7 +421,7 @@ export function SettingsView() {
 
       {/* Footer */}
       <div className="text-center text-xs text-muted-foreground py-2">
-        {t['app.name']} v{packageJson.version} · Turso + Auth
+        {t['app.name']} v{packageJson.version}
       </div>
     </div>
   );

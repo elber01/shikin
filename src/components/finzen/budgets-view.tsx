@@ -112,6 +112,25 @@ export function BudgetsView() {
   }, [budget]);
   const budgetPeriodLabel = filterPeriodLabel(budgetRange.from, budgetRange.to, locale);
 
+  // Ritmo del periodo (0..100) cuando hoy cae dentro del rango del presupuesto.
+  const periodPacePct = useMemo(() => {
+    if (!budgetRange.from || !budgetRange.to) return undefined;
+    const [fy, fm, fd] = budgetRange.from.split('-').map(Number);
+    const [ty, tm, td] = budgetRange.to.split('-').map(Number);
+    const start = new Date(fy, fm - 1, fd, 0, 0, 0, 0).getTime();
+    const end = new Date(ty, tm - 1, td, 23, 59, 59, 999).getTime();
+    const now = new Date();
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0).getTime();
+    if (todayStart < start || todayStart > end || end <= start) return undefined;
+    const totalDays = Math.max(1, Math.round((end - start) / 86400000));
+    const elapsedDays = Math.min(totalDays, Math.max(1, Math.floor((todayStart - start) / 86400000) + 1));
+    return (elapsedDays / totalDays) * 100;
+  }, [budgetRange]);
+  const paceLabel =
+    periodPacePct !== undefined
+      ? t['budgets.paceLabel'].replace('{pct}', String(Math.round(periodPacePct)))
+      : undefined;
+
   const items = useMemo(() => {
     if (!budget) return [];
     return budget.items.map(item => {
@@ -164,8 +183,17 @@ export function BudgetsView() {
       {items.length > 0 && (
         <Card className="p-5">
           <div className="flex items-center justify-between mb-2"><span className="text-sm font-medium">{t['budgets.overall']}</span><span className="text-sm tabular-nums">{formatMoney(totals.spent, baseCurrency as CurrencyCode, locale)} / {formatMoney(totals.planned, baseCurrency as CurrencyCode, locale)}</span></div>
-          <ProgressBar value={totals.pct} tone="auto" size="md" />
-          <div className="text-xs text-muted-foreground mt-1.5">{totals.pct.toFixed(0)}% {t['budgets.spent']}</div>
+          <ProgressBar
+            value={totals.pct}
+            tone="auto"
+            size="md"
+            markerPct={periodPacePct}
+            markerLabel={paceLabel}
+          />
+          <div className="flex items-center justify-between text-xs text-muted-foreground mt-1.5">
+            <span>{totals.pct.toFixed(0)}% {t['budgets.spent']}</span>
+            {paceLabel && <span className="tabular-nums">{paceLabel}</span>}
+          </div>
         </Card>
       )}
       {items.length === 0 ? (
@@ -185,11 +213,11 @@ export function BudgetsView() {
           }}
         />
       ) : (
-        <Card className="p-4 space-y-2">
+        <Card className="px-4 py-1 divide-y divide-border">
           {items.map(item => {
             const isOver = item.pct > 100; const isAppr = item.pct >= item.alertThresholdPct && !isOver;
             return (
-              <div key={item.id} className="p-3 rounded-lg border border-border hover:bg-surface-2 transition-colors">
+              <div key={item.id} className="py-3.5">
                 <div className="flex items-center justify-between mb-2">
                   <div className="flex items-center gap-2 min-w-0">
                     <CategoryIcon category={item.category} variant="bare" />
@@ -244,6 +272,8 @@ export function BudgetsView() {
                     isOver ? 'expense' : isAppr ? 'warning' : categoryColorVar(item.category?.color)
                   }
                   size="sm"
+                  markerPct={periodPacePct}
+                  markerLabel={paceLabel}
                 />
                 <div className="flex items-center justify-between mt-1.5 text-xs"><span className="text-muted-foreground">{t['budgets.alertAt']} {item.alertThresholdPct}%</span><span className="tabular-nums" style={{ color: isOver ? 'var(--expense)' : 'var(--muted-foreground)' }}>{isOver ? `${t['budgets.overBudget']} ${t['budgets.by']} ${formatMoney(Math.abs(item.remaining), baseCurrency as CurrencyCode, locale)}` : `${formatMoney(item.remaining, baseCurrency as CurrencyCode, locale)} ${t['budgets.left']}`}</span></div>
               </div>

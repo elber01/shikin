@@ -81,6 +81,7 @@ export function ImportView() {
 
   async function handleCommit() {
     if (!targetAccountId) { toast.error(t['common.selectAccount']); return; }
+    const targetCurrency = (accounts.find(a => a.id === targetAccountId)?.currency ?? baseCurrency) as CurrencyCode;
     let imported = 0, skipped = 0, duplicates = 0, uncategorized = 0;
     const importBatchId = `csv_${Date.now()}`;
     const importedRows: ImportBatchUndoSnapshot['transactions'] = [];
@@ -119,7 +120,8 @@ export function ImportView() {
         }
       }
       try {
-        const created = await store.addTransaction({ type, amount, currency: baseCurrency as CurrencyCode, fromAccountId: type === 'income' ? `x_${categoryId}` : targetAccountId, toAccountId: type === 'expense' ? `x_${categoryId}` : targetAccountId, categoryId, description: desc, occurredOn: toStorageISOString(d), tags: [importBatchId], importSource: 'csv' });
+        const virtualAccountId = categoryId ? `x_${categoryId}` : 'x_uncategorized';
+        const created = await store.addTransaction({ type, amount, currency: targetCurrency, fromAccountId: type === 'income' ? virtualAccountId : targetAccountId, toAccountId: type === 'expense' ? virtualAccountId : targetAccountId, categoryId, description: desc, occurredOn: toStorageISOString(d), tags: [importBatchId], importSource: 'csv' });
         importedRows.push({
           id: created.id,
           updatedAt: created.updatedAt,
@@ -161,7 +163,7 @@ export function ImportView() {
       rows: store.transactions,
       ctx,
       format,
-      prefix: 'finzen-export',
+      prefix: 'shikin-export',
       envelope: {
         exportedAt: new Date().toISOString(),
         accounts: store.accounts,

@@ -4,7 +4,15 @@ import { useMemo, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { AlertTriangle, Lightbulb, TrendingUp, TrendingDown, ArrowRight } from 'lucide-react';
+import {
+  AlertTriangle,
+  Lightbulb,
+  TrendingUp,
+  TrendingDown,
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -92,6 +100,21 @@ export function DashboardView() {
   const viewMonthKey = `${viewYear}-${String(viewMonth + 1).padStart(2, '0')}`;
   const viewRange = monthKeyRange(viewMonthKey);
   const viewPeriodLabel = filterPeriodLabel(viewRange?.from ?? null, viewRange?.to ?? null, locale);
+
+  function shiftViewMonth(delta: number) {
+    const next = new Date(viewYear, viewMonth + delta, 1);
+    const now = new Date();
+    if (next.getFullYear() === now.getFullYear() && next.getMonth() === now.getMonth()) {
+      setSelectedMonth('');
+      return;
+    }
+    setSelectedMonth(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}`);
+  }
+
+  const formattedViewMonth = new Intl.DateTimeFormat(intlLocale(locale), {
+    month: 'short',
+    year: 'numeric',
+  }).format(viewDate);
 
   function drillDownToTransactions(next: Partial<TransactionFilters>) {
     navigate('transactions', {
@@ -231,21 +254,33 @@ export function DashboardView() {
       {/* Greeting header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-xl sm:text-2xl font-bold">{greeting}</h1>
-          <p className="text-sm text-muted-foreground">
-            {formatMoney(netWorth, baseCurrency, locale)} {baseCurrency}
-          </p>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight">{greeting}</h1>
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            type="month"
-            value={selectedMonth || `${viewDate.getFullYear()}-${String(viewDate.getMonth() + 1).padStart(2, '0')}`}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="h-11 min-h-11 text-xs rounded-md border border-border bg-surface-2 px-2 text-foreground"
-            aria-label={t['common.selectMonth']}
-          />
+        <div className="flex items-center gap-2 flex-wrap">
+          <div className="inline-flex items-center rounded-md border border-border bg-surface h-11 min-h-11">
+            <button
+              type="button"
+              onClick={() => shiftViewMonth(-1)}
+              aria-label={t['common.prevMonth']}
+              className="h-11 min-h-11 min-w-11 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-2 rounded-l-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-2 text-xs font-medium capitalize tabular-nums min-w-[84px] text-center">
+              {formattedViewMonth}
+            </span>
+            <button
+              type="button"
+              onClick={() => shiftViewMonth(1)}
+              aria-label={t['common.nextMonth']}
+              className="h-11 min-h-11 min-w-11 inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-surface-2 rounded-r-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
           {selectedMonth && (
             <Button
+              type="button"
               variant="ghost"
               size="sm"
               onClick={() => setSelectedMonth('')}
@@ -254,7 +289,7 @@ export function DashboardView() {
               {t['common.today']}
             </Button>
           )}
-          <Button onClick={() => setAddSheetOpen(true)} className="h-11 min-h-11">
+          <Button type="button" onClick={() => setAddSheetOpen(true)} className="h-11 min-h-11">
             + {t['nav.add']}
           </Button>
         </div>
@@ -278,10 +313,14 @@ export function DashboardView() {
             label: t['dashboard.emptyCreateAccount'],
             onClick: () => navigate('accounts'),
           }}
-          secondaryAction={{
-            label: t['dashboard.emptyRecordTransaction'],
-            onClick: () => setAddSheetOpen(true),
-          }}
+          secondaryAction={
+            accounts.length > 0
+              ? {
+                  label: t['dashboard.emptyRecordTransaction'],
+                  onClick: () => setAddSheetOpen(true),
+                }
+              : undefined
+          }
         />
       ) : (
         <>
@@ -324,9 +363,10 @@ export function DashboardView() {
                   aria-label={t['drilldown.incomeToTransactions']
                     .replace('{amount}', formatMoney(totals.income, baseCurrency as CurrencyCode, locale))
                     .replace('{period}', viewPeriodLabel)}
-                  className="text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors text-left min-h-11 py-1"
+                  className="inline-flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors text-left min-h-11 py-1 group"
                 >
-                  {t['dashboard.income']}
+                  <span>{t['dashboard.income']}</span>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
                 </button>
               }
               amount={formatMoney(totals.income, baseCurrency, locale)}
@@ -350,9 +390,10 @@ export function DashboardView() {
                   aria-label={t['drilldown.expenseToTransactions']
                     .replace('{amount}', formatMoney(totals.expenses, baseCurrency as CurrencyCode, locale))
                     .replace('{period}', viewPeriodLabel)}
-                  className="text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors text-left min-h-11 py-1"
+                  className="inline-flex items-center gap-1 text-xs font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors text-left min-h-11 py-1 group"
                 >
-                  {t['dashboard.expenses']}
+                  <span>{t['dashboard.expenses']}</span>
+                  <ChevronRight className="w-3.5 h-3.5 opacity-60 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />
                 </button>
               }
               amount={formatMoney(totals.expenses, baseCurrency, locale)}
@@ -391,13 +432,11 @@ export function DashboardView() {
                 <BarChart data={cashFlowData} barGap={2}>
                   <XAxis
                     dataKey="month"
-                    tick={{ fontSize: 10, fill: 'var(--muted-foreground)' }}
+                    tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
                     axisLine={false}
                     tickLine={false}
                     interval={0}
-                    angle={-45}
-                    textAnchor="end"
-                    height={50}
+                    height={30}
                   />
                   <YAxis
                     tick={{ fontSize: 12, fill: 'var(--muted-foreground)' }}
@@ -435,9 +474,9 @@ export function DashboardView() {
           </Card>
 
           {/* Distribution + Alerts */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {/* Expense distribution donut */}
-            <Card className="p-5 lg:col-span-1 shadow-card">
+            <Card className="p-5 shadow-card">
               <h2 className="text-lg font-semibold mb-4">{t['dashboard.expenseDistribution']}</h2>
               {categoryBreakdown.length > 0 ? (
                 <>
@@ -481,8 +520,8 @@ export function DashboardView() {
                       </span>
                     </div>
                   </div>
-                  <div className="mt-3 space-y-1.5">
-                    {categoryBreakdown.slice(0, 4).map((c) => (
+                  <div className="mt-3 space-y-1">
+                    {categoryBreakdown.slice(0, 6).map((c) => (
                       <button
                         key={c.categoryId}
                         type="button"
@@ -528,20 +567,20 @@ export function DashboardView() {
             </Card>
 
             {/* Alerts */}
-            <Card className="p-5 lg:col-span-2 shadow-card">
-              <div className="flex items-center justify-between mb-4">
+            <Card className="p-5 shadow-card">
+              <div className="flex items-center justify-between mb-3">
                 <h2 className="text-lg font-semibold">
                   {t['dashboard.alerts']} ({alerts.length})
                 </h2>
               </div>
               {alerts.length > 0 ? (
-                <div className="space-y-2">
+                <div className="divide-y divide-border">
                   {alerts.map((alert) => {
                     const Icon =
                       alert.severity === 'critical'
                         ? AlertTriangle
                         : alert.type === 'cash_flow_forecast'
-                        ? TrendingUp
+                        ? TrendingDown
                         : alert.type === 'expense_spike'
                         ? TrendingUp
                         : Lightbulb;
@@ -549,7 +588,7 @@ export function DashboardView() {
                     return (
                       <div
                         key={alert.id}
-                        className="flex items-start gap-3 p-3 rounded-lg border border-border hover:bg-surface-2 transition-colors"
+                        className="flex items-start gap-3 py-3 first:pt-1 last:pb-1"
                       >
                         <div
                           className="w-8 h-8 rounded-full flex items-center justify-center shrink-0"

@@ -150,7 +150,7 @@ export function AuthForm() {
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="tu@email.com"
+              placeholder={t['auth.emailPlaceholder']}
               className="h-11"
               autoComplete="email"
               required

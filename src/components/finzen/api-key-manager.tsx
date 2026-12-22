@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useId } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -39,6 +39,8 @@ export function ApiKeyManager() {
   const [createdKey, setCreatedKey] = useState<string | null>(null);
   const [showKey, setShowKey] = useState(false);
   const [copied, setCopied] = useState(false);
+  const agentNameId = useId();
+  const permissionsId = useId();
 
   const loadKeys = useCallback(async () => {
     setLoading(true);
@@ -229,15 +231,29 @@ export function ApiKeyManager() {
                 <span className="text-sm font-medium">{t['apiKeys.createdBody']}</span>
               </div>
               <div className="relative">
-                <Input value={createdKey} readOnly className="font-mono text-xs pr-20" />
-                <IconButton
-                  icon={copied ? <Check className="w-3.5 h-3.5 text-income" /> : <Copy className="w-3.5 h-3.5" />}
-                  label={t['apiKeys.copy']}
-                  title={t['apiKeys.copy']}
-                  onClick={() => copyToClipboard(createdKey)}
-                  size="sm"
-                  className="absolute right-2 top-1/2 -translate-y-1/2"
+                <Input
+                  type={showKey ? 'text' : 'password'}
+                  value={createdKey}
+                  readOnly
+                  aria-label={t['apiKeys.createdBody']}
+                  className="font-mono text-xs pr-24"
                 />
+                <div className="absolute right-1 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                  <IconButton
+                    icon={showKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                    label={showKey ? t['apiKeys.hideKey'] : t['apiKeys.showKey']}
+                    title={showKey ? t['apiKeys.hideKey'] : t['apiKeys.showKey']}
+                    onClick={() => setShowKey((prev) => !prev)}
+                    size="sm"
+                  />
+                  <IconButton
+                    icon={copied ? <Check className="w-3.5 h-3.5 text-income" /> : <Copy className="w-3.5 h-3.5" />}
+                    label={t['apiKeys.copy']}
+                    title={t['apiKeys.copy']}
+                    onClick={() => copyToClipboard(createdKey)}
+                    size="sm"
+                  />
+                </div>
               </div>
               <div className="text-[11px] text-muted-foreground">
                 {t['apiKeys.useHeader']}
@@ -248,13 +264,13 @@ export function ApiKeyManager() {
         ) : (
           <>
             <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">{t['apiKeys.agentName']}</Label>
-              <Input value={newKeyName} onChange={e => setNewKeyName(e.target.value)} placeholder={t['apiKeys.agentNamePlaceholder']} className="h-11" required />
+              <Label htmlFor={agentNameId} className="text-xs text-muted-foreground">{t['apiKeys.agentName']}</Label>
+              <Input id={agentNameId} value={newKeyName} onChange={e => setNewKeyName(e.target.value)} placeholder={t['apiKeys.agentNamePlaceholder']} className="h-11" required />
             </div>
             <div className="space-y-2">
-              <Label className="text-xs text-muted-foreground">{t['apiKeys.permissions']}</Label>
+              <Label htmlFor={permissionsId} className="text-xs text-muted-foreground">{t['apiKeys.permissions']}</Label>
               <Select value={newKeyPerms} onValueChange={setNewKeyPerms}>
-                <SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
+                <SelectTrigger id={permissionsId} className="h-11"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="read,write">{t['apiKeys.readWrite']}</SelectItem>
                   <SelectItem value="read">{t['apiKeys.readOnly']}</SelectItem>

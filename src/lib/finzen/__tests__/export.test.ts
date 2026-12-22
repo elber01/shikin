@@ -73,6 +73,14 @@ describe('exportTransactionsCsv', () => {
     );
     expect(csv.split('\n')[1]).toBe('2026-11-15,expense,100,DOP,"Cena","",""');
   });
+
+  it('neutraliza formula injection en celdas CSV (=, +, -, @)', () => {
+    const csv = exportTransactionsCsv(
+      [row({ description: '=SUM(A1:A2)' })],
+      CTX
+    );
+    expect(csv.split('\n')[1]).toContain('"\'=SUM(A1:A2)"');
+  });
 });
 
 describe('exportTransactionsJson', () => {

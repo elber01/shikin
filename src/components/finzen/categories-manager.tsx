@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -51,6 +51,9 @@ export function CategoriesManager() {
   const { categories, locale, addCategory, updateCategory, deleteCategory } = useFinZenStore();
   const t = translations[locale];
   const { offerUndo } = useUndo();
+  const nameEsId = useId();
+  const nameEnId = useId();
+  const directionId = useId();
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [name, setName] = useState('');
@@ -71,8 +74,16 @@ export function CategoriesManager() {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!name.trim()) { toast.error(t['common.nameRequired']); return; }
-    const payload = { name: name.trim(), nameEs: nameEs.trim() || name.trim(), nameEn: nameEn.trim() || name.trim(), icon, color, direction };
+    const resolvedName = nameEs.trim() || nameEn.trim() || name.trim();
+    if (!resolvedName) { toast.error(t['common.nameRequired']); return; }
+    const payload = {
+      name: resolvedName,
+      nameEs: nameEs.trim() || resolvedName,
+      nameEn: nameEn.trim() || resolvedName,
+      icon,
+      color,
+      direction,
+    };
     try {
       if (editingId) { await updateCategory(editingId, payload); toast.success(t['categories.updated']); }
       else { await addCategory(payload); toast.success(t['categories.created']); }
@@ -190,17 +201,17 @@ export function CategoriesManager() {
         onSubmit={handleSave}
       >
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">{t['categories.nameEs']}</Label>
-          <Input value={nameEs} onChange={e => { setNameEs(e.target.value); if (!nameEn) setName(e.target.value); }} placeholder={t['categories.nameEsPlaceholder']} className="h-11" />
+          <Label htmlFor={nameEsId} className="text-xs text-muted-foreground">{t['categories.nameEs']}</Label>
+          <Input id={nameEsId} value={nameEs} onChange={e => { setNameEs(e.target.value); setName(e.target.value || nameEn); }} placeholder={t['categories.nameEsPlaceholder']} className="h-11" />
         </div>
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">{t['categories.nameEn']}</Label>
-          <Input value={nameEn} onChange={e => setNameEn(e.target.value)} placeholder="e.g. Restaurants" className="h-11" />
+          <Label htmlFor={nameEnId} className="text-xs text-muted-foreground">{t['categories.nameEn']}</Label>
+          <Input id={nameEnId} value={nameEn} onChange={e => { setNameEn(e.target.value); if (!nameEs.trim()) setName(e.target.value); }} placeholder="e.g. Restaurants" className="h-11" />
         </div>
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">{t['categories.direction']}</Label>
+          <Label htmlFor={directionId} className="text-xs text-muted-foreground">{t['categories.direction']}</Label>
           <Select value={direction} onValueChange={setDirection}>
-            <SelectTrigger className="h-11"><SelectValue /></SelectTrigger>
+            <SelectTrigger id={directionId} className="h-11"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="expense">{t['categories.expenseType']}</SelectItem>
               <SelectItem value="income">{t['categories.incomeType']}</SelectItem>
@@ -211,8 +222,16 @@ export function CategoriesManager() {
           <Label className="text-xs text-muted-foreground">{t['categories.icon']}</Label>
           <div className="flex flex-wrap gap-2">
             {ICON_OPTIONS.map(ic => (
-              <button key={ic} type="button" onClick={() => setIcon(ic)}
-                className={`w-9 h-9 rounded-lg flex items-center justify-center text-lg transition-colors ${icon === ic ? 'bg-primary/15 ring-2 ring-primary' : 'bg-surface-2 hover:bg-surface-2'}`}>{ic}</button>
+              <button
+                key={ic}
+                type="button"
+                aria-label={ic}
+                aria-pressed={icon === ic}
+                onClick={() => setIcon(ic)}
+                className={`w-11 h-11 min-w-11 min-h-11 rounded-lg flex items-center justify-center text-lg transition-colors ${icon === ic ? 'bg-primary/15 ring-2 ring-primary' : 'bg-surface-2 hover:bg-surface-2/80'}`}
+              >
+                {ic}
+              </button>
             ))}
           </div>
         </div>

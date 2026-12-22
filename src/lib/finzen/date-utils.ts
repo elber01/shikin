@@ -14,18 +14,17 @@ export function parseLocalDate(dateStr: string): Date {
     return new Date(parseInt(year), parseInt(month) - 1, parseInt(day), 12, 0, 0, 0);
   }
 
-  // Try DD/MM/YYYY (Latin American format)
-  const ddmmyyyy = dateStr.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (ddmmyyyy) {
-    const [, day, month, year] = ddmmyyyy;
-    return new Date(parseInt(year), parseInt(month) - 1, parseInt(day), 12, 0, 0, 0);
-  }
-
-  // Try MM/DD/YYYY (US format)
-  const mmddyyyy = dateStr.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-  if (mmddyyyy) {
-    const [, month, day, year] = mmddyyyy;
-    return new Date(parseInt(year), parseInt(month) - 1, parseInt(day), 12, 0, 0, 0);
+  // Try DD/MM/YYYY or MM/DD/YYYY (disambiguate when one part > 12; default DD/MM/YYYY for LatAm/DO)
+  const slashMatch = dateStr.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  if (slashMatch) {
+    const [, rawFirst, rawSecond, rawYear] = slashMatch;
+    const first = parseInt(rawFirst, 10);
+    const second = parseInt(rawSecond, 10);
+    const year = parseInt(rawYear, 10);
+    const isMonthFirst = first <= 12 && second > 12;
+    const month = isMonthFirst ? first : second;
+    const day = isMonthFirst ? second : first;
+    return new Date(year, month - 1, day, 12, 0, 0, 0);
   }
 
   // Fallback: let JS try to parse it
