@@ -7,10 +7,12 @@
 > rutas de auth de esta ola; `SDD.md` §2 la referencia y `skills.md` solo
 > enlaza (una verdad por hecho — convención 13). Índice: `SDD.md` §8.
 
-- **Estado:** `borrador` — **aprobada por el dueño (22-dic-2026, Ola 2 Paso 0
-  spec-first); la implementación es un paso posterior.** Nada de lo descrito
-  aquí está en código todavía, salvo lo marcado explícitamente como
-  «comportamiento actual».
+- **Estado:** `vigente (Paso 2 implementado)` — **aprobada por el dueño (22-dic-2026,
+  Ola 2 Paso 0 spec-first); Paso 2 (Seguridad) implementado y revisado (23-dic-2026,
+  commit `91234d6`).** Implementado: registro validado con consentimiento, `PATCH /api/me`
+  validado, rate limit de auth (6 scopes, ventanas 10 min), permiso `read` en 4 GET v1.
+  Pendientes: OAuth Google/Apple, reset de contraseña, cambio de contraseña, sitio público
+  (landing, demo, legales), onboarding.
 - **Skills:** `get_financial_summary`, `list_transactions`, `list_accounts`
   (solo sus Notas: los GET v1 exigiran permiso `read`). **No se alta ninguna
   skill nueva**: auth, sitio público y onboarding son features de usuario
@@ -150,14 +152,14 @@ anclada al primer hit). El identificador es **siempre un hash SHA-256**:
 nunca el email, la IP ni la contraseña en claro; el **scope nunca se
 loguea** (misma regla que 11-A0).
 
-| Scope | Identificador hasheado | Política inicial | Ruta(s) |
+| Scope | Identificador hasheado | Política inicial (ventana 10 min) | Ruta(s) |
 |---|---|---|---|
-| `login:<sha256(email\|ip)>` | email+IP del intento | 10/min | login de credenciales (NextAuth) |
-| `login-ip:<sha256(ip)>` | IP de origen | 30/min | login de credenciales (NextAuth) |
-| `register:<sha256(ip)>` | IP de origen | 5/min | `POST /api/auth/register` |
-| `password-forgot:<sha256(email)>` | email | 3/min | `POST /api/auth/forgot-password` |
-| `password-forgot-ip:<sha256(ip)>` | IP de origen | 10/min | `POST /api/auth/forgot-password` |
-| `password-change:<sha256(userId)>` | userId de sesión | 5/min | `POST /api/auth/change-password` |
+| `login:<sha256(email\|ip)>` | email+IP del intento | 10 intentos / 10 min | login de credenciales (NextAuth) |
+| `login-ip:<sha256(ip)>` | IP de origen | 30 intentos / 10 min | login de credenciales (NextAuth) |
+| `register:<sha256(ip)>` | IP de origen | 5 registros / 10 min | `POST /api/auth/register` |
+| `password-forgot:<sha256(email)>` | email | 3 solicitudes / 10 min | `POST /api/auth/forgot-password` |
+| `password-forgot-ip:<sha256(ip)>` | IP de origen | 10 solicitudes / 10 min | `POST /api/auth/forgot-password` |
+| `password-change:<sha256(userId)>` | userId de sesión | 5 cambios / 10 min | `POST /api/auth/change-password` |
 
 - Las políticas son la **propuesta inicial de esta spec** (ajustables por
   el dueño sin romper contrato: son configuración de cubeto, no wire).

@@ -102,6 +102,15 @@
 - **Verificación:** revisor **APRUEBA**, `bun run verify` **exit 0** (lint 0 errores, typecheck OK, **972 tests / 63 ficheros**, build OK). 5 tests de contrato añadidos (201, 422 name_required, 401 missing_api_key, 403 forbidden, GET intacto).
 - **Commit + push:** `9468c37` → `origin/main` (22-dic-2026).
 
+**✅ OLA 2 — PASO 2 (SEGURIDAD) IMPLEMENTADO, REVISADO Y VERIFICADO — 23-dic-2026:**
+- **Validación estricta:** `POST /api/auth/register` con zod (email≤254, password≥8, name 1-100, consent), `PATCH /api/me` validado (baseCurrency con guard canónico, preferredLang, theme, name). `createUserWithDefaults` crea usuario + 12 categorías en UNA transacción Prisma (rollback si fallo a mitad). Códigos snake_case: `invalid_email`, `invalid_password`, `email_taken`, `consent_required`, etc. 0 escrituras en errores.
+- **Rate limit auth:** 6 scopes (`login:`, `login-ip:`, `register:`, `password-forgot:`, `password-forgot-ip:`, `password-change:` — identificadores hasheados, ventanas 10 min). Degradación idéntica a 11-A0 (nunca 5xx). Login excedido ⇒ `null` (NextAuth v4 no permite 429 en credentials).
+- **Permiso read en 4 GET v1 (⚠️ cambio de contrato v1):** `GET /api/v1/{summary,accounts,expenses,incomes}` ahora checks `hasPermission(user, 'read')` ⇒ key write-only recibe `403 forbidden` (código ya existente, lock de 9 códigos intacto). Legacy `/api/agent/*` NO tocado.
+- **Consentimiento + i18n:** checkbox en auth-form solo en registro (links /terms /privacy), `consent: true` en body, mapeo `REGISTER_ERROR_I18N` código→i18n (nunca texto crudo). Claves i18n es+en completas. Password mínimo 6→8.
+- **Verificación:** revisor **APRUEBA**, `bun run verify` **exit 0** (lint 0 errores, typecheck OK, **1010 tests / 67 ficheros**, build OK). 38 tests nuevos.
+- **Commit + push:** `91234d6` → `origin/main` (23-dic-2026).
+- **Deuda conocida (puerta de lanzamiento):** el checkbox de consentimiento enlaza a `/terms` y `/privacy`, que **no existen** hasta el Paso 4 (public-site). No exponer el registro públicamente hasta que esas páginas legales existan.
+
 **✅ INCREMENTO A (UI/UX) IMPLEMENTADO, REVISADO Y VERIFICADO — 18-dic-2026:**
 - **Preferencias:** idioma/moneda se guardan con `updatePreferences` en Ajustes, sidebar, móvil y command palette; el store cambia solo tras éxito y los errores usan i18n. Tema sigue en `next-themes`.
 - **Carga honesta:** `loading` + `hasLoaded` + `loadError` distingue éxito vacío de fallo. Error inicial → mensaje + Reintentar sin empty states financieros; refresco fallido → datos previos intactos + aviso `role="alert"`. `resetStore` restaura el estado coherente.

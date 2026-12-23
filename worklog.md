@@ -7763,3 +7763,34 @@ Revisor: **APRUEBA**, 0 bloqueantes. Avisos no bloqueantes: el estado "no config
 
 ---\n\n### Fase — POST /api/v1/categories (API v1) — 22-dic-2026\n\n**Alcance:** Añadir capacidad `POST /api/v1/categories` a la API pública v1 para que un agente autenticado con API key (permiso `write`) pueda crear categorías propias. Reutiliza `createCategoryForUser()` existente en `src/lib/services/categories-service.ts`.\n\n**Spec primero:** `SDD.md` §2 (contrato `POST /api/v1/categories` + corrección de nota de `color`), `skills.md` (skill `create_category` con 9 campos obligatorios, estado `✅ lista`, no expuesta como tool MCP).\n\n**Entrega:**\n- `src/app/api/v1/categories/route.ts`: handler `POST` como adaptador delgado (auth → ensureDb → permiso `write` → parseo → servicio → respuesta 201/422/401/403). `GET` intacto.\n- `SDD.md` §2: contrato `POST /api/v1/categories` + corrección de nota de `color` (v1 acepta `cat-N` o HEX heredado, normalizado a token).\n- `skills.md`: skill `create_category` (9 campos en orden canónico R1).\n- `src/lib/services/__tests__/v1-endpoints.db.test.ts`: 5 tests de contrato (201, 422 name_required + 0 escrituras, 401 missing_api_key, 403 forbidden, GET intacto).\n- `src/lib/services/categories-service.ts`: sin cambios (lógica ya existía).\n- `src/components/ui/*`: sin cambios.\n- `SDD.md §3.1`, `agents/orchestrator.md`, `src/lib/mcp/*`: sin cambios (MCP fuera de scope).\n\n**Revisión:** Revisor **APRUEBA**, 0 bloqueantes. Checklist AGENTS.md cumplido (sin `as any`, errores `{ success: false, error: \"<snake_case>\" }`, `userId` de la sesión nunca del body, cero escrituras en camino de error, ownership por `userId`).\n\n**Verificación:** `bun run verify` exit 0 (lint 0 errores, typecheck OK, **972 tests / 63 ficheros**, build OK). Tests de contrato todos pasando.\n\n**Commit + push:** `9468c37` → `origin/main` (22-dic-2026).\n\n**Pendiente de Edwin:** ninguna (tarea cerrada).
 
+---
+
+### Fase — Ola 2 · Paso 2 (Seguridad) — 23-dic-2026
+
+**Alcance:** Endurecimiento de autenticación para SaaS comercial: validación estricta de registro y `PATCH /api/me`, rate limit de auth (6 scopes), permiso `read` en 4 GET v1 (⚠️ cambio de contrato v1), consentimiento al registrarse + traducción de errores de auth.
+
+**Spec primero:** `docs/specs/auth-hardening.md` (Paso 0, commit `2c90654`), `SDD.md` §2 (Nota Ola 2), `docs/specs/api-v1.md` (§2 permisos).
+
+**Entrega:**
+- `src/lib/auth/schemas.ts`: zod `registerSchema` (email≤254, password≥8, name 1-100, consent), `updateMeSchema` (baseCurrency con guard canónico, preferredLang, theme, name).
+- `src/lib/services/user-service.ts`: `createUserWithDefaults` (usuario + 12 categorías en UNA transacción Prisma, rollback si fallo a mitad), `updateUserPreferencesForUser`.
+- `src/lib/services/rate-limit.ts`: `authScope(kind, id)` hashea SIEMPRE, `AUTH_RATE_LIMIT_POLICIES` (6 kinds, ventanas 10 min).
+- `src/lib/auth/auth-rate-limit.ts`: cubetos sobre limitador compartido, `failMode: 'fallback'` fijo.
+- `src/lib/auth/auth-options.ts`: `authorizeCredentials` con cubetos `login:` y `login-ip:` antes del lookup BD, exceder ⇒ `null`.
+- `src/app/api/auth/register/route.ts`: adaptador delgado (rate limit → zod → servicio → 201/400/409/429).
+- `src/app/api/me/route.ts`: PATCH con validación (`invalid_currency`/`invalid_language`/`invalid_theme`/`invalid_name`).
+- `src/app/api/v1/{summary,accounts,expenses,incomes}/route.ts`: `hasPermission(user, 'read')` ⇒ `403 forbidden` si no lo tiene.
+- `src/components/auth/auth-form.tsx`: checkbox consentimiento solo en registro (links /terms /privacy), `consent: true` en body, mapeo `REGISTER_ERROR_I18N` código→i18n.
+- `src/lib/finzen/i18n.ts`: claves `auth.consent*`, `auth.error.*`, password 6→8 (es+en).
+- `docs/specs/api-v1.md`: §2 permisos, §4.1 `forbidden`, §6 límite eliminado.
+
+**Revisión:** Revisor **APRUEBA**, 0 bloqueantes. 5 avisos no bloqueantes (sincronizar rate limit spec, actualizar SDD/auth-hardening estado, deuda /terms//privacy, newline menor). Checklist AGENTS.md cumplido (sin `as any`, errores snake_case, lógica en servicios, lock de 9 códigos intacto).
+
+**Verificación:** `bun run verify` exit 0 (lint 0 errores, typecheck OK, **1010 tests / 67 ficheros**, build OK). 38 tests nuevos (18 registro/PATCH, 6 rate limit, 3 servicio, 3 v1-contract, 8 i18n/contrato).
+
+**Commit + push:** `91234d6` → `origin/main` (23-dic-2026).
+
+**Deuda conocida (puerta de lanzamiento):** el checkbox de consentimiento enlaza a `/terms` y `/privacy`, que **no existen** hasta el Paso 4 (public-site). No exponer el registro públicamente hasta que esas páginas legales existan.
+
+**Pendiente de Edwin:** ninguna para el Paso 2 (tarea cerrada). Pasos 3-5 pendientes (OAuth, reset contraseña, sitio público, onboarding).
+
