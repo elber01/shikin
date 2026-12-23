@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card } from '@/components/ui/card';
-import { Loader2, Languages } from 'lucide-react';
+import { Loader2, Languages, Eye, EyeOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useFinZenStore } from '@/store/finzen-store';
@@ -56,6 +56,7 @@ export function AuthForm() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [consent, setConsent] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -200,17 +201,28 @@ export function AuthForm() {
 
           <div className="space-y-2">
             <Label htmlFor="password">{t['auth.password']}</Label>
-            <Input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={t['auth.passwordHint']}
-              className="h-11"
-              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-              required
-              aria-describedby={mode === 'register' && strength > 0 ? 'pw-strength' : undefined}
-            />
+            <div className="relative">
+              <Input
+                id="password"
+                type={showPassword ? 'text' : 'password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={t['auth.passwordHint']}
+                className="h-11 pr-11"
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                required
+                aria-describedby={mode === 'register' && strength > 0 ? 'pw-strength' : undefined}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                className="absolute right-0 top-0 flex h-11 w-11 items-center justify-center text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                aria-label={showPassword ? t['auth.hidePassword'] : t['auth.showPassword']}
+                aria-pressed={showPassword}
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
             {/* Medidor de fortaleza — solo en registro y con valor escrito */}
             {mode === 'register' && strength > 0 && (
               <div id="pw-strength" className="flex items-center gap-2 pt-1" aria-live="polite">
