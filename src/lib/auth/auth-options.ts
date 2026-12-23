@@ -2,6 +2,9 @@ import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
 import bcrypt from 'bcryptjs';
 import { db, ensureDb } from '@/lib/db';
+import { consumeAuthRateLimit } from '@/lib/auth/auth-rate-limit';
+import { authScope } from '@/lib/services/rate-limit';
+import { resolveClientIp } from '@/lib/auth/client-ip';
 
 // [security] Resolución del secreto de NextAuth:
 // - Si NEXTAUTH_SECRET está definida → se usa (única ruta válida en producción).
@@ -36,6 +39,79 @@ function resolveAuthSecret(): string {
   return DEV_FALLBACK_SECRET;
 }
 
+/**
+ * Forma mínima del `req` de NextAuth que se necesita para el cubeto de
+ * login (headers). Se tipa `unknown`-friendly a propósito: los headers del
+ * `req` interno de NextAuth son `Record<string, any>` y la normalización no
+ * debe propagar `any`.
+ */
+export interface AuthorizeRequestLike {
+  headers?: Record<string, unknown>;
+}
+
+/**
+ * `authorize` del provider de credentials, extraído con nombre para poder
+ * probarlo (rate limit + lookup + bcrypt).
+ *
+ * RATE LIMIT DE LOGIN (Ola 2 — spec `docs/specs/auth-hardening.md` §2.1):
+ * cubetos `login:<sha256(email|ip)>` (10 intentos/10min) +
+ * `login-ip:<sha256(ip)>` (30/10min) sobre el limitador compartido.
+ * NextAuth v4 NO permite responder 429 desde el callback de credentials:
+ * al exceder el cubeto se devuelve `null` (el cliente ve un 401 genérico,
+ * indistinguible de credenciales inválidas — sin fuga de información). La
+ * degradación del limitador es SIEMPRE a fallback en memoria (nunca 5xx —
+ * spec §6.3; el modo `strict` queda reservado al MCP).
+ */
+export async function authorizeCredentials(
+  credentials: { email?: string; password?: string } | undefined,
+  req: AuthorizeRequestLike | undefined
+): Promise<{ id: string; email: string; name: string | null } | null> {
+  if (!credentials?.email || !credentials?.password) {
+    return null;
+  }
+
+  const email = credentials.email.toLowerCase();
+  const ip = resolveClientIp(req?.headers?.['x-forwarded-for']);
+
+  const loginDecision = await consumeAuthRateLimit(
+    'login',
+    authScope('login', `${email}|${ip}`)
+  );
+  if (!loginDecision.ok) {
+    return null;
+  }
+
+  const loginIpDecision = await consumeAuthRateLimit(
+    'login-ip',
+    authScope('login-ip', ip)
+  );
+  if (!loginIpDecision.ok) {
+    return null;
+  }
+
+  // Ensure DB schema is initialized (Vercel serverless cold start)
+  await ensureDb();
+
+  const user = await db.user.findUnique({
+    where: { email },
+  });
+
+  if (!user) {
+    return null;
+  }
+
+  const isValid = await bcrypt.compare(credentials.password, user.passwordHash);
+  if (!isValid) {
+    return null;
+  }
+
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+  };
+}
+
 export const authOptions: NextAuthOptions = {
   providers: [
     CredentialsProvider({
@@ -44,32 +120,8 @@ export const authOptions: NextAuthOptions = {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
-        if (!credentials?.email || !credentials?.password) {
-          return null;
-        }
-
-        // Ensure DB schema is initialized (Vercel serverless cold start)
-        await ensureDb();
-
-        const user = await db.user.findUnique({
-          where: { email: credentials.email.toLowerCase() },
-        });
-
-        if (!user) {
-          return null;
-        }
-
-        const isValid = await bcrypt.compare(credentials.password, user.passwordHash);
-        if (!isValid) {
-          return null;
-        }
-
-        return {
-          id: user.id,
-          email: user.email,
-          name: user.name,
-        };
+      async authorize(credentials, req) {
+        return authorizeCredentials(credentials, req);
       },
     }),
   ],

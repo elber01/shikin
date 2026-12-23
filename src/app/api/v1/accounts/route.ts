@@ -10,7 +10,8 @@
  *
  * AUTH:
  *   Header: `X-API-Key: fz_<key>`  (or `Authorization: Bearer fz_<key>`)
- *   POST additionally requires the `write` permission.
+ *   POST requires the `write` permission; GET requires the `read`
+ *   permission (Ola 2 — write-only key ⇒ 403 `forbidden` on both).
  *
  * GET query params (all optional):
  *   ?type=asset      filter by accountType ("asset" | "liability" | "income" | "expense")
@@ -72,17 +73,27 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.response!;
   const user = auth.user!;
 
+  // 2. Permiso de lectura (Ola 2 — spec `docs/specs/auth-hardening.md` §2):
+  //    una key write-only recibe 403 `forbidden` (código ya existente en el
+  //    contrato v1; el lock de 9 códigos no cambia).
+  if (!hasPermission(user, 'read')) {
+    return NextResponse.json(
+      { success: false, error: 'forbidden', message: 'This API key does not have read permission' },
+      { status: 403 }
+    );
+  }
+
   await ensureDb();
 
-  // 2. Parse query (transporte: los filtros NO se validan — ver la spec)
+  // 3. Parse query (transporte: los filtros NO se validan — ver la spec)
   const { searchParams } = new URL(req.url);
   const type = searchParams.get('type') || undefined;
   const currency = searchParams.get('currency') || undefined;
 
-  // 3. Servicio (scoping por userId + orden estable)
+  // 4. Servicio (scoping por userId + orden estable)
   const accounts = await listAccountsForUser(user.userId, { type, currency });
 
-  // 4. Shape response
+  // 5. Shape response
   return NextResponse.json({
     success: true,
     count: accounts.length,

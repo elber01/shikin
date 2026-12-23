@@ -3,6 +3,8 @@
  * ------------------------------------------------------------------
  * Módulo PURO: no importa la base de datos ni ningún módulo de Next.
  * Solo define los contratos, el limitador y el *fallback* en memoria.
+ * (El único import es `node:crypto` para hashear identificadores de auth —
+ * sin DB ni Next, la pureza del módulo se mantiene.)
  *
  * REGLAS (AGENTS.md §5 — "Rate limit compartido y rutas legacy"):
  * - Un `Map` en memoria NUNCA es la autoridad: es el *fallback* degradado
@@ -16,6 +18,8 @@
  * La ventana es FIJA y anclada al primer hit de cada cubeto: cuando la
  * ventana expira, el siguiente hit reinicia el cubeto (hits = 1).
  */
+
+import { createHash } from 'node:crypto';
 
 /** Política por defecto: 60 peticiones por minuto y por API key. */
 export interface RateLimitPolicy {
@@ -56,6 +60,64 @@ export function apiKeyScope(keyHash: string): RateLimitScope {
 export function mcpKeyScope(keyHash: string): RateLimitScope {
   return `mcp:${keyHash}`;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Scopes de auth (Ola 2 — spec `docs/specs/auth-hardening.md` §2.1)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Kinds de cubeto de auth. El identificador (email, IP, userId) **SIEMPRE
+ * se hashea con SHA-256 antes de formar el scope**: nunca se guarda ni se
+ * loguea en claro (misma regla que el cubeto `key:` de 11-A0).
+ */
+export const AUTH_SCOPE_KINDS = [
+  'login',
+  'login-ip',
+  'register',
+  'password-forgot',
+  'password-forgot-ip',
+  'password-change',
+] as const;
+
+export type AuthScopeKind = (typeof AUTH_SCOPE_KINDS)[number];
+
+/** SHA-256 hex de un identificador (email, IP o userId). */
+export function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * Construye el scope de un cubeto de auth: `<kind>:<sha256(identifier)>`.
+ * El resultado NUNCA contiene el identificador en claro.
+ */
+export function authScope(kind: AuthScopeKind, identifier: string): RateLimitScope {
+  return `${kind}:${sha256Hex(identifier)}`;
+}
+
+/**
+ * Políticas de los cubetos de auth (spec `docs/specs/auth-hardening.md`
+ * §2.1 — propuesta inicial aprobada por el dueño, ajustable sin romper
+ * contrato: son configuración de cubeto, no wire). Ventana fija anclada al
+ * primer hit (la misma semántica del cubeto REST).
+ *
+ * `password-forgot`, `password-forgot-ip` y `password-change` se declaran
+ * aquí porque la spec los define, pero solo se consumen desde la Ola 2 ·
+ * Paso 3 (rutas de recuperación/cambio de contraseña).
+ */
+export const AUTH_RATE_LIMIT_POLICIES: Record<AuthScopeKind, RateLimitPolicy> = {
+  /** 10 intentos por 10 min por `email|ip`. */
+  login: { limit: 10, windowMs: 600_000 },
+  /** 30 intentos por 10 min por IP de origen. */
+  'login-ip': { limit: 30, windowMs: 600_000 },
+  /** 5 registros por 10 min por IP de origen. */
+  register: { limit: 5, windowMs: 600_000 },
+  /** 3 solicitudes por 10 min por email. */
+  'password-forgot': { limit: 3, windowMs: 600_000 },
+  /** 10 solicitudes por 10 min por IP de origen. */
+  'password-forgot-ip': { limit: 10, windowMs: 600_000 },
+  /** 5 cambios por 10 min por usuario de sesión. */
+  'password-change': { limit: 5, windowMs: 600_000 },
+};
 
 /** Estado de la ventana vigente de un cubeto. */
 export interface RateLimitWindowState {

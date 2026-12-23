@@ -9,7 +9,7 @@
 - **Skills:** `record_expense`, `record_income`, `update_transaction`, `delete_transaction`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `list_categories`, `create_account`, `update_account`, `delete_account`, `list_accounts`
 - **Rutas:** `src/app/api/v1/expenses/route.ts`, `src/app/api/v1/expenses/[id]/route.ts`, `src/app/api/v1/incomes/route.ts`, `src/app/api/v1/incomes/[id]/route.ts`, `src/app/api/v1/summary/route.ts`, `src/app/api/v1/accounts/route.ts`, `src/app/api/v1/accounts/[id]/route.ts`, `src/app/api/v1/net-worth/route.ts`, `src/app/api/v1/budget-progress/route.ts`, `src/app/api/v1/alerts/route.ts`, `src/app/api/v1/categories/route.ts`
 - **Servicio:** `src/lib/services/transactions-service.ts`, `src/lib/services/accounts-service.ts`, `src/lib/services/analytics-service.ts`, `src/lib/services/alerts-service.ts`, `src/lib/services/categories-service.ts`
-- **Última actualización:** `2026-12-22`
+- **Última actualización:** `2026-12-23` (Ola 2 · Paso 2: los 4 GET exigen permiso `read`)
 
 ## 1. Objetivo
 
@@ -45,14 +45,15 @@ siguen intactos y **fuera de alcance de B**.
 - Header `X-API-Key: fz_...` **o** `Authorization: Bearer fz_...`
   (`src/lib/auth/v1-api.ts` → `authenticateV1Request`).
 - Permisos: `read` para los GET, `read,write` para las mutaciones. Una key
-  sin `write` en una mutación → `403 forbidden`. El check de permiso
-  (`hasPermission`) lo aplican **solo** las rutas que lo llaman: el §4 lista
-  exactamente cuáles; `GET /api/v1/summary`, `GET /api/v1/accounts`,
-  `GET /api/v1/expenses` y `GET /api/v1/incomes` **no** lo aplican.
-  **Ola 2 (spec-first 22-dic-2026, pendiente de implementación):** esas 4
-  rutas pasarán a exigir `read` ⇒ una key write-only recibirá `403
-  forbidden` (código ya existente; el lock de 9 códigos no cambia). Cambio
-  declarado en `SDD.md` §2 (Nota Ola 2); spec: `docs/specs/auth-hardening.md`.
+  sin `write` en una mutación → `403 forbidden`; una key sin `read` en un
+  GET → `403 forbidden`. El check de permiso (`hasPermission`) lo aplican
+  **todas** las rutas v1: las mutaciones exigen `write` y las 4 lecturas
+  históricas (`GET /api/v1/summary`, `GET /api/v1/accounts`,
+  `GET /api/v1/expenses`, `GET /api/v1/incomes`) exigen `read` desde la
+  **Ola 2 (implementada 23-dic-2026)** — antes esas 4 no lo aplicaban
+  (límite de §6 **cerrado**; el lock de 9 códigos no cambió: `forbidden`
+  ya existía en el contrato). Cambio declarado en `SDD.md` §2 (Nota Ola 2);
+  spec: `docs/specs/auth-hardening.md`.
 - La key se valida por **hash SHA-256** (`src/lib/auth/api-key.ts`); la key
   cruda nunca se loguea ni se guarda.
 - **Rate limit compartido**: 60 req/min por key (cubeto `key:<sha256>`,
@@ -133,7 +134,7 @@ v1 puede emitir, **verificados contra el código** (no de memoria).
 |---|---|---|---|
 | `missing_api_key` | 401 | sin `X-API-Key` ni `Authorization: Bearer` | todas las v1 |
 | `invalid_api_key` | 401 | key inexistente, inactiva o expirada | todas las v1 |
-| `forbidden` | 403 | la key no tiene el permiso requerido (`write` en mutaciones, `read` en lecturas) | solo las que llaman a `hasPermission`: `GET categories` · `GET alerts` · `GET budget-progress` · `GET net-worth` · `POST expenses` · `POST incomes` · `POST accounts` · `PATCH|DELETE accounts/:id` · `PATCH|DELETE expenses/:id` · `PATCH|DELETE incomes/:id` |
+| `forbidden` | 403 | la key no tiene el permiso requerido (`write` en mutaciones, `read` en lecturas) | **todas**: `GET summary` · `GET accounts` · `GET expenses` · `GET incomes` · `GET categories` · `GET alerts` · `GET budget-progress` · `GET net-worth` · `POST expenses` · `POST incomes` · `POST accounts` · `PATCH|DELETE accounts/:id` · `PATCH|DELETE expenses/:id` · `PATCH|DELETE incomes/:id` |
 | `rate_limited` | 429 | más de 60 req/min en la ventana de la key (`Retry-After` + `X-RateLimit-*`) | todas las v1 (mismo cubeto que las legacy) |
 | `rate_limit_unavailable` | 503 | solo con `FINZEN_RATE_LIMIT_FAIL_MODE=strict` y el almacén compartido caído | todas las v1 |
 | `invalid_month` | 400 | `month` con formato distinto de `YYYY-MM` | `GET summary` (**obligatorio**: además, `month` **ausente** ⇒ 400) · `GET alerts` y `GET budget-progress` (**opcional**: sin `month` ⇒ 200) |
@@ -249,8 +250,13 @@ público en producción y exigiría una v2:
 | `planned` sin moneda | `getBudgetProgressForUser()` | `BudgetItem` no tiene columna de moneda: `planned` se devuelve tal cual y `spent` sí se convierte a `baseCurrency` ⇒ son magnitudes heterogéneas |
 | `GET /api/v1/accounts` no valida `type`/`currency` | `listAccountsForUser()` | un `type` desconocido no casa con ninguna cuenta → lista vacía (**sin** 422); `currency` no se restringe a `DOP`/`USD` |
 | `GET /api/v1/expenses`·`/incomes` **ignora** un `month` malformado | `listTransactionsForUser()` (`transactions-service.ts:672`) | el `month` se normaliza a `null` si no cumple `^\d{4}-\d{2}$` ⇒ el listado sale **sin filtro de mes** (no es `400 invalid_month`) |
-| 4 GET sin check de permiso | `GET summary` · `GET accounts` · `GET expenses` · `GET incomes` | esas rutas **no** llaman a `hasPermission`: una key sin `read` sí puede leerlas (el §4 lista qué rutas sí lo aplican). **Será cerrado en la Ola 2** (spec-first 22-dic-2026, pendiente de implementación: las 4 exigirán `read` ⇒ keys write-only → `403 forbidden`; spec `docs/specs/auth-hardening.md`) |
 | `GET /api/v1/summary` acepta meses inexistentes | `getV1MonthlySummaryForUser()` (`analytics-service.ts:230-232`) | `month` solo se valida con la regex `^\d{4}-\d{2}$`: `2026-13` se acepta y la fecha se desborda al calendario (⇒ enero de 2027). `alerts`/`budget-progress` sí lo rechazan (`parseMonthKey()`) |
+
+> **Cerrado en la Ola 2 (implementado 23-dic-2026):** el límite «4 GET sin
+> check de permiso» ya **no existe**: `GET summary`, `GET accounts`,
+> `GET expenses` y `GET incomes` exigen `read` (`403 forbidden` para keys
+> write-only). El lock de 9 códigos no cambió. Spec:
+> `docs/specs/auth-hardening.md` §2.
 
 ## 7. i18n y a11y
 

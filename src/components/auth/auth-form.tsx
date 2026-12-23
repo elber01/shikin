@@ -12,14 +12,36 @@ import { Loader2, Languages } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useFinZenStore } from '@/store/finzen-store';
-import { translations } from '@/lib/finzen/i18n';
+import { translations, type TranslationKey } from '@/lib/finzen/i18n';
+import { REGISTER_PASSWORD_MIN_LENGTH } from '@/lib/auth/schemas';
 
 type Strength = 0 | 1 | 2 | 3;
+
+/**
+ * Códigos snake_case del registro (`POST /api/auth/register`) ⇒ clave i18n.
+ * La UI muestra la causa real TRADUCIDA, nunca el texto crudo del servidor
+ * (convención 10-U0 — spec `docs/specs/auth-hardening.md` §7).
+ */
+const REGISTER_ERROR_I18N: Record<string, TranslationKey> = {
+  invalid_email: 'auth.error.invalidEmail',
+  invalid_password: 'auth.error.invalidPassword',
+  invalid_name: 'auth.error.invalidName',
+  email_taken: 'auth.error.emailTaken',
+  consent_required: 'auth.error.consentRequired',
+  rate_limited: 'auth.error.rateLimited',
+};
+
+/** Extrae el `error` (snake_case) de un body de error desconocido. */
+function extractErrorCode(data: unknown): string | null {
+  if (typeof data !== 'object' || data === null || !('error' in data)) return null;
+  const code: unknown = data.error;
+  return typeof code === 'string' ? code : null;
+}
 
 function passwordStrength(pw: string): Strength {
   if (!pw) return 0;
   let score = 0;
-  if (pw.length >= 6) score++;
+  if (pw.length >= REGISTER_PASSWORD_MIN_LENGTH) score++;
   if (pw.length >= 10) score++;
   if (/[0-9]/.test(pw) && /[a-zA-Z]/.test(pw)) score++;
   return Math.min(score, 3) as Strength;
@@ -33,6 +55,7 @@ export function AuthForm() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -50,9 +73,17 @@ export function AuthForm() {
       toast.error(t['auth.errorRequired']);
       return;
     }
-    if (mode === 'register' && password.length < 6) {
-      toast.error(t['auth.weakPassword']);
-      return;
+    if (mode === 'register') {
+      if (password.length < REGISTER_PASSWORD_MIN_LENGTH) {
+        toast.error(t['auth.weakPassword']);
+        return;
+      }
+      // Consentimiento obligatorio (spec auth-hardening §2/§6.1): sin él el
+      // servidor responde 400 consent_required y no hay escritura alguna.
+      if (!consent) {
+        toast.error(t['auth.consentRequiredToast']);
+        return;
+      }
     }
 
     setAuthError(null);
@@ -60,15 +91,25 @@ export function AuthForm() {
 
     try {
       if (mode === 'register') {
+        const trimmedName = name.trim();
         const res = await fetch('/api/auth/register', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password, name }),
+          body: JSON.stringify({
+            email,
+            password,
+            name: trimmedName.length > 0 ? trimmedName : null,
+            consent: true,
+          }),
         });
 
         if (!res.ok) {
-          const data = await res.json();
-          setAuthError(data.error || t['auth.errorGeneric']);
+          // La causa real se muestra TRADUCIDA por código snake_case
+          // (convención 10-U0); nunca el texto crudo del servidor.
+          const data: unknown = await res.json().catch(() => null);
+          const code = extractErrorCode(data);
+          const errorKey = code ? REGISTER_ERROR_I18N[code] : undefined;
+          setAuthError(errorKey ? t[errorKey] : t['auth.errorGeneric']);
           setLoading(false);
           return;
         }
@@ -189,6 +230,42 @@ export function AuthForm() {
             )}
           </div>
 
+          {/* Consentimiento obligatorio — solo en registro (spec
+              auth-hardening §2). Los enlaces legales se abren en una
+              pestaña nueva; al ser contenido interactivo dentro del label,
+              el navegador NO activa el checkbox al pulsarlos. */}
+          {mode === 'register' && (
+            <label className="flex min-h-11 cursor-pointer select-none items-center gap-3">
+              <input
+                id="register-consent"
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+                className="h-4 w-4 shrink-0 accent-primary"
+              />
+              <span className="text-sm text-muted-foreground">
+                {t['auth.consentPrefix']}{' '}
+                <a
+                  href="/terms"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
+                >
+                  {t['auth.consentTerms']}
+                </a>{' '}
+                {t['auth.consentMiddle']}{' '}
+                <a
+                  href="/privacy"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
+                >
+                  {t['auth.consentPrivacy']}
+                </a>
+              </span>
+            </label>
+          )}
+
           {authError && (
             <div
               role="alert"
@@ -213,7 +290,7 @@ export function AuthForm() {
 
         <div className="mt-6 text-center">
           <button
-            onClick={() => { setAuthError(null); setMode(mode === 'login' ? 'register' : 'login'); }}
+            onClick={() => { setAuthError(null); setConsent(false); setMode(mode === 'login' ? 'register' : 'login'); }}
             className={cn(
               'text-sm text-muted-foreground hover:text-foreground transition-colors'
             )}

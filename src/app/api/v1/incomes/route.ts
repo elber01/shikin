@@ -36,6 +36,7 @@
  *   ?month=2026-09 filters by month (YYYY-MM)
  *
  * GET response: 200 OK  { success, count, incomes: [...] }
+ *   403 — API key lacks read permission (Ola 2)
  */
 
 import { NextResponse } from 'next/server';
@@ -107,18 +108,28 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.response!;
   const user = auth.user!;
 
+  // 2. Permiso de lectura (Ola 2 — spec `docs/specs/auth-hardening.md` §2):
+  //    una key write-only recibe 403 `forbidden` (código ya existente en el
+  //    contrato v1; el lock de 9 códigos no cambia).
+  if (!hasPermission(user, 'read')) {
+    return NextResponse.json(
+      { success: false, error: 'forbidden', message: 'This API key does not have read permission' },
+      { status: 403 }
+    );
+  }
+
   await ensureDb();
 
-  // 2. Parse query
+  // 3. Parse query
   const { searchParams } = new URL(req.url);
   const rawLimit = parseInt(searchParams.get('limit') || '50', 10);
   const limit = Number.isNaN(rawLimit) ? 50 : Math.max(1, Math.min(200, rawLimit));
   const month = searchParams.get('month');
 
-  // 3. Servicio
+  // 4. Servicio
   const result = await listTransactionsForUser(user.userId, { mode: 'income', limit, month });
 
-  // 4. Shape response
+  // 5. Shape response
   return NextResponse.json({
     success: true,
     count: result.incomes.length,

@@ -35,12 +35,13 @@
  * Errors:
  *   400 — missing/invalid `month`
  *   401 — missing/invalid API key
+ *   403 — API key lacks read permission (Ola 2)
  *   429 — rate limited
  */
 
 import { NextResponse } from 'next/server';
 import { ensureDb } from '@/lib/db';
-import { authenticateV1Request } from '@/lib/auth/v1-api';
+import { authenticateV1Request, hasPermission } from '@/lib/auth/v1-api';
 import { getV1MonthlySummaryForUser } from '@/lib/services/analytics-service';
 
 export async function GET(req: Request) {
@@ -49,9 +50,19 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.response!;
   const user = auth.user!;
 
+  // 2. Permiso de lectura (Ola 2 — spec `docs/specs/auth-hardening.md` §2):
+  //    una key write-only recibe 403 `forbidden` (código ya existente en el
+  //    contrato v1; el lock de 9 códigos no cambia).
+  if (!hasPermission(user, 'read')) {
+    return NextResponse.json(
+      { success: false, error: 'forbidden', message: 'This API key does not have read permission' },
+      { status: 403 }
+    );
+  }
+
   await ensureDb();
 
-  // 2. Parse + validate month
+  // 3. Parse + validate month
   const { searchParams } = new URL(req.url);
   const month = searchParams.get('month');
 
@@ -62,11 +73,11 @@ export async function GET(req: Request) {
     );
   }
 
-  // 3. Servicio (CONTRATO CONGELADO: NO convierte a baseCurrency; la
+  // 4. Servicio (CONTRATO CONGELADO: NO convierte a baseCurrency; la
   //    `currency` es la moneda más frecuente del mes).
   const summary = await getV1MonthlySummaryForUser(user.userId, month);
 
-  // 4. Shape intacto
+  // 5. Shape intacto
   return NextResponse.json({
     success: true,
     month,

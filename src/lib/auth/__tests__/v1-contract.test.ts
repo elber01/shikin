@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
@@ -20,6 +20,16 @@ import { join, resolve } from 'node:path';
 /** Registro de llamadas a la BD (fake en memoria). */
 const dbCalls = vi.hoisted<string[]>(() => []);
 
+/**
+ * Permisos de la key de prueba — CONMUTABLES por test (Ola 2): el suite
+ * verifica que los 4 GET exigen `read` (key write-only ⇒ 403 `forbidden`)
+ * y que una key `read,write` sigue leyendo (regresión).
+ */
+const permissionsState = vi.hoisted(() => ({ permissions: 'read,write' }));
+
+/** Registro de llamadas a la capa de servicios (fake en memoria). */
+const serviceCalls = vi.hoisted<string[]>(() => []);
+
 /** Key de prueba (NUNCA una key real). */
 const VALID_KEY = 'fz_test_key_for_contract';
 
@@ -37,7 +47,7 @@ vi.mock('@/lib/db', async () => {
               id: 'apikey-contract-1',
               isActive: true,
               expiresAt: null,
-              permissions: 'read,write',
+              permissions: permissionsState.permissions,
               user: {
                 id: 'user-contract-1',
                 email: 'v1-contract@example.invalid',
@@ -59,7 +69,56 @@ vi.mock('@/lib/db', async () => {
   };
 });
 
+/**
+ * Los servicios que proyectan los 4 GET se sustituyen por fakes que
+ * REGISTRAN llamadas: permiten afirmar «0 llamadas a servicios» en el 403
+ * y «≥ 1 llamada» en el 200 (Ola 2 — permiso `read`).
+ */
+vi.mock('@/lib/services/analytics-service', () => ({
+  getV1MonthlySummaryForUser: async (_userId: string, month: string) => {
+    serviceCalls.push(`getV1MonthlySummaryForUser:${month}`);
+    return {
+      currency: 'DOP',
+      expenses: { total: 0, count: 0, byCategory: [] },
+      income: { total: 0, count: 0, byCategory: [] },
+      net: 0,
+    };
+  },
+}));
+
+vi.mock('@/lib/services/accounts-service', () => ({
+  createAccountForUser: async () => {
+    serviceCalls.push('createAccountForUser');
+    throw new Error('no se usa en este suite');
+  },
+  listAccountsForUser: async () => {
+    serviceCalls.push('listAccountsForUser');
+    return [];
+  },
+}));
+
+vi.mock('@/lib/services/transactions-service', () => ({
+  listTransactionsForUser: async (_userId: string, opts: { mode: string }) => {
+    serviceCalls.push(`listTransactionsForUser:${opts.mode}`);
+    return { expenses: [], incomes: [] };
+  },
+  recordExpenseForUser: async () => {
+    serviceCalls.push('recordExpenseForUser');
+    throw new Error('no se usa en este suite');
+  },
+  recordIncomeForUser: async () => {
+    serviceCalls.push('recordIncomeForUser');
+    throw new Error('no se usa en este suite');
+  },
+}));
+
 const { authenticateV1Request } = await import('@/lib/auth/v1-api');
+
+/** Los 4 GET que ganan el check de permiso `read` (Ola 2). */
+const { GET: summaryGet } = await import('@/app/api/v1/summary/route');
+const { GET: accountsGet } = await import('@/app/api/v1/accounts/route');
+const { GET: expensesGet } = await import('@/app/api/v1/expenses/route');
+const { GET: incomesGet } = await import('@/app/api/v1/incomes/route');
 
 const V1_ROOT = resolve(process.cwd(), 'src', 'app', 'api', 'v1');
 const SERVICES_ROOT = resolve(process.cwd(), 'src', 'lib', 'services');
@@ -78,6 +137,23 @@ const V1_TRANSPORT_FILES = [resolve(process.cwd(), 'src', 'lib', 'http', 'v1-err
 
 /** Snake_case: minúsculas, dígitos y guiones bajos; nada más. */
 const SNAKE_CASE = /^[a-z0-9_]+$/;
+
+/**
+ * El LOCK de 9 códigos públicos v1 (§4.2 de `docs/specs/api-v1.md`).
+ * La Ola 2 · Paso 2 NO lo cambia: los 4 GET ganan el check `read`, pero la
+ * única emisión nueva (`forbidden`) ya estaba en el lock.
+ */
+const LOCKED_V1_ERROR_CODES = [
+  'account_not_found',
+  'forbidden',
+  'invalid_amount',
+  'invalid_currency',
+  'invalid_date',
+  'invalid_json',
+  'invalid_month',
+  'no_account',
+  'not_found',
+] as const;
 
 interface ErrorBody {
   success: boolean;
@@ -333,6 +409,99 @@ describe('API v1 — rate limit compartido', () => {
   });
 });
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Ola 2 · Paso 2 (2.2.3) — permiso `read` en los 4 GET v1
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('API v1 — permiso read en los 4 GET (Ola 2)', () => {
+  const READ_WRITE = 'read,write';
+  const WRITE_ONLY = 'write';
+
+  /** Los 4 GET históricos que ganan el check `read` (spec auth-hardening §2). */
+  const getRoutes: Array<[string, (req: Request) => Promise<Response>]> = [
+    ['/api/v1/summary?month=2026-12', summaryGet],
+    ['/api/v1/accounts', accountsGet],
+    ['/api/v1/expenses', expensesGet],
+    ['/api/v1/incomes', incomesGet],
+  ];
+
+  function requestWithKey(path: string): Request {
+    return new Request(`http://localhost${path}`, { headers: { 'x-api-key': VALID_KEY } });
+  }
+
+  beforeEach(() => {
+    permissionsState.permissions = READ_WRITE;
+    serviceCalls.length = 0;
+    dbCalls.length = 0;
+    // El store compartido del cubeto usa el fake de BD (sin $queryRawUnsafe):
+    // degrada a memoria con log saneado — se silencia para no ensuciar la salida.
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    permissionsState.permissions = READ_WRITE;
+    vi.restoreAllMocks();
+  });
+
+  it('key write-only ⇒ 403 forbidden en los 4 GET y 0 llamadas a servicios', async () => {
+    permissionsState.permissions = WRITE_ONLY;
+
+    for (const [path, handler] of getRoutes) {
+      serviceCalls.length = 0;
+      dbCalls.length = 0;
+
+      const response = await handler(requestWithKey(path));
+
+      expect(response.status, path).toBe(403);
+      const body = (await response.json()) as ErrorBody;
+      expect(body.success, path).toBe(false);
+      expect(body.error, path).toBe('forbidden');
+      expect(body.error, path).toMatch(SNAKE_CASE);
+      expect(typeof body.message, path).toBe('string');
+      expect(body.message.length, path).toBeGreaterThan(0);
+
+      // 0 llamadas a servicios: el 403 ocurre antes de cualquier lectura
+      // (requisito del plan: «0 llamadas a servicios»).
+      expect(serviceCalls, path).toEqual([]);
+      // La ÚNICA llamada a ensureDb es la del propio `validateApiKey`
+      // (auth); la del cuerpo de la ruta (tras el check de permiso) no se
+      // alcanza. En el 200 hay 2 (auth + ruta).
+      expect(
+        dbCalls.filter((c) => c === 'ensureDb').length,
+        path
+      ).toBe(1);
+    }
+  });
+
+  it('key read,write ⇒ 200 en los 4 GET (regresión: el shape no cambia)', async () => {
+    for (const [path, handler] of getRoutes) {
+      serviceCalls.length = 0;
+      dbCalls.length = 0;
+
+      const response = await handler(requestWithKey(path));
+
+      expect(response.status, path).toBe(200);
+      const body = (await response.json()) as { success: boolean };
+      expect(body.success, path).toBe(true);
+      // El servicio SÍ se llamó (la key tiene `read`).
+      expect(serviceCalls.length, path).toBeGreaterThan(0);
+      // ensureDb: auth (validateApiKey) + cuerpo de la ruta = 2.
+      expect(
+        dbCalls.filter((c) => c === 'ensureDb').length,
+        path
+      ).toBe(2);
+    }
+  });
+
+  it('el lock de 9 códigos NO cambia: `forbidden` ya estaba en el contrato', () => {
+    // Guarda explícita del cambio declarado (spec auth-hardening §2):
+    // la única emisión nueva en v1 es `forbidden` en los 4 GET, y ese
+    // código YA existía (lo verifican las mutaciones write-only).
+    expect([...LOCKED_V1_ERROR_CODES]).toContain('forbidden');
+    expect(LOCKED_V1_ERROR_CODES).toHaveLength(9);
+  });
+});
+
 describe('API v1 — escaneo estático de las rutas', () => {
   const routeFiles = collectRouteFiles(V1_ROOT);
   const serviceFiles = collectServiceFiles(SERVICES_ROOT);
@@ -388,18 +557,9 @@ describe('API v1 — escaneo estático de las rutas', () => {
     }
     expect(offenders).toEqual([]);
     // Guarda contra un escaneo vacío: los códigos públicos deben estar todos.
-    // El LOCK es el mismo de antes de la extracción (9 códigos v1 congelados).
-    expect([...found].sort()).toEqual([
-      'account_not_found',
-      'forbidden',
-      'invalid_amount',
-      'invalid_currency',
-      'invalid_date',
-      'invalid_json',
-      'invalid_month',
-      'no_account',
-      'not_found',
-    ]);
+    // El LOCK es el mismo de antes de la extracción (9 códigos v1 congelados;
+    // la Ola 2 · Paso 2 no lo cambia — ver `LOCKED_V1_ERROR_CODES`).
+    expect([...found].sort()).toEqual([...LOCKED_V1_ERROR_CODES].sort());
   });
 
   it('todo literal code: de las rutas v1 y de los servicios es snake_case', () => {

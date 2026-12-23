@@ -20,12 +20,16 @@ if (!PASSWORD) {
 async function main() {
   console.log('Target deploy:', VERCEL_DEPLOY);
 
-  // 1. Register the user (idempotent — fails silently if already exists)
+  // 1. Register the user (idempotent — fails silently if already exists).
+  // [Ola 2 · Paso 2] El registro ahora exige `consent: true` (spec
+  // docs/specs/auth-hardening.md §2) y una contraseña de mínimo 8 caracteres.
+  // Este script siembra la cuenta del propio dueño, así que el consentimiento
+  // es veraz. Sin `consent`, el endpoint responde 400 consent_required.
   console.log('\n=== 1) Register user ===');
   const regRes = await fetch(`${VERCEL_DEPLOY}/api/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'Edwin', email: EMAIL, password: PASSWORD }),
+    body: JSON.stringify({ name: 'Edwin', email: EMAIL, password: PASSWORD, consent: true }),
   });
   console.log('Status:', regRes.status);
   console.log('Body:', (await regRes.text()).substring(0, 200));
