@@ -7794,3 +7794,34 @@ Revisor: **APRUEBA**, 0 bloqueantes. Avisos no bloqueantes: el estado "no config
 
 **Pendiente de Edwin:** ninguna para el Paso 2 (tarea cerrada). Pasos 3-5 pendientes (OAuth, reset contraseña, sitio público, onboarding).
 
+---
+
+### Fase — Mejoras UX y diagnóstico — 23-dic-2026
+
+**Alcance:** Mejoras de UX en el formulario de autenticación y herramientas de diagnóstico para debugging de cuentas de usuario.
+
+**Entrega:**
+
+1. **Botón de ojo para contraseña** (commit `515f8fd`):
+   - `src/components/auth/auth-form.tsx`: agregado botón con icono Eye/EyeOff (lucide-react) en el campo de contraseña.
+   - Alterna entre `type="text"` (mostrar) y `type="password"` (ocultar) la contraseña.
+   - Cumple con a11y: `aria-label` dinámico, `aria-pressed`, focus-visible ring, target ≥44px (`h-11 w-11`).
+   - Claves i18n es/en: `auth.showPassword`, `auth.hidePassword`.
+
+2. **Scripts de diagnóstico de cuentas** (commit `6494289`):
+   - `scripts/diagnose-user-account.js`: diagnostica cuenta en SQLite local (desarrollo).
+   - `scripts/diagnose-user-account-turso.js`: diagnostica cuenta en Turso (producción).
+   - Verifican existencia de cuenta, formato de hash bcrypt, y rate limits.
+   - Útiles para debugging de problemas de autenticación.
+
+3. **Diagnóstico cuenta `vicalexcarwash@gmail.com`:**
+   - Ejecutado script de Turso con credenciales del dueño.
+   - Resultado: cuenta existe ✅, hash bcrypt válido ✅, sin rate limit ✅.
+   - Conclusión: problema de contraseña incorrecta o navegador del usuario, no de backend.
+
+**Verificación:** Typecheck OK. Scripts probados localmente y contra Turso.
+
+**Commit + push:** `515f8fd` + `6494289` → `origin/main` (23-dic-2026).
+
+**Pendiente de Edwin:** ninguna (tarea cerrada).
+

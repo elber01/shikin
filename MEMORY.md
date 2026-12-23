@@ -111,6 +111,11 @@
 - **Commit + push:** `91234d6` → `origin/main` (23-dic-2026).
 - **Deuda conocida (puerta de lanzamiento):** el checkbox de consentimiento enlaza a `/terms` y `/privacy`, que **no existen** hasta el Paso 4 (public-site). No exponer el registro públicamente hasta que esas páginas legales existan.
 
+**✅ MEJORAS UX Y DIAGNÓSTICO — 23-dic-2026:**
+- **Botón de ojo para contraseña:** agregado botón con icono Eye/EyeOff (lucide-react) en el campo de contraseña del formulario de login/registro. Alterna entre `type="text"` (mostrar) y `type="password"` (ocultar). Cumple con a11y: `aria-label` dinámico, `aria-pressed`, focus-visible ring, target ≥44px (`h-11 w-11`). Claves i18n es/en: `auth.showPassword`, `auth.hidePassword`. Commit `515f8fd` → `origin/main`.
+- **Scripts de diagnóstico de cuentas:** creados `scripts/diagnose-user-account.js` (SQLite local) y `scripts/diagnose-user-account-turso.js` (Turso producción). Verifican existencia de cuenta, formato de hash bcrypt, y rate limits. Útiles para debugging de problemas de autenticación. Commit `6494289` → `origin/main`.
+- **Diagnóstico cuenta `vicalexcarwash@gmail.com`:** ejecutado script de Turso con credenciales del dueño. Resultado: cuenta existe ✅, hash bcrypt válido ✅, sin rate limit ✅. Conclusión: problema de contraseña incorrecta o navegador del usuario, no de backend.
+
 **✅ INCREMENTO A (UI/UX) IMPLEMENTADO, REVISADO Y VERIFICADO — 18-dic-2026:**
 - **Preferencias:** idioma/moneda se guardan con `updatePreferences` en Ajustes, sidebar, móvil y command palette; el store cambia solo tras éxito y los errores usan i18n. Tema sigue en `next-themes`.
 - **Carga honesta:** `loading` + `hasLoaded` + `loadError` distingue éxito vacío de fallo. Error inicial → mensaje + Reintentar sin empty states financieros; refresco fallido → datos previos intactos + aviso `role="alert"`. `resetStore` restaura el estado coherente.
