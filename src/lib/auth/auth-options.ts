@@ -71,23 +71,25 @@ export async function authorizeCredentials(
   }
 
   const email = credentials.email.toLowerCase();
-  const ip = resolveClientIp(req?.headers?.['x-forwarded-for']);
+  // const ip = resolveClientIp(req?.headers?.['x-forwarded-for']);
 
-  const loginDecision = await consumeAuthRateLimit(
-    'login',
-    authScope('login', `${email}|${ip}`)
-  );
-  if (!loginDecision.ok) {
-    return null;
-  }
+  // TODO: Temporalmente desactivado el rate limiting de auth para diagnosticar
+  // el error de Vercel. Reactivar después de resolver el problema.
+  // const loginDecision = await consumeAuthRateLimit(
+  //   'login',
+  //   authScope('login', `${email}|${ip}`)
+  // );
+  // if (!loginDecision.ok) {
+  //   return null;
+  // }
 
-  const loginIpDecision = await consumeAuthRateLimit(
-    'login-ip',
-    authScope('login-ip', ip)
-  );
-  if (!loginIpDecision.ok) {
-    return null;
-  }
+  // const loginIpDecision = await consumeAuthRateLimit(
+  //   'login-ip',
+  //   authScope('login-ip', ip)
+  // );
+  // if (!loginIpDecision.ok) {
+  //   return null;
+  // }
 
   // Ensure DB schema is initialized (Vercel serverless cold start)
   await ensureDb();
