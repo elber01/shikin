@@ -1,7 +1,6 @@
-'use client';
-
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ScrollToFeaturesButton } from '@/components/landing/scroll-to-features-button';
 import { 
   Wallet, 
   TrendingUp, 
@@ -59,16 +58,7 @@ export default function LandingPage() {
                   <ArrowRight className="ml-2 h-5 w-5" />
                 </Link>
               </Button>
-              <Button 
-                size="lg" 
-                variant="outline" 
-                className="h-12 px-8 text-base"
-                onClick={() => {
-                  document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' });
-                }}
-              >
-                Ver características
-              </Button>
+              <ScrollToFeaturesButton />
             </div>
             
             <p className="mt-6 text-sm text-muted-foreground">
