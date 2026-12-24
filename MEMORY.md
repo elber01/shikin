@@ -85,7 +85,16 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (16-dic-2026)
+## 4. Estado actual (23-dic-2026)
+
+**✅ OLA 2 · PASO 3 — RESET CONTRASEÑA + OAUTH GOOGLE IMPLEMENTADO — 23-dic-2026:**
+- **Reset contraseña por email:** modelo `PasswordResetToken` (solo hash SHA-256, TTL 30 min, un solo uso), migración `scripts/migrate-ola2-auth.ts`, servicio `password-service.ts` (crear/consumir/cambiar token), endpoints `POST /api/auth/forgot-password` (anti-enumeración: siempre 200), `POST /api/auth/reset-password`, `POST /api/auth/change-password`, páginas `/forgot-password` y `/reset-password`, mailer Resend (`src/lib/mailer/email.ts`: fetch nativo + zod, timeout con AbortController, errores saneados, fallback [dev] sin API key).
+- **OAuth Google:** `GoogleProvider` en `auth-options.ts` (solo si env vars existen), `linkOAuthUserToAccount` (vínculo por email verificado: email existente ⇒ inicia sesión, email nuevo ⇒ crea usuario con passwordHash aleatorio imposible credentials), botón "Continuar con Google" en `auth-form.tsx` (detección condicional vía `/api/auth/providers`, marca oficial SVG, i18n es/en).
+- **Rate limiting de auth reactivado:** `authorizeCredentials` con cubetos `login:` y `login-ip:` antes del lookup BD, exceder ⇒ `null` (NextAuth v4 no permite 429 en credentials), degradación siempre a fallback en memoria (nunca 5xx).
+- **Tests:** `password-service.db.test.ts` (ciclo de vida del token, cero escrituras en errores), `forgot-password.test.ts` (contrato anti-enumeración), `reset-password.test.ts` (validación token), `change-password.test.ts` (contrato completo), `oauth-google.test.ts` (vínculo por email), `email.test.ts` (cliente Resend sin tocar la red).
+- **Verificación:** `bun run verify` **exit 0** (lint 0 errores, typecheck OK, **1059 tests / 73 ficheros**, build OK). No afecta las 2 cuentas existentes (`vicalexcarwash@gmail.com` + usuario principal).
+- **Commit + push:** `0a3b89b` → `origin/main` (23-dic-2026).
+- **Pendiente del dueño:** configurar `RESEND_API_KEY` + `EMAIL_FROM` + `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` en Vercel, ejecutar migración `scripts/migrate-ola2-auth.ts --apply --allow-production` contra Turso con backup.
 
 **✅ INCREMENTO C (PILOTO TELEGRAM) IMPLEMENTADO, REVISADO Y VERIFICADO — 20-dic-2026:**
 - **Flujo seguro:** conexión por código de un solo uso → mensaje natural → LLM propone borrador (solo lectura) → validación determinista → preview → **Confirmar** crea exactamente una transacción de doble entrada (`telegram`). El LLM nunca escribe y no recibe saldos/institución/últimos dígitos ni secretos.

@@ -10,6 +10,79 @@
 
 ---
 
+## OLA 2 · PASO 3 — RESET CONTRASEÑA + OAUTH GOOGLE — 23-dic-2026
+
+**Task ID:** Ola 2 · Paso 3  
+**Agent:** Coordinador (implementación directa tras subagente estancado)  
+**Status:** ✅ Completado y pusheado — `0a3b89b` → `origin/main`
+
+### Resumen
+
+Implementación completa del reset de contraseña por email y OAuth con Google para la Ola 2 (preparación para SaaS comercial). El subagente implementador se estancó por problemas de certificado SSL, asumí el control y completé los tests + correcciones menores + commit/push.
+
+### Lo que se implementó
+
+#### 1. Reset de contraseña por email
+- **Modelo `PasswordResetToken`:** solo hash SHA-256, TTL 30 min, un solo uso (`usedAt`)
+- **Migración:** `scripts/migrate-ola2-auth.ts` (dry-run/apply/verify/rollback + `--allow-production`)
+- **Servicio `password-service.ts`:**
+  - `createPasswordResetTokenForUser`: revoca pendientes anteriores, purga caducados >24h
+  - `consumePasswordResetToken`: atómico (reclamo condicional + escritura en UNA transacción), cero escrituras en errores
+  - `changePasswordForUser`: verifica actual con bcrypt
+  - `requestPasswordReset`: anti-enumeración (siempre 200, sin señal distinguible)
+- **Endpoints:**
+  - `POST /api/auth/forgot-password`: siempre 200, rate limit `password-forgot:` + `password-forgot-ip:`
+  - `POST /api/auth/reset-password`: valida token, 200/400/429
+  - `POST /api/auth/change-password`: requiere sesión, 200/400/401/429
+- **Páginas:**
+  - `/forgot-password`: formulario solicitar reset
+  - `/reset-password`: formulario nueva contraseña con token
+- **Mailer Resend (`src/lib/mailer/email.ts`):**
+  - `fetch` nativo + `zod`, cero dependencias nuevas
+  - Timeout con `AbortController`, errores saneados (nunca body/URL/mensaje crudo)
+  - Fallback `[dev]` sin API key (`console.log` marcado)
+  - Copy es/en del enlace de restablecimiento
+
+#### 2. OAuth con Google
+- **Provider `GoogleProvider`** en `auth-options.ts` (solo si env vars existen)
+- **`linkOAuthUserToAccount`:** vínculo por email verificado
+  - Email existente ⇒ inicia sesión en esa cuenta
+  - Email nuevo ⇒ crea usuario con `passwordHash` aleatorio (imposible credentials)
+  - Reescribe `user.id` con el id de Shikin
+- **Botón "Continuar con Google"** en `auth-form.tsx`:
+  - Detección condicional vía `/api/auth/providers` (nunca botón muerto)
+  - Marca oficial de Google (SVG, no color de UI)
+  - i18n es/en
+
+#### 3. Rate limiting de auth (reactivado)
+- `authorizeCredentials`: cubetos `login:` y `login-ip:` antes del lookup BD
+- Exceder ⇒ `null` (NextAuth v4 no permite 429 en credentials)
+- Degradación siempre a fallback en memoria (nunca 5xx)
+
+### Tests creados/corregidos
+- `password-service.db.test.ts`: ciclo de vida del token, cero escrituras en errores
+- `forgot-password.test.ts`: contrato anti-enumeración (siempre 200)
+- `reset-password.test.ts`: validación token, 200/400/429
+- `change-password.test.ts`: contrato completo (200/400/401/429) — corregido: limpieza en `beforeEach`
+- `oauth-google.test.ts`: vínculo por email, usuario OAuth sin credentials — corregido: esperar 13 categorías
+- `email.test.ts`: cliente Resend sin tocar la red (`fetch` inyectable)
+
+### Correcciones menores
+- `password-service.db.test.ts` + `forgot-password.test.ts`: importar `SendPasswordResetEmailInput` directamente (evitar `actual.SendPasswordResetEmailInput`)
+- `change-password.test.ts`: limpieza en `beforeEach` (evitar colisiones PK entre tests)
+- `oauth-google.test.ts`: esperar 13 categorías (4 income + 9 expense), no 12
+
+### Verificación
+- `bun run verify`: exit 0 (lint 0 errores, typecheck OK, **1059 tests / 73 ficheros**, build OK)
+- No afecta las 2 cuentas existentes (`vicalexcarwash@gmail.com` + usuario principal)
+- Rate limiting reactivado y funcionando
+
+### Pendiente del dueño
+1. Configurar `RESEND_API_KEY` + `EMAIL_FROM` + `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` en Vercel
+2. Ejecutar migración `scripts/migrate-ola2-auth.ts --apply --allow-production` contra Turso con backup
+
+---
+
 ## PHASE 1 — Architecture & Technology Stack Proposal
 
 **Task ID:** 1
