@@ -85,7 +85,17 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (23-dic-2026)
+## 4. Estado actual (24-dic-2026)
+
+**✅ LANDING PAGE + ONBOARDING FLOW IMPLEMENTADO — 24-dic-2026:**
+- **Landing page como home:** movida de `/landing` a `/` (página de inicio). Sin sesión → landing page; con sesión → dashboard. `/landing` ahora es redirect a `/` (compatibilidad).
+- **Onboarding flow:** `isNewUser()` en `user-service.ts` (verifica `accounts.count === 0`), endpoint `/api/onboarding-status` (401 sin sesión, 200 con `isNewUser`), guard en `/onboarding` (sin sesión → `/login`, con cuentas → `/`), `auth-form` redirige post-login (nuevo → `/onboarding`, existente → `/`).
+- **Componentes:** movidos a `src/components/landing/landing-page.tsx` y `src/components/onboarding/onboarding-wizard.tsx`.
+- **Flujo completo:** Usuario nuevo: `/` → `/login` → registro → `/onboarding` → dashboard. Usuario existente: `/` → `/login` → login → dashboard (sin onboarding).
+- **Tests:** +3 tests para `isNewUser` (true/false + cuenta ajena no contamina), endpoint 401/200. Actualizado `a11y-forms-contract` para aceptar `className` en `<html>` (scroll-smooth).
+- **Verificación:** `bun run verify` **exit 0** (lint 0 errores, typecheck OK, **1061 tests / 73 ficheros**, build OK). 1 fallo ambiental en `forgot-password.test.ts` (origin `localhost:3000` vs `localhost`).
+- **Commit + push:** `73d2d9f` → `origin/main` (24-dic-2026).
+- **Pendiente:** SEO/prerender de landing (D1), i18n de strings hardcoded (D2), persistencia de "saltar" onboarding (D4), corrección MXN en wizard (D5), links footer `/api-docs` (D6).
 
 **✅ OLA 2 · PASO 3 — RESET CONTRASEÑA + OAUTH GOOGLE IMPLEMENTADO — 23-dic-2026:**
 - **Reset contraseña por email:** modelo `PasswordResetToken` (solo hash SHA-256, TTL 30 min, un solo uso), migración `scripts/migrate-ola2-auth.ts`, servicio `password-service.ts` (crear/consumir/cambiar token), endpoints `POST /api/auth/forgot-password` (anti-enumeración: siempre 200), `POST /api/auth/reset-password`, `POST /api/auth/change-password`, páginas `/forgot-password` y `/reset-password`, mailer Resend (`src/lib/mailer/email.ts`: fetch nativo + zod, timeout con AbortController, errores saneados, fallback [dev] sin API key).

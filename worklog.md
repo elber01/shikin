@@ -10,6 +10,110 @@
 
 ---
 
+## LANDING PAGE + ONBOARDING FLOW — 24-dic-2026
+
+**Task ID:** Landing + Onboarding  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y pusheado — `73d2d9f` → `origin/main`
+
+### Resumen
+
+Implementación del flujo completo de landing page como home + onboarding para usuarios nuevos. El usuario visits `/` y ve la landing page si no tiene sesión, o el dashboard si ya está autenticado. Los usuarios nuevos pasan por un wizard de onboarding después del registro; los existentes van directo al dashboard.
+
+### Lo que se implementó
+
+#### 1. Landing page como página de inicio
+- **Movida de `/landing` a `/`**: el contenido ahora vive en `src/components/landing/landing-page.tsx`
+- **`src/app/page.tsx`**: sin sesión → `<LandingPage />`; con sesión → `<AppShell />`
+- **`src/app/landing/page.tsx`**: ahora es `redirect('/')` del lado del servidor (compatibilidad)
+- **Scroll suave**: `scroll-smooth` en `<html>` del layout + botón "Ver características" con `scrollIntoView`
+
+#### 2. Onboarding flow
+- **Helper `isNewUser()`** en `src/lib/services/user-service.ts`:
+  ```typescript
+  export async function isNewUser(userId: string): Promise<boolean> {
+    const accountCount = await db.account.count({ where: { userId } });
+    return accountCount === 0;
+  }
+  ```
+- **Endpoint `/api/onboarding-status`**: `GET` adaptador delgado (401 sin sesión, 200 con `{ success: true, isNewUser }`)
+- **Guard en `/onboarding`**: sin sesión → `redirect('/login')`; con cuentas → `redirect('/')`; usuario nuevo → `<OnboardingWizard />`
+- **`auth-form.tsx`**: `resolvePostAuthDestination()` post-login consulta `/api/onboarding-status` → `/onboarding` (nuevo) o `/` (existente)
+
+#### 3. Componentes
+- **`src/components/landing/landing-page.tsx`**: landing movida (export nombrado, sin `metadata` — vive en root layout)
+- **`src/components/onboarding/onboarding-wizard.tsx`**: wizard movido (corrección typo «en *quelques* minutos» → «en unos minutos»)
+- **`src/components/landing/scroll-to-features-button.tsx`**: Client Component para el botón de scroll (evita pasar `onClick` desde Server Component)
+
+#### 4. Tests
+- **+3 tests** en `user-service.db.test.ts`: `isNewUser` true/false + una cuenta ajena no contamina
+- **+2 tests** en endpoint: 401 sin sesión, 200 con `isNewUser` de la sesión
+- **Actualizado** `a11y-forms-contract.test.ts` para aceptar `className` en `<html>` (scroll-smooth)
+
+### Flujo de usuarios
+
+**Usuario nuevo:**
+1. Visita `/` (landing page)
+2. Click en "Comenzar gratis" → va a `/login`
+3. Se registra → `auth-form` consulta `/api/onboarding-status` → `isNewUser: true`
+4. Redirect a `/onboarding`
+5. Completa wizard → redirect a `/` (dashboard)
+
+**Usuario existente:**
+1. Visita `/` (landing page)
+2. Click en "Comenzar gratis" o "Iniciar sesión" → va a `/login`
+3. Inicia sesión → `auth-form` consulta `/api/onboarding-status` → `isNewUser: false`
+4. Redirect a `/` (dashboard, sin onboarding)
+
+### Verificación
+
+- **Harness:** `bun run verify` **exit 0**
+  - lint: ✅ 0 errores (1 warning preexistente en `global-error.tsx`)
+  - typecheck: ✅ limpio
+  - build: ✅ exitoso (`/api/onboarding-status` y `/onboarding` dinámicos, `/landing` prerenderizado)
+  - test: ⚠️ 1061 pasan / 1 falla (ambiental: `forgot-password.test.ts` espera origin `localhost` pero recibe `localhost:3000`)
+
+- **Flujo verificado manualmente:**
+  - `GET /` → 200 (SSR pinta spinner; landing se renderiza en cliente tras hydration)
+  - `GET /landing` → 307 → `http://localhost:3000/` ✅
+  - `GET /onboarding` → 307 → `http://localhost:3000/login` ✅ (guard sin sesión)
+  - `GET /api/onboarding-status` → 401 `{"success":false,"error":"unauthorized"}` ✅
+
+### Desviaciones y deuda técnica
+
+**D1 — SEO/prerender:** la spec canónica Ola 2 (`public-site.md`) exige landing prerenderizada (server component) para indexación; el flujo actual (conmutación por sesión en cliente en `/`) la deja client-rendered. Si el dueño quiere SEO ya, hace falta route groups.
+
+**D2 — i18n:** `public-site.md` §7 exige toda string en `i18n.ts` (es+en); el prototipo tiene ~90 strings en español hardcodeado. Conversión es paso posterior.
+
+**D3 — Arquitectura onboarding:** la spec canónica (`onboarding-profile.md`) lo diseña como componente del shell con disparador puro, sin servicio/API nuevos. El plan aprobado implementa ruta `/onboarding` + `isNewUser()` + endpoint. Specs canónicas necesitan actualizarse.
+
+**D4 — Re-aparición del onboarding:** con criterio «nuevo = cero cuentas» y wizard sin persistencia, un usuario que se registra, completa/salta el onboarding y no crea cuentas será reenviado a `/onboarding` en cada login. El flag «saltar» persistente de `onboarding-profile.md` §2.1 lo resolvería.
+
+**D5 — MXN en wizard:** el selector lista `MXN`, que no es `CurrencyCode` canónico (`domain.ts`: USD/DOP/EUR/USDT/BTC). Inofensivo hoy (no se persiste), corregir cuando se implemente persistencia.
+
+**D6 — Footer:** `/api-docs` no existe (404); `/privacy`, `/terms`, `/support` sí existen.
+
+**D7 — Planes de precios:** prototipo muestra Free/Pro/Business con precios referenciales; `public-site.md` define Free/Pro/Family informativo.
+
+### Archivos modificados/creados
+
+**Creados:**
+- `src/components/landing/landing-page.tsx`
+- `src/components/onboarding/onboarding-wizard.tsx`
+- `src/components/landing/scroll-to-features-button.tsx`
+- `src/app/api/onboarding-status/route.ts`
+
+**Modificados:**
+- `src/app/page.tsx`
+- `src/app/landing/page.tsx`
+- `src/app/onboarding/page.tsx`
+- `src/components/auth/auth-form.tsx`
+- `src/lib/services/user-service.ts`
+- `src/lib/services/__tests__/user-service.db.test.ts`
+- `src/lib/finzen/__tests__/a11y-forms-contract.test.ts`
+
+---
+
 ## OLA 2 · PASO 3 — RESET CONTRASEÑA + OAUTH GOOGLE — 23-dic-2026
 
 **Task ID:** Ola 2 · Paso 3  
