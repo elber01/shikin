@@ -35,8 +35,8 @@ export default function LandingPage() {
             </div>
             
             <h1 className="mb-6 text-5xl font-bold tracking-tight text-foreground sm:text-6xl">
-              Tus finanzas personales,
-              <span className="block text-primary">bajo control</span>
+              Tus finanzas,
+              <span className="block text-primary">sin complicaciones</span>
             </h1>
             
             <p className="mx-auto mb-10 max-w-2xl text-xl text-muted-foreground">
