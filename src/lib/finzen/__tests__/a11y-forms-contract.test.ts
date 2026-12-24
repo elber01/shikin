@@ -148,7 +148,8 @@ describe('DocumentLocale — contrato de idioma del documento', () => {
     const source = readSource('src/app/layout.tsx');
 
     expect(source).toContain('<DocumentLocale />');
-    expect(source).toContain('<html lang="es" suppressHydrationWarning>');
+    // scroll-smooth es válido para landing y onboarding (commit 39185e6)
+    expect(source).toMatch(/<html[^>]*lang="es"[^>]*suppressHydrationWarning[^>]*>/);
     expect(source).not.toContain('next/dynamic');
     expect(source).not.toContain('export const dynamic');
   });

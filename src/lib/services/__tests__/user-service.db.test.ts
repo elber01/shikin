@@ -1,7 +1,8 @@
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
 import { DELETE } from '@/app/api/me/route';
-import { deleteUserAccountForUser } from '@/lib/services/user-service';
+import { GET as getOnboardingStatus } from '@/app/api/onboarding-status/route';
+import { deleteUserAccountForUser, isNewUser } from '@/lib/services/user-service';
 
 const sessionState = vi.hoisted((): { userId: string | null } => ({ userId: null }));
 
@@ -306,5 +307,108 @@ describe('user-service — DELETE /api/me atómico', () => {
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: 'Not found' });
     expect(await dependencyCounts(MISSING_USER_ID)).toEqual(EMPTY_GRAPH_COUNTS);
+  });
+});
+
+describe('isNewUser + GET /api/onboarding-status — landing/onboarding', () => {
+  const NEW_USER_ID = 'onboarding-status-new-user';
+  const OTHER_USER_ID = 'onboarding-status-other-user';
+  const SESSION_USER_ID = 'onboarding-status-session-user';
+
+  afterEach(() => {
+    sessionState.userId = null;
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Spec `docs/specs/landing-onboarding-implementation.md` §4: «nuevo» =
+   * cero cuentas. El conteo lleva `userId` en el `where`: una cuenta ajena
+   * jamás marca a otro usuario como existente. BD: SQLite temporal del
+   * harness (nunca `db/custom.db` ni Turso).
+   */
+  it('isNewUser: true sin cuentas; una cuenta ajena no contamina; la primera propia cambia el veredicto', async () => {
+    await db.user.create({
+      data: {
+        id: NEW_USER_ID,
+        email: 'onboarding-status-new@example.invalid',
+        name: null,
+        passwordHash: 'not-a-real-hash',
+      },
+    });
+    await db.user.create({
+      data: {
+        id: OTHER_USER_ID,
+        email: 'onboarding-status-other@example.invalid',
+        name: null,
+        passwordHash: 'not-a-real-hash',
+      },
+    });
+
+    // Usuario sin cuentas ⇒ nuevo.
+    expect(await isNewUser(NEW_USER_ID)).toBe(true);
+
+    // Una cuenta del OTRO usuario no lo marca como existente (scoping).
+    await db.account.create({
+      data: {
+        id: 'onboarding-status-other-account',
+        userId: OTHER_USER_ID,
+        name: 'Cuenta ajena',
+        accountType: 'asset',
+        currency: 'USD',
+      },
+    });
+    expect(await isNewUser(NEW_USER_ID)).toBe(true);
+    expect(await isNewUser(OTHER_USER_ID)).toBe(false);
+
+    // La primera cuenta propia ⇒ ya no es nuevo.
+    await db.account.create({
+      data: {
+        id: 'onboarding-status-own-account',
+        userId: NEW_USER_ID,
+        name: 'Primera cuenta',
+        accountType: 'asset',
+        currency: 'USD',
+      },
+    });
+    expect(await isNewUser(NEW_USER_ID)).toBe(false);
+
+    // Limpieza explícita (la BD temporal muere con el harness, pero el test
+    // no deja filas huérfanas entre sí mismos).
+    await db.account.deleteMany({
+      where: { userId: { in: [NEW_USER_ID, OTHER_USER_ID] } },
+    });
+    await db.user.deleteMany({ where: { id: { in: [NEW_USER_ID, OTHER_USER_ID] } } });
+  });
+
+  it('GET /api/onboarding-status responde 401 unauthorized sin sesión', async () => {
+    sessionState.userId = null;
+
+    const response = await getOnboardingStatus();
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({
+      success: false,
+      error: 'unauthorized',
+      message: 'Authentication required',
+    });
+  });
+
+  it('GET /api/onboarding-status devuelve isNewUser del usuario de la sesión', async () => {
+    await db.user.create({
+      data: {
+        id: SESSION_USER_ID,
+        email: 'onboarding-status-session@example.invalid',
+        name: null,
+        passwordHash: 'not-a-real-hash',
+      },
+    });
+    sessionState.userId = SESSION_USER_ID;
+
+    const response = await getOnboardingStatus();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ success: true, isNewUser: true });
+
+    await db.user.delete({ where: { id: SESSION_USER_ID } });
   });
 });

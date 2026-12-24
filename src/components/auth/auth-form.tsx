@@ -40,6 +40,37 @@ function extractErrorCode(data: unknown): string | null {
 }
 
 /**
+ * Destino post-autenticación (spec
+ * `docs/specs/landing-onboarding-implementation.md` §2): consulta
+ * `GET /api/onboarding-status` — usuario nuevo (cero cuentas) ⇒
+ * `/onboarding`; usuario existente ⇒ `/` (dashboard).
+ *
+ * Ante cualquier fallo (red, 4xx/5xx, body inválido) se devuelve `/`: es el
+ * destino seguro y la ruta `/onboarding` vuelve a validar en servidor
+ * (autenticación + `isNewUser`), así que un fallo aquí nunca deja a un
+ * usuario nuevo fuera del onboarding de forma irreversible ni expone la
+ * ruta protegida.
+ */
+async function resolvePostAuthDestination(): Promise<'/' | '/onboarding'> {
+  try {
+    const res = await fetch('/api/onboarding-status');
+    if (!res.ok) return '/';
+    const data: unknown = await res.json();
+    if (
+      typeof data === 'object' &&
+      data !== null &&
+      'isNewUser' in data &&
+      data.isNewUser === true
+    ) {
+      return '/onboarding';
+    }
+  } catch {
+    // Sin respuesta utilizable ⇒ dashboard (ver docstring).
+  }
+  return '/';
+}
+
+/**
  * Marca oficial de Google (brand logo — NO es un color de UI: como el logo de
  * Shikin, conserva los colores del proveedor en claro y oscuro, según sus
  * guidelines de marca).
@@ -174,7 +205,10 @@ export function AuthForm() {
       }
 
       toast.success(mode === 'register' ? t['auth.welcome'] : t['auth.welcomeBack']);
-      router.push('/');
+      // Usuario nuevo ⇒ onboarding; usuario existente ⇒ dashboard directo
+      // (spec `docs/specs/landing-onboarding-implementation.md` §2).
+      const destination = await resolvePostAuthDestination();
+      router.push(destination);
       router.refresh();
     } catch (err) {
       setAuthError(t['auth.errorGeneric']);

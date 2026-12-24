@@ -209,6 +209,26 @@ export async function findOrCreateOAuthUserForProfile(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Onboarding (spec `docs/specs/landing-onboarding-implementation.md` §4)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * ¿Es el usuario nuevo (primer registro)? Criterio determinista: **cero
+ * cuentas**. Lo consumen el login (destino post-autenticación: `/onboarding`
+ * para usuarios nuevos, dashboard para existentes — vía
+ * `GET /api/onboarding-status`) y el guard en servidor de la ruta
+ * `/onboarding`.
+ *
+ * El conteo lleva `userId` en el `where` (scoping por usuario — convención de
+ * Incremento B): una cuenta de otro usuario jamás marca a este como
+ * existente.
+ */
+export async function isNewUser(userId: string): Promise<boolean> {
+  const accountCount = await db.account.count({ where: { userId } });
+  return accountCount === 0;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Perfil (Ola 2 — spec `docs/specs/auth-hardening.md` §2, PATCH /api/me)
 // ─────────────────────────────────────────────────────────────────────────────
 

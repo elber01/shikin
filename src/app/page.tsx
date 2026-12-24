@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useSession } from 'next-auth/react';
 import { AppShell } from '@/components/finzen/app-shell';
-import { AuthForm } from '@/components/auth/auth-form';
+import { LandingPage } from '@/components/landing/landing-page';
 import { Loader2 } from 'lucide-react';
 
 /** Spinner de la ruta (reutilizado como fallback de `<Suspense>`). */
@@ -26,8 +26,11 @@ export default function Home() {
     return <PageSpinner />;
   }
 
+  // Sin sesión ⇒ landing page pública (spec
+  // `docs/specs/landing-onboarding-implementation.md` §1). El login vive en
+  // `/login`; los CTAs de la landing llevan allí.
   if (!session) {
-    return <AuthForm />;
+    return <LandingPage />;
   }
 
   // [10-U2] La ruta `/` se prerenderiza estáticamente: los hooks de query
