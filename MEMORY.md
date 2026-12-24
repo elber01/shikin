@@ -87,6 +87,15 @@
 
 ## 4. Estado actual (24-dic-2026)
 
+**✅ ROADMAP DE 4 OLAS DOCUMENTADO — 24-dic-2026:**
+- **SDD.md §6.1:** agregado roadmap completo de producto comercial con 4 olas acumulativas:
+  - **Ola 1:** Quitar fricción y deuda de marca (1–2 días, alto ROI) — 🚧 PENDIENTE
+  - **Ola 2:** Listo para usuarios reales (1–2 semanas) — 🚧 PARCIALMENTE COMPLETADO (~70%)
+  - **Ola 3:** Confianza financiera y diferenciación Pro (2–4 semanas) — 🚧 PENDIENTE
+  - **Ola 4:** Monetización y crecimiento (2–4 semanas) — 🚧 PENDIENTE
+- **Estado Ola 2:** Landing page, auth robusta, onboarding, reset password, OAuth Google completados. Pendientes: Sentry/PostHog, editar perfil, demo sin login, contenido legal.
+- **Commit + push:** `de1fc7e` → `origin/main` (24-dic-2026).
+
 **✅ LANDING PAGE + ONBOARDING FLOW IMPLEMENTADO — 24-dic-2026:**
 - **Landing page como home:** movida de `/landing` a `/` (página de inicio). Sin sesión → landing page; con sesión → dashboard. `/landing` ahora es redirect a `/` (compatibilidad).
 - **Onboarding flow:** `isNewUser()` en `user-service.ts` (verifica `accounts.count === 0`), endpoint `/api/onboarding-status` (401 sin sesión, 200 con `isNewUser`), guard en `/onboarding` (sin sesión → `/login`, con cuentas → `/`), `auth-form` redirige post-login (nuevo → `/onboarding`, existente → `/`).
