@@ -18,6 +18,7 @@ import {
   Sparkles
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+import Image from 'next/image';
 
 const STEPS = [
   { id: 1, title: 'Bienvenido', description: 'Configuración inicial' },
@@ -58,9 +59,16 @@ export default function OnboardingPage() {
       <div className="border-b border-border bg-surface-2">
         <div className="mx-auto max-w-4xl px-4 py-6 sm:px-6 lg:px-8">
           <div className="mb-4 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Wallet className="h-6 w-6 text-primary" />
-              <span className="text-lg font-bold text-foreground">Shikin</span>
+            <div className="flex items-center">
+              <Image
+                src="/brand/shikin-logo.png"
+                alt="Shikin logo"
+                width={32}
+                height={32}
+                className="h-8 w-8"
+                priority
+              />
+              <span className="ml-2 text-lg font-bold text-foreground">Shikin</span>
             </div>
             <span className="text-sm text-muted-foreground">
               Paso {currentStep} de {STEPS.length}

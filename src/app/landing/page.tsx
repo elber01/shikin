@@ -15,6 +15,7 @@ import {
   Bot
 } from 'lucide-react';
 import Link from 'next/link';
+import Image from 'next/image';
 
 export const metadata = {
   title: 'Shikin — Tus finanzas personales, bajo control',
@@ -29,9 +30,14 @@ export default function LandingPage() {
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="text-center">
             <div className="mb-8 flex justify-center">
-              <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10 ring-1 ring-primary/20">
-                <Wallet className="h-10 w-10 text-primary" />
-              </div>
+              <Image
+                src="/brand/shikin-logo.png"
+                alt="Shikin logo"
+                width={120}
+                height={120}
+                className="h-auto w-auto"
+                priority
+              />
             </div>
             
             <h1 className="mb-6 text-5xl font-bold tracking-tight text-foreground sm:text-6xl">
@@ -240,7 +246,7 @@ export default function LandingPage() {
 
           <div className="grid gap-8 md:grid-cols-3">
             {/* Free Plan */}
-            <Card className="relative p-8">
+            <Card className="relative flex flex-col p-8">
               <div className="mb-6">
                 <h3 className="mb-2 text-2xl font-bold text-foreground">Gratis</h3>
                 <p className="text-muted-foreground">Para empezar</p>
@@ -249,7 +255,7 @@ export default function LandingPage() {
                 <span className="text-5xl font-bold text-foreground">$0</span>
                 <span className="text-muted-foreground">/mes</span>
               </div>
-              <ul className="mb-8 space-y-3">
+              <ul className="mb-8 flex-1 space-y-3">
                 <li className="flex items-start">
                   <Check className="mr-3 h-5 w-5 shrink-0 text-income" />
                   <span className="text-muted-foreground">Hasta 3 cuentas</span>
@@ -273,7 +279,7 @@ export default function LandingPage() {
             </Card>
 
             {/* Pro Plan */}
-            <Card className="relative border-2 border-primary p-8">
+            <Card className="relative flex flex-col border-2 border-primary p-8">
               <div className="absolute -top-4 left-1/2 -translate-x-1/2">
                 <span className="rounded-full bg-primary px-4 py-1 text-sm font-semibold text-primary-foreground">
                   Popular
@@ -287,7 +293,7 @@ export default function LandingPage() {
                 <span className="text-5xl font-bold text-foreground">$5</span>
                 <span className="text-muted-foreground">/mes</span>
               </div>
-              <ul className="mb-8 space-y-3">
+              <ul className="mb-8 flex-1 space-y-3">
                 <li className="flex items-start">
                   <Check className="mr-3 h-5 w-5 shrink-0 text-income" />
                   <span className="text-muted-foreground">Cuentas ilimitadas</span>
@@ -319,7 +325,7 @@ export default function LandingPage() {
             </Card>
 
             {/* Business Plan */}
-            <Card className="p-8">
+            <Card className="flex flex-col p-8">
               <div className="mb-6">
                 <h3 className="mb-2 text-2xl font-bold text-foreground">Business</h3>
                 <p className="text-muted-foreground">Para equipos</p>
@@ -328,7 +334,7 @@ export default function LandingPage() {
                 <span className="text-5xl font-bold text-foreground">$15</span>
                 <span className="text-muted-foreground">/mes</span>
               </div>
-              <ul className="mb-8 space-y-3">
+              <ul className="mb-8 flex-1 space-y-3">
                 <li className="flex items-start">
                   <Check className="mr-3 h-5 w-5 shrink-0 text-income" />
                   <span className="text-muted-foreground">Todo lo de Pro</span>
