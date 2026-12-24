@@ -239,8 +239,11 @@ export default function LandingPage() {
             <h2 className="mb-4 text-4xl font-bold text-foreground">
               Planes simples y transparentes
             </h2>
-            <p className="text-xl text-muted-foreground">
+            <p className="mb-3 text-xl text-muted-foreground">
               Comienza gratis. Escala cuando lo necesites.
+            </p>
+            <p className="text-sm text-muted-foreground">
+              * Precios por definir — los montos mostrados son referenciales
             </p>
           </div>
 

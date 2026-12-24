@@ -92,9 +92,14 @@ export default function OnboardingPage() {
           <Card className="p-8">
             <div className="mb-8 text-center">
               <div className="mb-6 flex justify-center">
-                <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-primary/10">
-                  <Sparkles className="h-10 w-10 text-primary" />
-                </div>
+                <Image
+                  src="/brand/shikin-logo.png"
+                  alt="Shikin logo"
+                  width={80}
+                  height={80}
+                  className="h-20 w-20"
+                  priority
+                />
               </div>
               <h1 className="mb-4 text-3xl font-bold text-foreground">
                 ¡Bienvenido a Shikin!
