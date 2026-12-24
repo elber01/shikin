@@ -336,6 +336,94 @@ resultado).
 - Cada fase cierra con: triple verificación ✓ + tests de la fase + `MEMORY.md` actualizado + entrada en `worklog.md`.
 - Ninguna fase rompe el contrato v1 existente.
 
+## 6.1 Roadmap de Olas (Producto Comercial)
+
+Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es acumulativa y tiene un objetivo claro.
+
+### Ola 1 — Quitar fricción y deuda de marca (1–2 días, alto ROI)
+
+**Objetivo:** Corregir bugs visibles y deuda técnica antes de abrir a usuarios reales.
+
+**Tareas:**
+- [ ] Corregir `x_undefined` en transacciones (categoría no resuelta)
+- [ ] Moneda en importación CSV (respetar moneda del archivo, no forzar DOP)
+- [ ] Dedup por FITID en OFX (evitar transacciones duplicadas)
+- [ ] BOM + sanitización en export CSV (compatibilidad Excel)
+- [ ] Regex en `date-utils.ts` (mejorar parsing de fechas)
+- [ ] Moneda por defecto = `baseCurrency` del usuario (no hardcodear DOP)
+- [ ] Prefijos `shikin-*` en clases CSS (reemplazar `finzen-*`)
+- [ ] Quitar "Turso + Auth" del footer (texto de debug)
+- [ ] Borrar `/api/route.ts` (ruta de debug no usada)
+- [ ] Agregar cabeceras de seguridad en `next.config.ts` (CSP, X-Frame-Options, etc.)
+- [ ] `manifest.ts` (PWA)
+- [ ] Workflow de GitHub Actions con `bun run verify`
+
+**Estado:** 🚧 **PENDIENTE** (no iniciado)
+
+---
+
+### Ola 2 — Listo para usuarios reales (1–2 semanas)
+
+**Objetivo:** Landing page pública, autenticación robusta, onboarding y páginas legales para abrir registro público.
+
+**Tareas:**
+- [x] Landing page pública (`/`) — **COMPLETADO** (24-dic-2026, commit `73d2d9f`)
+- [x] Reset de contraseña real por email — **COMPLETADO** (23-dic-2026, commit `0a3b89b`)
+- [x] Verificación de email (flujo forgot/reset) — **COMPLETADO** (23-dic-2026)
+- [x] Google OAuth — **COMPLETADO** (23-dic-2026)
+- [x] Rate limit en login/registro/invalid keys — **COMPLETADO** (23-dic-2026, Paso 2)
+- [x] Validación estricta en rutas internas (zod) — **COMPLETADO** (23-dic-2026, Paso 2)
+- [x] Permiso `read` en los 4 GET `/api/v1/*` — **COMPLETADO** (23-dic-2026, Paso 2)
+- [ ] Sentry/PostHog (observabilidad) — **PENDIENTE**
+- [x] Onboarding de 3 pasos — **COMPLETADO** (24-dic-2026, commit `73d2d9f`)
+- [ ] Editar perfil/contraseña en Ajustes — **PENDIENTE**
+- [ ] Demo en vivo sin login (o cuenta demo read-only) — **PENDIENTE**
+- [ ] Páginas `/privacy`, `/terms`, `/support` — **VERIFICAR** (existen pero pueden necesitar contenido real)
+
+**Estado:** 🚧 **PARCIALMENTE COMPLETADO** (~70%)
+- **Completado:** Landing, auth robusta, onboarding, reset password, OAuth Google
+- **Pendiente:** Sentry/PostHog, editar perfil, demo sin login, contenido legal
+
+---
+
+### Ola 3 — Confianza financiera y diferenciación Pro (2–4 semanas)
+
+**Objetivo:** Funcionalidades que diferencian de la competencia y aumentan el valor percibido.
+
+**Tareas:**
+- [ ] FX en vivo con caché + tasa guardada por transacción
+- [ ] Moneda en `BudgetItem` (presupuestos multi-moneda)
+- [ ] Saldos reconciliables o derivados del ledger
+- [ ] Paginación real (>1,000 movimientos)
+- [ ] Recurrentes/suscripciones (transacciones automáticas)
+- [ ] Gráfica interactiva de patrimonio neto
+- [ ] Presupuestos multi-mes
+
+**Estado:** 🚧 **PENDIENTE** (no iniciado)
+
+---
+
+### Ola 4 — Monetización y crecimiento (2–4 semanas)
+
+**Objetivo:** Integrar billing y funcionalidades de crecimiento para generar ingresos.
+
+**Tareas:**
+- [ ] Integración de billing (Stripe/LemonSqueezy) con planes Free/Pro/Hogar
+- [ ] Cuotas por plan (límites de transacciones, cuentas, etc.)
+- [ ] Telegram multi-usuario con `max_tokens` y cuota por plan
+- [ ] Hogares compartidos (múltiples usuarios por cuenta)
+- [ ] Resúmenes semanales automáticos por email/Telegram
+
+**Estado:** 🚧 **PENDIENTE** (no iniciado)
+
+---
+
+**Notas:**
+- Las olas son acumulativas: cada ola asume que la anterior está completa o al menos estable.
+- Ola 1 es prerequisito para abrir registro público (sin bugs visibles).
+- Ola 2 es prerequisito para monetización (usuarios reales + onboarding).
+- Ola 3 y 4 son opcionales pero aumentan el valor comercial del producto.
+
 ## 7. Riesgos y Deuda Vigilados (detalle en `MEMORY.md` §5)
 
 1. ~~**Cero tests automatizados.**~~ **PARCIALMENTE RESUELTO (10-U4, 15-nov-2026):** Vitest sobre Node con `bun run test` integrado en `bun run verify` (lint + typecheck + test + build). Suites: P0 (recibo HMAC + `undo-service`), P1 (dominio puro: `category-color`, `views`, `currency`, `finance`, `export`, `transaction-filters`), P2 (paridad es/en con placeholders + contrato de error v1 `{ success: false, error: <snake_case> }`), P3 (servicios contra un SQLite temporal, opcional). **Pendiente:** E2E end-to-end (Playwright) y cobertura con umbral.
