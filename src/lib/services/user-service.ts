@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { Prisma } from '@prisma/client';
 import { db } from '@/lib/db';
 import { DEFAULT_CATEGORIES } from '@/lib/finzen/default-categories';
 import type { UpdateMeInput } from '@/lib/auth/schemas';
@@ -6,6 +8,30 @@ import type { UpdateMeInput } from '@/lib/auth/schemas';
 export type DeleteUserAccountResult =
   | { ok: true }
   | { ok: false; code: 'not_found'; message: string };
+
+/**
+ * Siembra las 12 categorías por defecto del usuario. Compartido por el
+ * registro con contraseña (`createUserWithDefaults`) y por el vínculo OAuth
+ * (`findOrCreateOAuthUserForProfile`) — mismo seed, misma transacción.
+ */
+async function seedDefaultCategories(
+  tx: Prisma.TransactionClient,
+  userId: string
+): Promise<void> {
+  await tx.category.createMany({
+    data: DEFAULT_CATEGORIES.map((cat, index) => ({
+      userId,
+      name: cat.name,
+      nameEs: cat.nameEs,
+      nameEn: cat.nameEn,
+      icon: cat.icon,
+      color: cat.color,
+      direction: cat.direction,
+      isSystem: true,
+      sortOrder: index,
+    })),
+  });
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Registro (Ola 2 — spec `docs/specs/auth-hardening.md` §2/§6.1)
@@ -95,21 +121,90 @@ export async function createUserWithDefaults(input: CreateUserInput): Promise<Cr
     }
 
     // Seed de categorías por defecto — MISMA transacción que el usuario.
-    await tx.category.createMany({
-      data: DEFAULT_CATEGORIES.map((cat, index) => ({
-        userId: user.id,
-        name: cat.name,
-        nameEs: cat.nameEs,
-        nameEn: cat.nameEn,
-        icon: cat.icon,
-        color: cat.color,
-        direction: cat.direction,
-        isSystem: true,
-        sortOrder: index,
-      })),
-    });
+    await seedDefaultCategories(tx, user.id);
 
     return { ok: true, user };
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// OAuth (Ola 2 · Paso 3 — spec `docs/specs/auth-hardening.md` §2.2/§6.2)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface OAuthUserProfile {
+  /** Email del perfil OAuth — el servicio normaliza `trim().toLowerCase()`. */
+  email: string;
+  /** Nombre del perfil OAuth (puede ser null). */
+  name: string | null;
+}
+
+export interface OAuthLinkedUser {
+  id: string;
+  email: string;
+  name: string | null;
+}
+
+/**
+ * Vincula o crea el usuario Shikin de un perfil OAuth (spec §2.2 — «vínculo
+ * por email verificado»): si el email ya existe como usuario, el inicio de
+ * sesión continúa en ESA cuenta; si no, se crea el usuario.
+ *
+ * El `passwordHash` de un usuario creado por OAuth es el hash bcrypt de un
+ * secreto ALEATORIO (`randomBytes(32)`) — imposible de adivinar, así que el
+ * login por credentials es IMPOSIBLE por construcción (spec §6.2: es el
+ * comportamiento deseado, no un bug). El usuario puede fijar una contraseña
+ * real vía «olvidé mi contraseña» (tiene acceso al email). El seed de las 12
+ * categorías por defecto ocurre en la MISMA transacción que la creación
+ * (mismo onboarding que el registro con contraseña).
+ *
+ * Carrera: dos inicios OAuth simultáneos con el mismo email nuevo pasan el
+ * `findUnique` de ambos; el UNIQUE de `email` decide y el perdedor reclasifica
+ * sobre el usuario ganador (cero usuarios duplicados).
+ */
+export async function findOrCreateOAuthUserForProfile(
+  profile: OAuthUserProfile
+): Promise<OAuthLinkedUser> {
+  const email = profile.email.trim().toLowerCase();
+
+  return db.$transaction(async (tx): Promise<OAuthLinkedUser> => {
+    const existing = await tx.user.findUnique({
+      where: { email },
+      select: { id: true, email: true, name: true },
+    });
+    if (existing) {
+      return existing;
+    }
+
+    // Secreto aleatorio imposible de adivinar ⇒ sin login por credentials.
+    const randomPasswordHash = await bcrypt.hash(
+      randomBytes(32).toString('hex'),
+      BCRYPT_COST
+    );
+
+    try {
+      const created = await tx.user.create({
+        data: {
+          email,
+          name: profile.name,
+          passwordHash: randomPasswordHash,
+        },
+        select: { id: true, email: true, name: true },
+      });
+      await seedDefaultCategories(tx, created.id);
+      return created;
+    } catch (error) {
+      // Carrera: el otro inicio OAuth ganó la creación — se vincula a él.
+      if (isUniqueConstraintError(error)) {
+        const winner = await tx.user.findUnique({
+          where: { email },
+          select: { id: true, email: true, name: true },
+        });
+        if (winner) {
+          return winner;
+        }
+      }
+      throw error;
+    }
   });
 }
 

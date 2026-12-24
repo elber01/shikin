@@ -178,3 +178,118 @@ export function parseUpdateMeInput(body: unknown): UpdateMeParseResult {
   }
   return { ok: false, code, message: UPDATE_ME_ERROR_MESSAGES[code] };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/auth/reset-password (Ola 2 · Paso 3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const resetPasswordSchema = z.object({
+  /** Token de un solo uso (en BD solo su hash — spec §6.4). */
+  token: z.string().trim().min(1).max(512),
+  /** Nueva contraseña: misma política que el registro (§6.5 — mínimo 8). */
+  password: z.string().min(REGISTER_PASSWORD_MIN_LENGTH),
+});
+
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+
+export type ResetPasswordErrorCode = 'invalid_token' | 'invalid_password';
+
+/** Campo del schema ⇒ código de error público (spec §4). */
+const RESET_PASSWORD_FIELD_TO_CODE: Record<string, ResetPasswordErrorCode> = {
+  token: 'invalid_token',
+  password: 'invalid_password',
+};
+
+const RESET_PASSWORD_ERROR_MESSAGES: Record<ResetPasswordErrorCode, string> = {
+  invalid_token: 'Reset token is missing or malformed',
+  invalid_password: `Password must be at least ${REGISTER_PASSWORD_MIN_LENGTH} characters`,
+};
+
+export type ResetPasswordParseResult =
+  | { ok: true; data: ResetPasswordInput }
+  | {
+      ok: false;
+      /** `invalid_json` solo cubre un body que no es un objeto JSON (transporte). */
+      code: ResetPasswordErrorCode | 'invalid_json';
+      message: string;
+    };
+
+/**
+ * Valida el body de `POST /api/auth/reset-password` y traduce el primer issue
+ * al código snake_case de la spec §4. Un token ausente/mal formado casa como
+ * `invalid_token` (el servicio lo reclasifica tras el lookup); la contraseña
+ * por debajo de la política casa como `invalid_password`.
+ */
+export function parseResetPasswordInput(body: unknown): ResetPasswordParseResult {
+  const result = resetPasswordSchema.safeParse(body);
+  if (result.success) return { ok: true, data: result.data };
+
+  const issue = result.error.issues[0];
+  const field = issue?.path[0];
+  const code = typeof field === 'string' ? RESET_PASSWORD_FIELD_TO_CODE[field] : undefined;
+  if (!code) {
+    return {
+      ok: false,
+      code: 'invalid_json',
+      message: 'Request body must be a JSON object with token and password',
+    };
+  }
+  return { ok: false, code, message: RESET_PASSWORD_ERROR_MESSAGES[code] };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/auth/change-password (Ola 2 · Paso 3)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export const changePasswordSchema = z.object({
+  /** Contraseña actual (se verifica con bcrypt — nunca se devuelve/loguea). */
+  currentPassword: z.string().min(1),
+  /** Nueva contraseña: misma política que el registro (§6.5 — mínimo 8). */
+  newPassword: z.string().min(REGISTER_PASSWORD_MIN_LENGTH),
+});
+
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+
+export type ChangePasswordErrorCode = 'invalid_credentials' | 'invalid_password';
+
+/**
+ * Campo del schema ⇒ código de error público (spec §4). Una `currentPassword`
+ * ausente/mal formada casa como `invalid_credentials`: el mensaje es único y
+ * no revela cuál de los dos campos falló.
+ */
+const CHANGE_PASSWORD_FIELD_TO_CODE: Record<string, ChangePasswordErrorCode> = {
+  currentPassword: 'invalid_credentials',
+  newPassword: 'invalid_password',
+};
+
+const CHANGE_PASSWORD_ERROR_MESSAGES: Record<ChangePasswordErrorCode, string> = {
+  invalid_credentials: 'Current password is incorrect',
+  invalid_password: `Password must be at least ${REGISTER_PASSWORD_MIN_LENGTH} characters`,
+};
+
+export type ChangePasswordParseResult =
+  | { ok: true; data: ChangePasswordInput }
+  | {
+      ok: false;
+      /** `invalid_json` solo cubre un body que no es un objeto JSON (transporte). */
+      code: ChangePasswordErrorCode | 'invalid_json';
+      message: string;
+    };
+
+/** Valida el body de `POST /api/auth/change-password` (spec §4). */
+export function parseChangePasswordInput(body: unknown): ChangePasswordParseResult {
+  const result = changePasswordSchema.safeParse(body);
+  if (result.success) return { ok: true, data: result.data };
+
+  const issue = result.error.issues[0];
+  const field = issue?.path[0];
+  const code = typeof field === 'string' ? CHANGE_PASSWORD_FIELD_TO_CODE[field] : undefined;
+  if (!code) {
+    return {
+      ok: false,
+      code: 'invalid_json',
+      message: 'Request body must be a JSON object with currentPassword and newPassword',
+    };
+  }
+  return { ok: false, code, message: CHANGE_PASSWORD_ERROR_MESSAGES[code] };
+}

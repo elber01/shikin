@@ -134,8 +134,17 @@ const LEGACY_TABLES = [
   'User',
 ];
 
+/**
+ * Tablas NO Telegram: las 9 originales + `PasswordResetToken` (Ola 2 · Paso 3,
+ * añadida DESPUÉS del incremento C1). Es ortogonal a la migración del piloto
+ * (la tocó antes y no la toca), así que también vive en el fixture
+ * pre-migración — el fixture se construye de `db/schema.sql` menos las 4
+ * tablas del piloto.
+ */
+const NON_TG_TABLES = [...LEGACY_TABLES, 'PasswordResetToken'];
+
 // ─────────────────────────────────────────────────────────────────────────────
-// Fixture: BD temporal en estado PRE-migración (9 tablas) + cwd temporal
+// Fixture: BD temporal en estado PRE-migración (tablas no-Telegram) + cwd
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface Fixture {
@@ -170,8 +179,9 @@ async function withClient<T>(dbUrl: string, fn: (client: PrismaClient) => Promis
 }
 
 /**
- * Crea un SQLite temporal con las 9 tablas preexistentes (el DDL versionado
- * de `db/schema.sql` menos las 4 tablas del piloto) y una fila real en
+ * Crea un SQLite temporal con las tablas no-Telegram (el DDL versionado de
+ * `db/schema.sql` menos las 4 tablas del piloto: las 9 originales +
+ * `PasswordResetToken`, ortogonal a esta migración) y una fila real en
  * `User` que debe sobrevivir a apply y rollback.
  */
 async function createPreMigrationFixture(): Promise<Fixture> {
@@ -306,7 +316,7 @@ describe('migrate-telegram-agent — migración C1 sobre SQLite temporal', () =>
       expect(dryRun.output).toContain('CREATE TABLE IF NOT EXISTS "TelegramDraft"');
 
       // La BD sigue exactamente en el estado pre-migración.
-      expect(await sqliteTables(fixture.dbUrl)).toEqual([...LEGACY_TABLES].sort());
+      expect(await sqliteTables(fixture.dbUrl)).toEqual([...NON_TG_TABLES].sort());
       expect(await countRows(fixture.dbUrl, 'User')).toBe(1);
     },
     30_000
@@ -322,7 +332,7 @@ describe('migrate-telegram-agent — migración C1 sobre SQLite temporal', () =>
       expect(first.output).toContain('verify tras apply OK');
 
       expect(await sqliteTables(fixture.dbUrl)).toEqual(
-        [...LEGACY_TABLES, ...TG_TABLES].sort()
+        [...NON_TG_TABLES, ...TG_TABLES].sort()
       );
       expect(await telegramIndexes(fixture.dbUrl)).toEqual([...TG_INDEXES].sort());
 
@@ -446,7 +456,7 @@ describe('migrate-telegram-agent — migración C1 sobre SQLite temporal', () =>
       expect(refused.output).not.toContain('super-secret-token-value');
 
       // La BD local no fue tocada (el gate no abre conexión).
-      expect(await sqliteTables(fixture.dbUrl)).toEqual([...LEGACY_TABLES].sort());
+      expect(await sqliteTables(fixture.dbUrl)).toEqual([...NON_TG_TABLES].sort());
     },
     30_000
   );

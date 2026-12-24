@@ -177,13 +177,14 @@ describe('T-DMMF — `prisma/schema.prisma` ↔ cliente generado (regla R8)', ()
   const schemaModels = parseSchemaModels(schemaSrc);
   const dmmfModels = Prisma.dmmf.datamodel.models;
 
-  it('el schema tiene los 13 modelos esperados (9 + 4 del piloto Telegram, C1)', () => {
+  it('el schema tiene los 14 modelos esperados (9 base + 4 del piloto Telegram, C1 + 1 de reset de contraseña, Ola 2)', () => {
     expect([...schemaModels.keys()].sort()).toEqual([
       'Account',
       'ApiKey',
       'Budget',
       'BudgetItem',
       'Category',
+      'PasswordResetToken',
       'RateLimitBucket',
       'Session',
       'TelegramConnection',

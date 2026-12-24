@@ -43,6 +43,9 @@ model User {
   sessions     Session[]
   apiKeys      ApiKey[]
 
+  // Ola 2 — reset de contraseña: spec docs/specs/auth-hardening.md §6.4
+  passwordResetTokens PasswordResetToken[]
+
   // Piloto Telegram (C1) — spec: docs/specs/telegram-agent.md §6.6
   telegramConnections TelegramConnection[]
   telegramLinkCodes   TelegramLinkCode[]
@@ -56,6 +59,27 @@ model Session {
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   createdAt    DateTime @default(now())
+}
+
+/// Token de restablecimiento de contraseña de UN solo uso (Ola 2 — spec
+/// `docs/specs/auth-hardening.md` §6.4). Patrón `TelegramLinkCode`: en BD SOLO
+/// su hash SHA-256 (el token en claro solo viaja en el email y jamás se
+/// loguea), TTL 30 min (`expiresAt`) y un solo uso (`usedAt`). Pedir uno nuevo
+/// revoca los pendientes del mismo usuario (se marcan `usedAt` — el schema
+/// aprobado no tiene columna `revokedAt`; el efecto es idéntico: el token
+/// revocado devuelve `invalid_token` al consumirse). Purga de caducados: 24 h,
+/// perezosa (al crear un token nuevo).
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique // SHA-256 del token; el token en claro solo viaja en el email
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 // ────────────────────────────────────────────

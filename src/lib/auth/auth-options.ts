@@ -1,10 +1,12 @@
 import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
+import GoogleProvider from 'next-auth/providers/google';
 import bcrypt from 'bcryptjs';
 import { db, ensureDb } from '@/lib/db';
 import { consumeAuthRateLimit } from '@/lib/auth/auth-rate-limit';
 import { authScope } from '@/lib/services/rate-limit';
 import { resolveClientIp } from '@/lib/auth/client-ip';
+import { findOrCreateOAuthUserForProfile } from '@/lib/services/user-service';
 
 // [security] Resolución del secreto de NextAuth:
 // - Si NEXTAUTH_SECRET está definida → se usa (única ruta válida en producción).
@@ -71,25 +73,23 @@ export async function authorizeCredentials(
   }
 
   const email = credentials.email.toLowerCase();
-  // const ip = resolveClientIp(req?.headers?.['x-forwarded-for']);
+  const ip = resolveClientIp(req?.headers?.['x-forwarded-for']);
 
-  // TODO: Temporalmente desactivado el rate limiting de auth para diagnosticar
-  // el error de Vercel. Reactivar después de resolver el problema.
-  // const loginDecision = await consumeAuthRateLimit(
-  //   'login',
-  //   authScope('login', `${email}|${ip}`)
-  // );
-  // if (!loginDecision.ok) {
-  //   return null;
-  // }
+  const loginDecision = await consumeAuthRateLimit(
+    'login',
+    authScope('login', `${email}|${ip}`)
+  );
+  if (!loginDecision.ok) {
+    return null;
+  }
 
-  // const loginIpDecision = await consumeAuthRateLimit(
-  //   'login-ip',
-  //   authScope('login-ip', ip)
-  // );
-  // if (!loginIpDecision.ok) {
-  //   return null;
-  // }
+  const loginIpDecision = await consumeAuthRateLimit(
+    'login-ip',
+    authScope('login-ip', ip)
+  );
+  if (!loginIpDecision.ok) {
+    return null;
+  }
 
   // Ensure DB schema is initialized (Vercel serverless cold start)
   await ensureDb();
@@ -114,6 +114,82 @@ export async function authorizeCredentials(
   };
 }
 
+/**
+ * Forma mínima del `user` de NextAuth que necesita el vínculo OAuth. Se tipa
+ * abierta a propósito: el `user` del callback `signIn` de NextAuth trae más
+ * campos (image, etc.) y la tipamos por lo que este flujo consume.
+ */
+export interface OAuthSignInUser {
+  id?: string;
+  email?: string | null;
+  name?: string | null;
+}
+
+/**
+ * Vínculo OAuth ↔ usuario Shikin (Ola 2 · Paso 3 — spec
+ * `docs/specs/auth-hardening.md` §2.2 «vínculo por email verificado»).
+ *
+ * Solo actúa sobre el provider `google` (el único registrado — decisión Q2:
+ * Google únicamente); cualquier otro provider pasa sin cambios. Si el email
+ * del perfil ya existe como usuario, el inicio de sesión continúa en ESA
+ * cuenta; si no, `findOrCreateOAuthUserForProfile` lo crea con un
+ * `passwordHash` aleatorio imposible de adivinar (§6.2: los usuarios OAuth no
+ * pueden entrar por credentials, por construcción).
+ *
+ * En éxito reescribe `user.id` con el id de Shikin — el callback `jwt` lo
+ * propaga al token y a la sesión (la augmentación `session.user.id` ya
+ * existe). Un perfil Google SIN email se rechaza (no hay con qué vincular).
+ *
+ * `ensureDb()` es transporte/infra: se queda AQUÍ (el callback), no en el
+ * servicio (convención 12).
+ */
+export async function linkOAuthUserToAccount(
+  account: { provider?: string } | null | undefined,
+  user: OAuthSignInUser
+): Promise<boolean> {
+  if (account?.provider !== 'google') {
+    return true;
+  }
+
+  const email = typeof user.email === 'string' ? user.email.trim().toLowerCase() : '';
+  if (!email) {
+    return false;
+  }
+
+  await ensureDb();
+  const linked = await findOrCreateOAuthUserForProfile({
+    email,
+    name: typeof user.name === 'string' ? user.name : null,
+  });
+
+  user.id = linked.id;
+  user.email = linked.email;
+  return true;
+}
+
+/**
+ * Credenciales de Google OAuth desde el entorno (spec §2.2 — NUNCA en código).
+ *
+ * Nombres: `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` (convención del plan de
+ * la Ola 2 · Paso 3) con fallback a `AUTH_GOOGLE_ID`/`AUTH_GOOGLE_SECRET`
+ * (nombres históricos de la spec §2.2) — se leen ambos para que la
+ * configuración funcione con cualquiera de las dos convenciones. Sin las
+ * dos variables (de cualquiera de las convenciones) el provider NO se
+ * registra: cero crash en entornos sin configurar.
+ */
+function resolveGoogleCredentials(): { clientId: string; clientSecret: string } | null {
+  const clientId =
+    process.env.GOOGLE_CLIENT_ID?.trim() || process.env.AUTH_GOOGLE_ID?.trim() || '';
+  const clientSecret =
+    process.env.GOOGLE_CLIENT_SECRET?.trim() || process.env.AUTH_GOOGLE_SECRET?.trim() || '';
+  if (!clientId || !clientSecret) {
+    return null;
+  }
+  return { clientId, clientSecret };
+}
+
+const googleCredentials = resolveGoogleCredentials();
+
 export const authOptions: NextAuthOptions = {
   providers: [
     CredentialsProvider({
@@ -126,12 +202,28 @@ export const authOptions: NextAuthOptions = {
         return authorizeCredentials(credentials, req);
       },
     }),
+    // Google solo si sus credenciales existen en el entorno (spec §2.2).
+    ...(googleCredentials
+      ? [
+          GoogleProvider({
+            clientId: googleCredentials.clientId,
+            clientSecret: googleCredentials.clientSecret,
+          }),
+        ]
+      : []),
   ],
   session: {
     strategy: 'jwt',
     maxAge: 30 * 24 * 60 * 60, // 30 days
   },
   callbacks: {
+    // Vínculo OAuth ↔ usuario Shikin (spec §2.2): en un inicio de sesión con
+    // Google, el `user.id` se reescribe con el id de la BD antes de emitir el
+    // token. El login por credentials no lleva `account.provider === 'google'`
+    // ⇒ pasa sin cambios.
+    async signIn({ user, account }) {
+      return linkOAuthUserToAccount(account, user);
+    },
     async jwt({ token, user }) {
       if (user) {
         token.id = user.id;

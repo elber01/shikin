@@ -49,6 +49,33 @@ const es = {
   'auth.error.emailTaken': 'Ya existe una cuenta con este email',
   'auth.error.consentRequired': 'Debes aceptar los términos y la política de privacidad',
   'auth.error.rateLimited': 'Demasiados intentos. Espera un momento e inténtalo de nuevo',
+  'auth.continueWithGoogle': 'Continuar con Google',
+  'auth.orSeparator': 'o',
+  'forgotPassword.title': 'Restablecer contraseña',
+  'forgotPassword.subtitle':
+    'Escribe tu email y te enviaremos un enlace para crear una nueva contraseña.',
+  'forgotPassword.submit': 'Enviar enlace',
+  'forgotPassword.sending': 'Enviando…',
+  'forgotPassword.emailRequired': 'Escribe tu email',
+  'forgotPassword.sentTitle': 'Revisa tu correo',
+  'forgotPassword.sentDescription':
+    'Si el correo existe en Shikin, te enviamos un enlace para restablecer tu contraseña. El enlace caduca en 30 minutos.',
+  'forgotPassword.backToLogin': 'Volver a iniciar sesión',
+  'resetPassword.title': 'Nueva contraseña',
+  'resetPassword.subtitle': 'Elige una nueva contraseña para tu cuenta.',
+  'resetPassword.newPassword': 'Nueva contraseña',
+  'resetPassword.submit': 'Guardar contraseña',
+  'resetPassword.saving': 'Guardando…',
+  'resetPassword.successTitle': 'Contraseña restablecida',
+  'resetPassword.successDescription':
+    'Tu contraseña fue actualizada. Ya puedes iniciar sesión con ella.',
+  'resetPassword.goToLogin': 'Iniciar sesión',
+  'resetPassword.tokenMissing':
+    'Falta el enlace de restablecimiento. Solicita uno nuevo desde «¿Olvidaste tu contraseña?».',
+  'resetPassword.invalidToken':
+    'El enlace de restablecimiento no es válido o ya fue usado. Solicita uno nuevo.',
+  'resetPassword.expiredToken':
+    'El enlace de restablecimiento caducó. Solicita uno nuevo.',
   'dashboard.greeting.morning': 'Buenos días',
   'dashboard.greeting.afternoon': 'Buenas tardes',
   'dashboard.greeting.evening': 'Buenas noches',
@@ -666,6 +693,32 @@ const en: Record<TranslationKey, string> = {
   'auth.error.emailTaken': 'An account with this email already exists',
   'auth.error.consentRequired': 'You must accept the terms and the privacy policy',
   'auth.error.rateLimited': 'Too many attempts. Please wait a moment and try again',
+  'auth.continueWithGoogle': 'Continue with Google',
+  'auth.orSeparator': 'or',
+  'forgotPassword.title': 'Reset your password',
+  'forgotPassword.subtitle':
+    'Enter your email and we will send you a link to create a new password.',
+  'forgotPassword.submit': 'Send reset link',
+  'forgotPassword.sending': 'Sending…',
+  'forgotPassword.emailRequired': 'Enter your email',
+  'forgotPassword.sentTitle': 'Check your email',
+  'forgotPassword.sentDescription':
+    'If the email exists in Shikin, we sent you a link to reset your password. The link expires in 30 minutes.',
+  'forgotPassword.backToLogin': 'Back to sign in',
+  'resetPassword.title': 'Choose a new password',
+  'resetPassword.subtitle': 'Choose a new password for your account.',
+  'resetPassword.newPassword': 'New password',
+  'resetPassword.submit': 'Save password',
+  'resetPassword.saving': 'Saving…',
+  'resetPassword.successTitle': 'Password reset',
+  'resetPassword.successDescription':
+    'Your password has been updated. You can now sign in with it.',
+  'resetPassword.goToLogin': 'Sign in',
+  'resetPassword.tokenMissing':
+    'The reset link is missing. Request a new one from "Forgot your password?".',
+  'resetPassword.invalidToken':
+    'The reset link is invalid or has already been used. Request a new one.',
+  'resetPassword.expiredToken': 'The reset link has expired. Request a new one.',
   'dashboard.greeting.morning': 'Good morning',
   'dashboard.greeting.afternoon': 'Good afternoon',
   'dashboard.greeting.evening': 'Good evening',

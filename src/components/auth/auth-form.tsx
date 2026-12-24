@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
@@ -14,8 +14,9 @@ import { cn } from '@/lib/utils';
 import { useFinZenStore } from '@/store/finzen-store';
 import { translations, type TranslationKey } from '@/lib/finzen/i18n';
 import { REGISTER_PASSWORD_MIN_LENGTH } from '@/lib/auth/schemas';
+import { passwordStrength, type PasswordStrength } from '@/lib/auth/password-strength';
 
-type Strength = 0 | 1 | 2 | 3;
+type Strength = PasswordStrength;
 
 /**
  * Códigos snake_case del registro (`POST /api/auth/register`) ⇒ clave i18n.
@@ -38,13 +39,32 @@ function extractErrorCode(data: unknown): string | null {
   return typeof code === 'string' ? code : null;
 }
 
-function passwordStrength(pw: string): Strength {
-  if (!pw) return 0;
-  let score = 0;
-  if (pw.length >= REGISTER_PASSWORD_MIN_LENGTH) score++;
-  if (pw.length >= 10) score++;
-  if (/[0-9]/.test(pw) && /[a-zA-Z]/.test(pw)) score++;
-  return Math.min(score, 3) as Strength;
+/**
+ * Marca oficial de Google (brand logo — NO es un color de UI: como el logo de
+ * Shikin, conserva los colores del proveedor en claro y oscuro, según sus
+ * guidelines de marca).
+ */
+function GoogleMark({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" aria-hidden focusable="false">
+      <path
+        fill="#4285F4"
+        d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
+      />
+    </svg>
+  );
 }
 
 export function AuthForm() {
@@ -59,6 +79,31 @@ export function AuthForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [googleConfigured, setGoogleConfigured] = useState(false);
+
+  // UI honesta (Ola 2 · Paso 3): el botón de Google SOLO se muestra si el
+  // servidor tiene el provider configurado. `/api/auth/providers` es el
+  // endpoint default de NextAuth (no es una API nueva). Ante cualquier fallo
+  // se queda oculto — nunca un botón muerto.
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/auth/providers')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((providers: unknown) => {
+        if (
+          !cancelled &&
+          typeof providers === 'object' &&
+          providers !== null &&
+          'google' in providers
+        ) {
+          setGoogleConfigured(true);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const strength = useMemo(() => passwordStrength(password), [password]);
   const strengthLabel = strength === 0 ? null : strength === 1
@@ -300,6 +345,37 @@ export function AuthForm() {
           </Button>
         </form>
 
+        {/* OAuth con Google (Ola 2 · Paso 3 — spec auth-hardening §2.2): solo
+            si el servidor tiene el provider configurado (UI honesta). El
+            vínculo por email verificado lo resuelve el callback `signIn` de
+            `auth-options.ts`. */}
+        {googleConfigured && (
+          <div className="mt-6">
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center" aria-hidden>
+                <span className="w-full border-t border-border" />
+              </div>
+              <div className="relative flex justify-center">
+                <span className="bg-card px-3 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  {t['auth.orSeparator']}
+                </span>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              className="mt-4 w-full h-11 min-h-11 font-semibold"
+              onClick={() => {
+                void signIn('google');
+              }}
+              aria-label={t['auth.continueWithGoogle']}
+            >
+              <GoogleMark className="mr-2 h-4 w-4" />
+              {t['auth.continueWithGoogle']}
+            </Button>
+          </div>
+        )}
+
         <div className="mt-6 text-center">
           <button
             onClick={() => { setAuthError(null); setConsent(false); setMode(mode === 'login' ? 'register' : 'login'); }}
@@ -311,7 +387,7 @@ export function AuthForm() {
           </button>
           {mode === 'login' && (
             <a
-              href="mailto:hamilton.edwin@gmail.com?subject=Shikin%20-%20Restablecer%20contrase%C3%B1a"
+              href="/forgot-password"
               className="block mt-2 text-sm text-muted-foreground hover:text-foreground hover:underline transition-colors"
             >
               {t['auth.forgotPassword']}
