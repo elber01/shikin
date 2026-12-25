@@ -539,8 +539,10 @@ const es = {
   // ── T2.3 (ola 2): demo en vivo sin login (Q3 opción A — solo lectura) ──
   'demo.readOnly': 'La demo es de solo lectura',
   'demo.banner':
-    'Modo demo — datos de ejemplo; regístrate para guardar tus datos',
-  'demo.createAccount': 'Crear cuenta',
+    'Estás en la demo — Explora todas las funciones con datos de ejemplo. Regístrate gratis para guardar tus propias finanzas.',
+  'demo.bannerTitle': 'Modo demo',
+  'demo.backToHome': 'Volver al inicio',
+  'demo.createAccount': 'Crear cuenta gratis',
   'demo.loading': 'Cargando demo…',
   'settings.noConnections': 'Sin conexiones activas',
   'settings.plaidHint': 'Importación automática desde tu banco vía Plaid.',
@@ -1366,8 +1368,10 @@ const en: Record<TranslationKey, string> = {
   // ── T2.3 (ola 2): live demo without login (Q3 option A — read-only) ──
   'demo.readOnly': 'This demo is read-only',
   'demo.banner':
-    'Demo mode — sample data; sign up to keep your data',
-  'demo.createAccount': 'Create account',
+    "You're in the demo — Explore all features with sample data. Sign up free to save your own finances.",
+  'demo.bannerTitle': 'Demo mode',
+  'demo.backToHome': 'Back to home',
+  'demo.createAccount': 'Create free account',
   'demo.loading': 'Loading demo…',
   'settings.noConnections': 'No active connections',
   'settings.plaidHint': 'Automatic bank import via Plaid.',

@@ -87,6 +87,11 @@
 
 ## 4. Estado actual (25-dic-2026)
 
+**⏳ PENDIENTES FUTUROS ( Ola 2 completada ~90%):**
+- **Sentry** (monitoreo de errores): Implementar cuando haya más de 5 usuarios reales. Requiere cuenta en sentry.io + DSN.
+- **PostHog** (analytics de producto): Implementar cuando necesites entender comportamiento de usuarios. Requiere cuenta en posthog.com + API key.
+- **Razón:** Solo 2 usuarios actuales en fase de pruebas; no críticos aún.
+
 **✅ MIGRACIÓN TURSO RESUELTA — 25-dic-2026:**
 - **Problema:** Error 500 "Failed to load data" en Vercel después de Olas 1 y 2. La BD de producción (Turso) no tenía la columna `fitid` agregada al schema.
 - **Solución:** Script `scripts/apply-turso-migration.ts` que usa `@libsql/client` directamente (Prisma no soporta `db push` con URLs `libsql://`).

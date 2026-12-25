@@ -12,6 +12,11 @@ import { translations } from '@/lib/finzen/i18n';
  * sidebar `fixed`), no descartable, `role="status"` + CTA "Crear cuenta" →
  * `/login`. Tokens semánticos (tinte primario, mismo patrón que el aviso de
  * refresco fallido del shell) — dark mode lo resuelve el tema.
+ * 
+ * Mejoras de UX (25-dic-2026):
+ * - Mejor jerarquía visual: título + descripción + acciones
+ * - Link "Volver al inicio" además del CTA principal
+ * - Texto más claro y accionable
  */
 export function DemoBanner() {
   const locale = useFinZenStore((s) => s.locale);
@@ -20,12 +25,35 @@ export function DemoBanner() {
   return (
     <div
       role="status"
-      className="mb-4 flex flex-col gap-3 rounded-lg border border-primary/30 bg-primary/5 p-4 sm:flex-row sm:items-center sm:justify-between"
+      className="mb-4 rounded-lg border border-primary/30 bg-primary/5 p-4"
     >
-      <p className="text-sm text-foreground">{t['demo.banner']}</p>
-      <Button size="sm" className="h-11 min-h-11 shrink-0" asChild>
-        <Link href="/login">{t['demo.createAccount']}</Link>
-      </Button>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="flex-1 space-y-1">
+          <h3 className="text-sm font-semibold text-foreground">
+            {t['demo.bannerTitle']}
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            {t['demo.banner']}
+          </p>
+        </div>
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <Button 
+            size="sm" 
+            variant="ghost"
+            className="h-11 min-h-11 shrink-0" 
+            asChild
+          >
+            <Link href="/">{t['demo.backToHome']}</Link>
+          </Button>
+          <Button 
+            size="sm" 
+            className="h-11 min-h-11 shrink-0" 
+            asChild
+          >
+            <Link href="/login">{t['demo.createAccount']}</Link>
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }
