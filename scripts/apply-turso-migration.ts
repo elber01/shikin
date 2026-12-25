@@ -27,7 +27,7 @@ async function main() {
     // Verificar si la tabla Transaction existe
     console.log('\n📋 Verificando esquema actual...');
     const tablesResult = await client.execute({
-      sql: "SELECT name FROM sqlite_master WHERE type='table' AND name='Transaction'",
+      sql: "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'Transaction'",
     });
     
     if (tablesResult.rows.length === 0) {
@@ -37,12 +37,18 @@ async function main() {
     
     console.log('✅ Tabla Transaction encontrada');
     
-    // Verificar si la columna fitid ya existe
-    const columnsResult = await client.execute({
-      sql: "PRAGMA table_info(Transaction)",
-    });
-    
-    const hasFitid = columnsResult.rows.some((row: any) => row.name === 'fitid');
+    // Verificar si la columna fitid ya existe usando una consulta simple
+    console.log('   Verificando si la columna fitid existe...');
+    let hasFitid = false;
+    try {
+      await client.execute({
+        sql: 'SELECT fitid FROM Transaction LIMIT 1',
+      });
+      hasFitid = true;
+    } catch (err) {
+      // Si la columna no existe, esta consulta fallará
+      hasFitid = false;
+    }
     
     if (hasFitid) {
       console.log('✅ La columna fitid ya existe');
@@ -50,19 +56,21 @@ async function main() {
       return;
     }
     
+    console.log('   La columna fitid no existe, procediendo con la migración...');
+    
     console.log('\n📝 Aplicando cambios de schema...');
     
     // 1. Agregar la columna fitid
     console.log('   1. Agregando columna fitid...');
     await client.execute({
-      sql: 'ALTER TABLE Transaction ADD COLUMN fitid TEXT',
+      sql: 'ALTER TABLE "Transaction" ADD COLUMN fitid TEXT',
     });
     console.log('   ✅ Columna fitid agregada');
     
     // 2. Crear el índice único
     console.log('   2. Creando índice único [userId, fitid]...');
     await client.execute({
-      sql: 'CREATE UNIQUE INDEX IF NOT EXISTS Transaction_userId_fitid_key ON Transaction(userId, fitid)',
+      sql: 'CREATE UNIQUE INDEX IF NOT EXISTS "Transaction_userId_fitid_key" ON "Transaction"(userId, fitid)',
     });
     console.log('   ✅ Índice único creado');
     

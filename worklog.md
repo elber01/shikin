@@ -10,6 +10,64 @@
 
 ---
 
+## RESOLUCIÓN DE PROBLEMAS — MIGRACIÓN TURSO — 25-dic-2026
+
+**Task ID:** Troubleshooting: Production 500 Error  
+**Agent:** Coordinador  
+**Status:** ✅ Resuelto
+
+### Problema
+
+Error 500 "Failed to load data" en la aplicación de Vercel después de completar las Olas 1 y 2. La aplicación local funcionaba correctamente, pero la versión en producción fallaba al cargar datos del usuario.
+
+### Causa raíz
+
+La base de datos de producción (Turso) no tenía la columna `fitid` que agregamos al schema en T1.3 (deduplicación OFX). Cuando la aplicación intentaba cargar datos, las consultas fallaban porque el schema de Prisma esperaba una columna que no existía en la base de datos de producción.
+
+### Intentos fallidos
+
+1. **`prisma db push` local**: Solo actualizó la base de datos local (SQLite), no la de producción
+2. **`prisma db push` con DATABASE_URL de Turso**: Prisma ignoró la variable de entorno y siguió usando SQLite local porque el schema tiene `url = "file:./db/placeholder.db"` hardcodeado
+3. **Script con `@libsql/client`**: Falló con error 401 (token inválido) y luego con `SQL_PARSE_ERROR` por sintaxis
+
+### Solución exitosa
+
+**Script:** `scripts/apply-turso-migration.ts`
+
+**Claves de la solución:**
+
+1. **Usar `@libsql/client` directamente** en lugar de Prisma, ya que Prisma no soporta URLs `libsql://` en `db push`
+2. **Token con permisos de escritura**: El primer token proporcionado era de solo lectura; se necesitó un token con `"a":"rw"` (read-write)
+3. **Comillas en nombres de tabla**: Turso/libSQL requiere comillas dobles en el nombre de la tabla para comandos DDL:
+   ```sql
+   ALTER TABLE "Transaction" ADD COLUMN fitid TEXT
+   CREATE UNIQUE INDEX IF NOT EXISTS "Transaction_userId_fitid_key" ON "Transaction"(userId, fitid)
+   ```
+   Sin comillas, Turso devuelve `SQL_PARSE_ERROR: near TRANSACTION, "None": syntax error`
+
+**Comando de ejecución:**
+```powershell
+$env:DATABASE_URL="libsql://finzen-radiant-virgo-tlprm2.aws-us-east-1.turso.io"
+$env:TURSO_AUTH_TOKEN="eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9..."
+bun scripts/apply-turso-migration.ts
+```
+
+### Lecciones aprendidas
+
+1. **Prisma + Turso**: `prisma db push` no funciona con URLs `libsql://`. Para migraciones de producción, usar `@libsql/client` directamente
+2. **Sintaxis Turso**: A diferencia de SQLite, Turso requiere comillas en nombres de tabla para comandos `ALTER TABLE` y `CREATE INDEX`
+3. **Tokens de Turso**: Verificar que el token tenga permisos de escritura (`"a":"rw"` en el JWT) antes de intentar migraciones
+4. **Verificación de columnas**: Turso no soporta `PRAGMA table_info()`. Usar `SELECT column FROM table LIMIT 1` y capturar el error para verificar existencia
+5. **Archivos temporales**: Al renombrar `.env` para usar credenciales de producción, recordar restaurar el archivo original después
+
+### Archivos relacionados
+
+- `scripts/apply-turso-migration.ts` — Script exitoso de migración
+- `scripts/apply-production-schema.ts` — Script alternativo (no usado)
+- `api/admin/migrate-schema.ts` — Vercel Function (no usada, pero disponible como alternativa)
+
+---
+
 ## LANDING PAGE + ONBOARDING FLOW — 24-dic-2026
 
 **Task ID:** Landing + Onboarding  

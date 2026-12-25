@@ -85,7 +85,16 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (24-dic-2026)
+## 4. Estado actual (25-dic-2026)
+
+**✅ MIGRACIÓN TURSO RESUELTA — 25-dic-2026:**
+- **Problema:** Error 500 "Failed to load data" en Vercel después de Olas 1 y 2. La BD de producción (Turso) no tenía la columna `fitid` agregada al schema.
+- **Solución:** Script `scripts/apply-turso-migration.ts` que usa `@libsql/client` directamente (Prisma no soporta `db push` con URLs `libsql://`).
+- **Claves:**
+  - Turso requiere **comillas dobles** en nombres de tabla para DDL: `ALTER TABLE "Transaction" ADD COLUMN ...`
+  - Token debe tener permisos de escritura (`"a":"rw"` en JWT)
+  - Verificar existencia de columna con `SELECT column FROM table LIMIT 1` (no `PRAGMA table_info()`)
+- **Lecciones:** Para migraciones de producción a Turso, usar `@libsql/client` directamente, no Prisma. Documentado en `worklog.md` §"RESOLUCIÓN DE PROBLEMAS — MIGRACIÓN TURSO".
 
 **✅ ROADMAP DE 4 OLAS DOCUMENTADO — 24-dic-2026:**
 - **SDD.md §6.1:** agregado roadmap completo de producto comercial con 4 olas acumulativas:
