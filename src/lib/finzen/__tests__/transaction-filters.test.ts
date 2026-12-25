@@ -229,6 +229,19 @@ describe('buildViewHref', () => {
     expect(buildViewHref('dashboard', filters)).toBe('/?view=dashboard');
     expect(buildViewHref('reports', filters)).toBe('/?view=reports');
   });
+
+  it('T2.3: `base` alternativo (demo) mantiene la navegación dentro del shell', () => {
+    // Default '/': comportamiento histórico intacto (regresión).
+    expect(buildViewHref('transactions')).toBe('/?view=transactions');
+    // Base '/demo': la navegación de la demo NUNCA abandona el shell.
+    expect(buildViewHref('transactions', undefined, '/demo')).toBe(
+      '/demo?view=transactions'
+    );
+    expect(buildViewHref('transactions', filters, '/demo')).toBe(
+      '/demo?view=transactions&category=abc&from=2026-11-01&to=2026-11-30'
+    );
+    expect(buildViewHref('dashboard', filters, '/demo')).toBe('/demo?view=dashboard');
+  });
 });
 
 describe('replaceViewParamInSearch', () => {

@@ -138,7 +138,9 @@ export type TransactionInput = Pick<
   TransactionDto,
   'type' | 'amount' | 'currency' | 'fromAccountId' | 'toAccountId' | 'occurredOn'
 > &
-  Partial<Pick<TransactionDto, 'categoryId' | 'description' | 'importSource'>> & {
+  // T1.3: `fitid` (OFX) es opcional en el alta — el dedup lo hace el servidor
+  // por `(userId, fitid)`; las filas sin FITID no chocan (unique con NULOS).
+  Partial<Pick<TransactionDto, 'categoryId' | 'description' | 'importSource' | 'fitid'>> & {
     /** El store acepta CSV (`string`) o lista (`string[]`). */
     tags?: string | string[];
   };

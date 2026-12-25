@@ -12,14 +12,22 @@ import {
  * - `buildViewHref` es el ÚNICO constructor de URLs de drill-down: el destino
  *   es siempre `?view=transactions` + filtros. En cualquier otra vista los
  *   filtros se IGNORAN (no tienen destino real).
+ * - `base` es la ruta del shell (default `'/'` — la app real; la demo en vivo
+ *   pasa su propia ruta vía `usePathname`, T2.3) para que navegar entre vistas
+ *   NUNCA abandone el shell en el que está el visitante.
  * - `replaceViewParamInSearch` canonicaliza el param `view` PRESERVANDO todos
- *   los demás (los filtros no se pierden al cambiar de vista).
+ *   los demás (los filtros no se pierden al cambiar de vista) — genera un
+ *   query-only (ruta preservada: demo-safe).
  */
 
 /** URL de una vista, con filtros opcionales (solo aplican a Transacciones). */
-export function buildViewHref(view: ViewKey, filters?: TransactionFilters): string {
+export function buildViewHref(
+  view: ViewKey,
+  filters?: TransactionFilters,
+  base = '/'
+): string {
   const query = view === 'transactions' && filters ? buildTransactionQuery(filters) : '';
-  return query ? `/?view=${view}&${query}` : `/?view=${view}`;
+  return query ? `${base}?view=${view}&${query}` : `${base}?view=${view}`;
 }
 
 /**

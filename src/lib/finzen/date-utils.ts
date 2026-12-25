@@ -1,33 +1,127 @@
 // Date utilities for Shikin — timezone-safe for America/Santo_Domingo
 
+/** Rango de años aceptado por `parseLocalDate` (T1.5, ola 1). */
+const MIN_YEAR = 1900;
+const MAX_YEAR = 2999;
+
+/** Último día del mes (1-based). `lastDayOfMonth(2026, 2)` → 28. */
+function lastDayOfMonth(year: number, month: number): number {
+  return new Date(year, month, 0).getDate();
+}
+
 /**
- * Parse a date string (YYYY-MM-DD or DD/MM/YYYY or MM/DD/YYYY) as a LOCAL date.
- * Returns a Date object set to midnight LOCAL time (not UTC).
+ * Valida un calendario real (T1.5): año 1900–2999, mes 1–12 y día
+ * 1..último del mes (con bisiestos). Sin esto, `2026-02-30` hacía rollover
+ * silencioso a marzo (`new Date('2026-02-30')` → 2 mar) y las filas basura
+ * de un CSV se importaban como si fueran válidas.
+ */
+function isValidCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < MIN_YEAR || year > MAX_YEAR) return false;
+  if (month < 1 || month > 12) return false;
+  return day >= 1 && day <= lastDayOfMonth(year, month);
+}
+
+/** Date a las 12:00 LOCAL (mediodía: inmune a cambios de zona/horario). */
+function noonLocal(year: number, month: number, day: number): Date {
+  return new Date(year, month - 1, day, 12, 0, 0, 0);
+}
+
+/**
+ * Desambigua las dos primeras partes de una fecha `A/B/AÑO`: si solo una
+ * puede ser mes (≤ 12) y la otra no (> 12), gana la que puede ser mes;
+ * si ambas son ≤ 12, por defecto DD/MM (LatAm/DO). El resultado se valida
+ * después contra el calendario real (`isValidCalendarDate`).
+ */
+function resolveDayMonth(first: number, second: number): { month: number; day: number } {
+  const isMonthFirst = first <= 12 && second > 12;
+  return isMonthFirst
+    ? { month: first, day: second }
+    : { month: second, day: first };
+}
+
+/**
+ * Parsea un par (mes, día) + año ya resueltos; `Date(NaN)` si el calendario
+ * no es real (sin rollover silencioso).
+ */
+function toValidatedLocalDate(year: number, month: number, day: number): Date {
+  return isValidCalendarDate(year, month, day) ? noonLocal(year, month, day) : new Date(NaN);
+}
+
+/**
+ * Parse a date string as a LOCAL date set to noon LOCAL time (not UTC midnight).
  * This prevents the "off by one day" bug when the server is in UTC
  * but the user is in America/Santo_Domingo (UTC-4).
+ *
+ * Formatos aceptados (T1.5):
+ * - `YYYY-MM-DD` (ISO, el más común en CSVs)
+ * - `YYYY/MM/DD`
+ * - `DD/MM/YYYY` o `MM/DD/YYYY` (se desambigua cuando una parte > 12;
+ *   por defecto DD/MM para LatAm/DO)
+ * - `DD-MM-YYYY` o `MM-DD-YYYY` (misma desambiguación)
+ * - `DD/MM/YY`, `MM/DD/YY`, `DD-MM-YY` y `MM-DD-YY` (año de 2 dígitos ⇒ 20YY)
+ *
+ * **Sin rollover**: una fecha que casa con un patrón pero es calendaria­
+ *icamente inválida (`2026-02-30`, `2026-13-01`, `32/01/2026`, `00/00/0000`,
+ * año fuera de 1900–2999) devuelve `Date(NaN)` — NO se delega al fallback
+ * `new Date()`, porque V8 la convertiría en un día del mes siguiente (p.ej.
+ * `new Date('2026-02-30')` → 2 mar), que es justo el bug que esta tarea
+ * elimina. Los consumidores de importación cuentan el NaN como fila
+ * `skipped` (honestidad de datos: copy `import.invalid`/`import.bankInvalid`).
+ *
+ * Las cadenas que NO casan con ningún patrón siguen el fallback histórico
+ * `new Date(dateStr)` (compatibilidad).
  */
 export function parseLocalDate(dateStr: string): Date {
-  // Try YYYY-MM-DD (ISO format, most common from CSVs)
-  const isoMatch = dateStr.trim().match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  const trimmed = dateStr.trim();
+
+  // YYYY-MM-DD (ISO, most common from CSVs)
+  const isoMatch = trimmed.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (isoMatch) {
     const [, year, month, day] = isoMatch;
-    return new Date(parseInt(year), parseInt(month) - 1, parseInt(day), 12, 0, 0, 0);
+    return toValidatedLocalDate(parseInt(year, 10), parseInt(month, 10), parseInt(day, 10));
   }
 
-  // Try DD/MM/YYYY or MM/DD/YYYY (disambiguate when one part > 12; default DD/MM/YYYY for LatAm/DO)
-  const slashMatch = dateStr.trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  // YYYY/MM/DD
+  const yearFirstMatch = trimmed.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+  if (yearFirstMatch) {
+    const [, year, month, day] = yearFirstMatch;
+    return toValidatedLocalDate(parseInt(year, 10), parseInt(month, 10), parseInt(day, 10));
+  }
+
+  // DD/MM/YYYY | MM/DD/YYYY (disambiguate when one part > 12; default DD/MM for LatAm/DO)
+  const slashMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
   if (slashMatch) {
     const [, rawFirst, rawSecond, rawYear] = slashMatch;
-    const first = parseInt(rawFirst, 10);
-    const second = parseInt(rawSecond, 10);
-    const year = parseInt(rawYear, 10);
-    const isMonthFirst = first <= 12 && second > 12;
-    const month = isMonthFirst ? first : second;
-    const day = isMonthFirst ? second : first;
-    return new Date(year, month - 1, day, 12, 0, 0, 0);
+    const { month, day } = resolveDayMonth(parseInt(rawFirst, 10), parseInt(rawSecond, 10));
+    return toValidatedLocalDate(parseInt(rawYear, 10), month, day);
   }
 
-  // Fallback: let JS try to parse it
+  // DD-MM-YYYY | MM-DD-YYYY (misma desambiguación)
+  const dashMatch = trimmed.match(/^(\d{1,2})-(\d{1,2})-(\d{4})/);
+  if (dashMatch) {
+    const [, rawFirst, rawSecond, rawYear] = dashMatch;
+    const { month, day } = resolveDayMonth(parseInt(rawFirst, 10), parseInt(rawSecond, 10));
+    return toValidatedLocalDate(parseInt(rawYear, 10), month, day);
+  }
+
+  // DD/MM/YY | MM/DD/YY (año de 2 dígitos ⇒ 20YY; el lookahead evita
+  // confundir un año de 4 dígitos con dos de 2)
+  const shortYearSlashMatch = trimmed.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2})(?!\d)/);
+  if (shortYearSlashMatch) {
+    const [, rawFirst, rawSecond, rawYear] = shortYearSlashMatch;
+    const { month, day } = resolveDayMonth(parseInt(rawFirst, 10), parseInt(rawSecond, 10));
+    return toValidatedLocalDate(2000 + parseInt(rawYear, 10), month, day);
+  }
+
+  // DD-MM-YY | MM-DD-YY
+  const shortYearDashMatch = trimmed.match(/^(\d{1,2})-(\d{1,2})-(\d{2})(?!\d)/);
+  if (shortYearDashMatch) {
+    const [, rawFirst, rawSecond, rawYear] = shortYearDashMatch;
+    const { month, day } = resolveDayMonth(parseInt(rawFirst, 10), parseInt(rawSecond, 10));
+    return toValidatedLocalDate(2000 + parseInt(rawYear, 10), month, day);
+  }
+
+  // Fallback: let JS try to parse it (cadenas que no casan con ningún patrón)
   const fallback = new Date(dateStr);
   if (!isNaN(fallback.getTime())) {
     // Set to noon to avoid timezone edge cases

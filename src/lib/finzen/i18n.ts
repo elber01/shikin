@@ -49,6 +49,8 @@ const es = {
   'auth.error.emailTaken': 'Ya existe una cuenta con este email',
   'auth.error.consentRequired': 'Debes aceptar los términos y la política de privacidad',
   'auth.error.rateLimited': 'Demasiados intentos. Espera un momento e inténtalo de nuevo',
+  'auth.error.wrongCurrentPassword': 'La contraseña actual es incorrecta',
+  'auth.error.sessionExpired': 'Tu sesión expiró. Inicia sesión de nuevo',
   'auth.continueWithGoogle': 'Continuar con Google',
   'auth.orSeparator': 'o',
   'forgotPassword.title': 'Restablecer contraseña',
@@ -175,6 +177,7 @@ const es = {
   'import.bankRange': 'Rango',
   'import.bankOther': 'Otro banco (genérico)',
   'import.bankOfxAuto': 'OFX/QFX detectado — mapeo automático',
+  'import.bankFileCurrency': 'Moneda del archivo',
   'import.recentImports': 'Importaciones recientes',
   'settings.title': 'Ajustes',
   'settings.profile': 'Perfil',
@@ -353,6 +356,192 @@ const es = {
   'settings.sessionsValue': 'JWT en cookies httpOnly',
   'settings.twoFactorSubtitle': '2FA · WebAuthn',
   'settings.twoFactorDev': '2FA y passkeys en desarrollo',
+  // T2.2 (ola 2): perfil editable + cambio de contraseña en Ajustes.
+  'settings.profile.nameSaved': 'Nombre actualizado',
+  'settings.profile.emailLocked':
+    'El email de la cuenta no se puede cambiar desde la app',
+  'settings.security.changePassword.title': 'Cambiar contraseña',
+  'settings.security.changePassword.current': 'Contraseña actual',
+  'settings.security.changePassword.new': 'Nueva contraseña',
+  'settings.security.changePassword.confirm': 'Confirmar contraseña',
+  'settings.security.changePassword.submit': 'Cambiar contraseña',
+  'settings.security.changePassword.success': 'Contraseña cambiada',
+  'settings.security.changePassword.mismatch': 'Las contraseñas no coinciden',
+  'settings.security.changePassword.rateLimitedRetry':
+    'Demasiados intentos. Reintenta en {n} segundos',
+  // ── T2.4 (ola 2): contenido legal `/privacy`, `/terms`, `/support` ──
+  // Correcciones de exactitud vs el stack real (revisión T2.4): sin promesa
+  // de "notificación por email" de cambios (no existe ese mecanismo), sin
+  // mención de facturación (no hay pasarela de pago), typo "functioning"/
+  // "paraassistirte"/"terminiar" corregidos, voseo unificado a tuteo.
+  'legal.backToLogin': 'Volver al login',
+  'legal.lastUpdated': 'Última actualización: 23 de diciembre de 2026',
+  'legal.language': 'Idioma',
+  'legal.langEs': 'Español',
+  'legal.langEn': 'English',
+  'legal.contact.linkLabel': 'soporte',
+  'legal.contact.p2': '.',
+  // Privacy
+  'legal.privacy.title': 'Política de Privacidad',
+  'legal.privacy.s1.title': '1. Información que recopilamos',
+  'legal.privacy.s1.p1':
+    'Shikin es una aplicación de finanzas personales. Para funcionar, recopilamos:',
+  'legal.privacy.s1.i1':
+    'Información de cuenta: email, nombre (opcional), idioma preferido, moneda base. Si inicias sesión con Google (opcional), también recibimos su nombre y email verificados.',
+  'legal.privacy.s1.i2':
+    'Datos financieros: transacciones (gastos, ingresos, transferencias), cuentas, categorías, presupuestos.',
+  'legal.privacy.s1.i3':
+    'Datos técnicos: logs saneados (sin descripciones, importes, nombres de cuenta ni claves) para debugging y mejora del servicio.',
+  'legal.privacy.s2.title': '2. Cómo usamos tus datos',
+  'legal.privacy.s2.i1': 'Proporcionar y mantener el servicio de finanzas personales.',
+  'legal.privacy.s2.i2': 'Sincronizar tus datos entre dispositivos.',
+  'legal.privacy.s2.i3': 'Generar reportes y análisis de tus finanzas.',
+  'legal.privacy.s2.i4': 'Mejorar la seguridad y detectar fraudes.',
+  'legal.privacy.s2.p1':
+    'No vendemos ni compartimos tus datos con terceros para fines publicitarios o de marketing.',
+  'legal.privacy.s3.title': '3. Proveedores e infraestructura',
+  'legal.privacy.s3.p1':
+    'El servicio se apoya en estos proveedores, que tratan los datos según sus propias políticas:',
+  'legal.privacy.s3.i1': 'Vercel: hosting de la aplicación.',
+  'legal.privacy.s3.i2': 'Turso (libSQL): base de datos.',
+  'legal.privacy.s3.i3':
+    'Resend: envío de emails transaccionales (restablecimiento de contraseña).',
+  'legal.privacy.s3.i4': 'Google (opcional): inicio de sesión OAuth si lo activas.',
+  'legal.privacy.s4.title': '4. Almacenamiento y seguridad',
+  'legal.privacy.s4.p1': 'Tus datos se almacenan de forma segura:',
+  'legal.privacy.s4.i1':
+    'Base de datos: Turso (libSQL) con cifrado en tránsito y en reposo.',
+  'legal.privacy.s4.i2':
+    'Contraseñas: nunca se almacenan en texto plano — solo hashes bcrypt.',
+  'legal.privacy.s4.i3':
+    'API keys: solo se guarda el hash SHA-256, nunca la clave completa.',
+  'legal.privacy.s4.i4':
+    'Tokens de reset: solo se guarda el hash; el token en claro existe una sola vez.',
+  'legal.privacy.s4.i5':
+    'Límites de solicitudes (rate limiting) en autenticación, API y operaciones sensibles.',
+  'legal.privacy.s5.title': '5. Tus derechos',
+  'legal.privacy.s5.p1': 'Tienes control total sobre tus datos:',
+  'legal.privacy.s5.i1':
+    'Acceso: puedes ver todos tus datos en cualquier momento desde la app.',
+  'legal.privacy.s5.i2': 'Exportación: puedes exportar tus datos en CSV o JSON.',
+  'legal.privacy.s5.i3':
+    'Eliminación: puedes eliminar tu cuenta y todos tus datos permanentemente.',
+  'legal.privacy.s5.i4': 'Corrección: puedes editar cualquier dato en cualquier momento.',
+  'legal.privacy.s6.title': '6. Cookies y almacenamiento local',
+  'legal.privacy.s6.p1':
+    'Usamos cookies de sesión (NextAuth) para mantenerte autenticado. No usamos cookies de tracking ni de terceros para publicidad.',
+  'legal.privacy.s7.title': '7. Cambios a esta política',
+  'legal.privacy.s7.p1':
+    'Podemos actualizar esta política ocasionalmente. Los cambios se publican en esta página con su fecha de "Última actualización"; te recomendamos revisarla periódicamente.',
+  'legal.privacy.s8.title': '8. Contacto',
+  'legal.privacy.s8.p1':
+    'Si tienes preguntas sobre esta política de privacidad, contáctanos a través de la página de',
+  // Terms
+  'legal.terms.title': 'Términos y Condiciones',
+  'legal.terms.s1.title': '1. Aceptación de los términos',
+  'legal.terms.s1.p1':
+    'Al crear una cuenta o usar Shikin, aceptas estos Términos y Condiciones y nuestra',
+  'legal.terms.s1.link': 'Política de Privacidad',
+  'legal.terms.s1.p2': '. Si no estás de acuerdo, no uses el servicio.',
+  'legal.terms.s2.title': '2. Descripción del servicio',
+  'legal.terms.s2.p1':
+    'Shikin es una aplicación de finanzas personales que te permite:',
+  'legal.terms.s2.i1': 'Registrar y categorizar gastos e ingresos.',
+  'legal.terms.s2.i2': 'Crear y gestionar presupuestos.',
+  'legal.terms.s2.i3': 'Ver reportes y análisis de tus finanzas.',
+  'legal.terms.s2.i4': 'Importar transacciones desde tu banco (CSV, OFX).',
+  'legal.terms.s2.i5':
+    'Acceder a una API pública para integrar con otras herramientas.',
+  'legal.terms.s3.title': '3. Tu cuenta',
+  'legal.terms.s3.i1':
+    'Responsabilidad: eres responsable de mantener la confidencialidad de tu contraseña y de todas las actividades que ocurran en tu cuenta.',
+  'legal.terms.s3.i2':
+    'Información veraz: debes proporcionar información veraz y exacta al registrarte.',
+  'legal.terms.s3.i3':
+    'Edad mínima: debes tener al menos 18 años para usar Shikin.',
+  'legal.terms.s4.title': '4. Uso aceptable',
+  'legal.terms.s4.p1': 'Te comprometes a NO:',
+  'legal.terms.s4.i1': 'Usar el servicio para actividades ilegales o no autorizadas.',
+  'legal.terms.s4.i2':
+    'Intentar acceder a cuentas de otros usuarios sin autorización.',
+  'legal.terms.s4.i3':
+    'Interferir con el funcionamiento del servicio o sus servidores.',
+  'legal.terms.s4.i4':
+    'Realizar ingeniería inversa, descompilar o extraer el código fuente.',
+  'legal.terms.s4.i5':
+    'Usar bots o scrapers para extraer datos masivamente.',
+  'legal.terms.s5.title': '5. Datos y privacidad',
+  'legal.terms.s5.p1':
+    'Tus datos financieros son tuyos. No los vendemos ni compartimos con terceros. Para más detalles, consulta nuestra',
+  'legal.terms.s5.link': 'Política de Privacidad',
+  'legal.terms.s5.p2': '.',
+  'legal.terms.s6.title': '6. API pública',
+  'legal.terms.s6.p1':
+    'Shikin ofrece una API pública para que puedas integrar tus datos con otras herramientas. Al usar la API:',
+  'legal.terms.s6.i1': 'Eres responsable de mantener seguras tus API keys.',
+  'legal.terms.s6.i2':
+    'No debes compartir tus API keys con terceros no autorizados.',
+  'legal.terms.s6.i3':
+    'Nos reservamos el derecho de revocar API keys que abusen del servicio.',
+  'legal.terms.s7.title': '7. Suspensión y terminación',
+  'legal.terms.s7.p1':
+    'Nos reservamos el derecho de suspender o terminar tu cuenta si:',
+  'legal.terms.s7.i1': 'Violas estos términos y condiciones.',
+  'legal.terms.s7.i2': 'Usas el servicio para actividades ilegales.',
+  'legal.terms.s7.i3': 'Abusas del servicio (rate limiting, API, etc.).',
+  'legal.terms.s7.p2':
+    'También puedes eliminar tu cuenta en cualquier momento desde la configuración.',
+  'legal.terms.s8.title': '8. Limitación de responsabilidad',
+  'legal.terms.s8.p1': 'Shikin se proporciona "tal cual". No somos responsables de:',
+  'legal.terms.s8.i1': 'Pérdida de datos por fallas técnicas o errores de tu parte.',
+  'legal.terms.s8.i2':
+    'Decisiones financieras que tomarás basándote en los datos de la app.',
+  'legal.terms.s8.i3':
+    'Interrupciones del servicio por mantenimiento o fallas de terceros.',
+  'legal.terms.s9.title': '9. Cambios a los términos',
+  'legal.terms.s9.p1':
+    'Podemos actualizar estos términos ocasionalmente. La fecha de "Última actualización" al inicio de esta página indica cuándo fue revisada por última vez; te recomendamos revisarla periódicamente. El uso continuado del servicio después de los cambios constituye aceptación de los nuevos términos.',
+  'legal.terms.s10.title': '10. Contacto',
+  'legal.terms.s10.p1':
+    'Si tienes preguntas sobre estos términos, contáctanos a través de la página de',
+  // Support
+  'legal.support.title': 'Soporte',
+  'legal.support.subtitle': '¿Necesitas ayuda? Estamos aquí para asistirte.',
+  'legal.support.emailTitle': 'Contacto por email',
+  'legal.support.emailBody':
+    'Para soporte técnico o cualquier otro asunto, escríbenos:',
+  'legal.support.emailAddress': 'soporte@shikin.app',
+  'legal.support.faqTitle': 'Preguntas frecuentes',
+  'legal.support.faq1q': '¿Cómo exporto mis datos?',
+  'legal.support.faq1a':
+    'Ve a Ajustes y exporta en CSV o JSON. La exportación incluye todas tus cuentas y transacciones.',
+  'legal.support.faq2q': '¿Cómo elimino mi cuenta?',
+  'legal.support.faq2a':
+    'Ve a Ajustes y elimina tu cuenta. Esta acción es irreversible y eliminará todos tus datos permanentemente. Exporta tus datos primero si quieres conservarlos.',
+  'legal.support.faq3q': '¿Cómo obtengo una API key?',
+  'legal.support.faq3a':
+    'Ve a Ajustes → API Keys y crea una nueva key. Podrás usarla para acceder a la API pública de Shikin.',
+  'legal.support.faq4q': 'Olvidé mi contraseña, ¿qué hago?',
+  'legal.support.faq4a':
+    'En la pantalla de login, haz clic en "¿Olvidaste tu contraseña?" y te enviaremos un email con las instrucciones para restablecerla.',
+  'legal.support.docsTitle': 'Documentación',
+  'legal.support.docsBody':
+    'Consulta nuestra documentación para aprender más sobre:',
+  'legal.support.docsI1': 'API pública de Shikin',
+  'legal.support.docsI2': 'Importación de datos bancarios',
+  'legal.support.docsI3': 'Integración con otras herramientas',
+  'legal.support.docsI4': 'Seguridad y mejores prácticas',
+  'legal.support.docsSoon':
+    'La documentación completa estará disponible próximamente en docs.shikin.app',
+  'legal.support.linksTitle': 'Enlaces útiles',
+  'legal.support.linkPrivacy': 'Política de Privacidad',
+  'legal.support.linkTerms': 'Términos y Condiciones',
+  // ── T2.3 (ola 2): demo en vivo sin login (Q3 opción A — solo lectura) ──
+  'demo.readOnly': 'La demo es de solo lectura',
+  'demo.banner':
+    'Modo demo — datos de ejemplo; regístrate para guardar tus datos',
+  'demo.createAccount': 'Crear cuenta',
+  'demo.loading': 'Cargando demo…',
   'settings.noConnections': 'Sin conexiones activas',
   'settings.plaidHint': 'Importación automática desde tu banco vía Plaid.',
   'settings.exportHint':
@@ -693,6 +882,8 @@ const en: Record<TranslationKey, string> = {
   'auth.error.emailTaken': 'An account with this email already exists',
   'auth.error.consentRequired': 'You must accept the terms and the privacy policy',
   'auth.error.rateLimited': 'Too many attempts. Please wait a moment and try again',
+  'auth.error.wrongCurrentPassword': 'The current password is incorrect',
+  'auth.error.sessionExpired': 'Your session has expired. Please sign in again',
   'auth.continueWithGoogle': 'Continue with Google',
   'auth.orSeparator': 'or',
   'forgotPassword.title': 'Reset your password',
@@ -818,6 +1009,7 @@ const en: Record<TranslationKey, string> = {
   'import.bankRange': 'Range',
   'import.bankOther': 'Other bank (generic)',
   'import.bankOfxAuto': 'OFX/QFX detected — automatic mapping',
+  'import.bankFileCurrency': 'File currency',
   'import.recentImports': 'Recent imports',
   'settings.title': 'Settings',
   'settings.profile': 'Profile',
@@ -995,6 +1187,188 @@ const en: Record<TranslationKey, string> = {
   'settings.sessionsValue': 'JWT in httpOnly cookies',
   'settings.twoFactorSubtitle': '2FA · WebAuthn',
   'settings.twoFactorDev': '2FA & passkeys in development',
+  // T2.2 (ola 2): editable profile + password change in Settings.
+  'settings.profile.nameSaved': 'Name updated',
+  'settings.profile.emailLocked':
+    'Your account email cannot be changed from the app',
+  'settings.security.changePassword.title': 'Change password',
+  'settings.security.changePassword.current': 'Current password',
+  'settings.security.changePassword.new': 'New password',
+  'settings.security.changePassword.confirm': 'Confirm password',
+  'settings.security.changePassword.submit': 'Change password',
+  'settings.security.changePassword.success': 'Password changed',
+  'settings.security.changePassword.mismatch': 'Passwords do not match',
+  'settings.security.changePassword.rateLimitedRetry':
+    'Too many attempts. Retry in {n} seconds',
+  // ── T2.4 (ola 2): legal content `/privacy`, `/terms`, `/support` ──
+  'legal.backToLogin': 'Back to login',
+  'legal.lastUpdated': 'Last updated: December 23, 2026',
+  'legal.language': 'Language',
+  'legal.langEs': 'Español',
+  'legal.langEn': 'English',
+  'legal.contact.linkLabel': 'support',
+  'legal.contact.p2': 'page.',
+  // Privacy
+  'legal.privacy.title': 'Privacy Policy',
+  'legal.privacy.s1.title': '1. Information we collect',
+  'legal.privacy.s1.p1':
+    'Shikin is a personal finance application. To function, we collect:',
+  'legal.privacy.s1.i1':
+    'Account information: email, name (optional), preferred language, base currency. If you sign in with Google (optional), we also receive its verified name and email.',
+  'legal.privacy.s1.i2':
+    'Financial data: transactions (expenses, income, transfers), accounts, categories, budgets.',
+  'legal.privacy.s1.i3':
+    'Technical data: sanitized logs (no descriptions, amounts, account names, or keys) for debugging and service improvement.',
+  'legal.privacy.s2.title': '2. How we use your data',
+  'legal.privacy.s2.i1': 'Provide and maintain the personal finance service.',
+  'legal.privacy.s2.i2': 'Sync your data across devices.',
+  'legal.privacy.s2.i3': 'Generate reports and analysis of your finances.',
+  'legal.privacy.s2.i4': 'Improve security and detect fraud.',
+  'legal.privacy.s2.p1':
+    'We do not sell or share your data with third parties for advertising or marketing purposes.',
+  'legal.privacy.s3.title': '3. Providers and infrastructure',
+  'legal.privacy.s3.p1':
+    'The service relies on these providers, who process data according to their own policies:',
+  'legal.privacy.s3.i1': 'Vercel: application hosting.',
+  'legal.privacy.s3.i2': 'Turso (libSQL): database.',
+  'legal.privacy.s3.i3':
+    'Resend: transactional email (password reset).',
+  'legal.privacy.s3.i4': 'Google (optional): OAuth sign-in if you enable it.',
+  'legal.privacy.s4.title': '4. Storage and security',
+  'legal.privacy.s4.p1': 'Your data is stored securely:',
+  'legal.privacy.s4.i1':
+    'Database: Turso (libSQL) with encryption in transit and at rest.',
+  'legal.privacy.s4.i2':
+    'Passwords: never stored in plain text — only bcrypt hashes.',
+  'legal.privacy.s4.i3':
+    'API keys: only the SHA-256 hash is stored, never the full key.',
+  'legal.privacy.s4.i4':
+    'Reset tokens: only the hash is stored; the plain token exists once.',
+  'legal.privacy.s4.i5':
+    'Rate limiting on authentication, API, and sensitive operations.',
+  'legal.privacy.s5.title': '5. Your rights',
+  'legal.privacy.s5.p1': 'You have full control over your data:',
+  'legal.privacy.s5.i1':
+    'Access: you can view all your data at any time from the app.',
+  'legal.privacy.s5.i2': 'Export: you can export your data as CSV or JSON.',
+  'legal.privacy.s5.i3':
+    'Deletion: you can permanently delete your account and all your data.',
+  'legal.privacy.s5.i4': 'Correction: you can edit any data at any time.',
+  'legal.privacy.s6.title': '6. Cookies and local storage',
+  'legal.privacy.s6.p1':
+    'We use session cookies (NextAuth) to keep you authenticated. We do not use tracking or third-party advertising cookies.',
+  'legal.privacy.s7.title': '7. Changes to this policy',
+  'legal.privacy.s7.p1':
+    'We may update this policy occasionally. Changes are published on this page with their "Last updated" date; we recommend reviewing it periodically.',
+  'legal.privacy.s8.title': '8. Contact',
+  'legal.privacy.s8.p1':
+    'If you have questions about this privacy policy, contact us through the',
+  // Terms
+  'legal.terms.title': 'Terms and Conditions',
+  'legal.terms.s1.title': '1. Acceptance of the terms',
+  'legal.terms.s1.p1':
+    'By creating an account or using Shikin, you accept these Terms and Conditions and our',
+  'legal.terms.s1.link': 'Privacy Policy',
+  'legal.terms.s1.p2': '. If you do not agree, do not use the service.',
+  'legal.terms.s2.title': '2. Description of the service',
+  'legal.terms.s2.p1':
+    'Shikin is a personal finance application that allows you to:',
+  'legal.terms.s2.i1': 'Record and categorize expenses and income.',
+  'legal.terms.s2.i2': 'Create and manage budgets.',
+  'legal.terms.s2.i3': 'View reports and analysis of your finances.',
+  'legal.terms.s2.i4': 'Import transactions from your bank (CSV, OFX).',
+  'legal.terms.s2.i5':
+    'Access a public API to integrate with other tools.',
+  'legal.terms.s3.title': '3. Your account',
+  'legal.terms.s3.i1':
+    'Responsibility: you are responsible for keeping your password confidential and for all activities that occur in your account.',
+  'legal.terms.s3.i2':
+    'Truthful information: you must provide truthful and accurate information when registering.',
+  'legal.terms.s3.i3':
+    'Minimum age: you must be at least 18 years old to use Shikin.',
+  'legal.terms.s4.title': '4. Acceptable use',
+  'legal.terms.s4.p1': 'You agree NOT to:',
+  'legal.terms.s4.i1': 'Use the service for illegal or unauthorized activities.',
+  'legal.terms.s4.i2':
+    'Attempt to access other users\' accounts without authorization.',
+  'legal.terms.s4.i3':
+    'Interfere with the operation of the service or its servers.',
+  'legal.terms.s4.i4':
+    'Reverse engineer, decompile, or extract the source code.',
+  'legal.terms.s4.i5':
+    'Use bots or scrapers to extract data at scale.',
+  'legal.terms.s5.title': '5. Data and privacy',
+  'legal.terms.s5.p1':
+    'Your financial data is yours. We do not sell or share it with third parties. For more details, see our',
+  'legal.terms.s5.link': 'Privacy Policy',
+  'legal.terms.s5.p2': '.',
+  'legal.terms.s6.title': '6. Public API',
+  'legal.terms.s6.p1':
+    'Shikin offers a public API so you can integrate your data with other tools. When using the API:',
+  'legal.terms.s6.i1': 'You are responsible for keeping your API keys secure.',
+  'legal.terms.s6.i2':
+    'You must not share your API keys with unauthorized third parties.',
+  'legal.terms.s6.i3':
+    'We reserve the right to revoke API keys that abuse the service.',
+  'legal.terms.s7.title': '7. Suspension and termination',
+  'legal.terms.s7.p1':
+    'We reserve the right to suspend or terminate your account if:',
+  'legal.terms.s7.i1': 'You violate these terms and conditions.',
+  'legal.terms.s7.i2': 'You use the service for illegal activities.',
+  'legal.terms.s7.i3': 'You abuse the service (rate limiting, API, etc.).',
+  'legal.terms.s7.p2':
+    'You can also delete your account at any time from settings.',
+  'legal.terms.s8.title': '8. Limitation of liability',
+  'legal.terms.s8.p1': 'Shikin is provided "as is". We are not responsible for:',
+  'legal.terms.s8.i1': 'Data loss due to technical failures or errors on your part.',
+  'legal.terms.s8.i2':
+    'Financial decisions you make based on the data in the app.',
+  'legal.terms.s8.i3':
+    'Service interruptions due to maintenance or third-party failures.',
+  'legal.terms.s9.title': '9. Changes to the terms',
+  'legal.terms.s9.p1':
+    'We may update these terms occasionally. The "Last updated" date at the top of this page indicates when it was last reviewed; we recommend reviewing it periodically. Continued use of the service after changes constitutes acceptance of the new terms.',
+  'legal.terms.s10.title': '10. Contact',
+  'legal.terms.s10.p1':
+    'If you have questions about these terms, contact us through the',
+  // Support
+  'legal.support.title': 'Support',
+  'legal.support.subtitle': 'Need help? We are here to assist you.',
+  'legal.support.emailTitle': 'Email contact',
+  'legal.support.emailBody':
+    'For technical support or any other matter, write to us:',
+  'legal.support.emailAddress': 'soporte@shikin.app',
+  'legal.support.faqTitle': 'Frequently asked questions',
+  'legal.support.faq1q': 'How do I export my data?',
+  'legal.support.faq1a':
+    'Go to Settings and export as CSV or JSON. The export includes all your accounts and transactions.',
+  'legal.support.faq2q': 'How do I delete my account?',
+  'legal.support.faq2a':
+    'Go to Settings and delete your account. This action is irreversible and will permanently delete all your data. Export your data first if you want to keep it.',
+  'legal.support.faq3q': 'How do I get an API key?',
+  'legal.support.faq3a':
+    'Go to Settings → API Keys and create a new key. You can use it to access the Shikin public API.',
+  'legal.support.faq4q': 'I forgot my password, what do I do?',
+  'legal.support.faq4a':
+    'On the login screen, click "Forgot your password?" and we will send you an email with instructions to reset it.',
+  'legal.support.docsTitle': 'Documentation',
+  'legal.support.docsBody':
+    'Check our documentation to learn more about:',
+  'legal.support.docsI1': 'Shikin public API',
+  'legal.support.docsI2': 'Bank data import',
+  'legal.support.docsI3': 'Integration with other tools',
+  'legal.support.docsI4': 'Security and best practices',
+  'legal.support.docsSoon':
+    'Full documentation will be available soon at docs.shikin.app',
+  'legal.support.linksTitle': 'Useful links',
+  'legal.support.linkPrivacy': 'Privacy Policy',
+  'legal.support.linkTerms': 'Terms and Conditions',
+  // ── T2.3 (ola 2): live demo without login (Q3 option A — read-only) ──
+  'demo.readOnly': 'This demo is read-only',
+  'demo.banner':
+    'Demo mode — sample data; sign up to keep your data',
+  'demo.createAccount': 'Create account',
+  'demo.loading': 'Loading demo…',
   'settings.noConnections': 'No active connections',
   'settings.plaidHint': 'Automatic bank import via Plaid.',
   'settings.exportHint': 'Download all your accounts and transactions (no filters).',

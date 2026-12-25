@@ -223,6 +223,17 @@ Qué **NO** cubre ese lock (y por qué sigue siendo correcto):
    sobre `name`/`nameEs` y **autocreación** user-scoped si no existe. La
    autocreación deja `color = null` (el color **no** es parte del contrato
    v1) → la vista resuelve el token de fallback `cat-12`.
+   **Categoría vacía/ausente (T1.1, ola 1 — Q1-A):** un payload sin
+   `category` (o con texto blank) resuelve/crea una **categoría fallback por
+   usuario** (`name: 'Uncategorized'`, `nameEs: 'Sin categoría'`,
+   `isSystem: false`, idempotente por usuario) y el lado virtual del asiento
+   es `x_<idReal>` de esa categoría — **nunca** `x_undefined` (bug histórico
+   corregido; las filas históricas NO se remedian: `scripts/audit-x-undefined.ts`
+   solo las cuenta). El 201/200 y el shape del payload **no cambian**
+   (`category` sigue siendo `string | null`; ahora proyecta el nombre de la
+   fallback en vez de `null`); no hay códigos de error nuevos (el lock de 9
+   intacto). En un PATCH, `category: ''`/ausente-tras-trim aplica la misma
+   fallback y reescribe el lado virtual a `x_<idReal>`.
 3. **Resolución de cuenta**: prioridad `account_id` > `accountId` >
    `account` (nombre) > cuenta por defecto. Una cuenta **explícita** que no
    existe → `422 account_not_found` (**sin** fallback silencioso).

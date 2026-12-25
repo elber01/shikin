@@ -61,6 +61,23 @@ Ver `.env.example`. En Vercel configura como mínimo:
 - `DATABASE_URL` — `libsql://...?authToken=...` (Production **y** Preview)
 - `NEXTAUTH_SECRET` — `openssl rand -base64 32` (**obligatoria**: fail-fast sin ella)
 
+### Observabilidad (Sentry — T2.1, ola 2)
+
+Opcionales: **sin DSN, Sentry es un no-op total** (cero red; CI/dev sin
+cambios). Con DSN, los errores saneados (tipo/digest/stack — nunca emails,
+descripciones, nombres de cuenta ni keys) se envían a Sentry.
+
+- `SENTRY_DSN` — servidor (`src/instrumentation.ts`).
+- `NEXT_PUBLIC_SENTRY_DSN` — cliente (`src/instrumentation-client.ts`; se
+  inlinea en build).
+
+**Pendiente del dueño:** crear el proyecto en Sentry (sentry.io) y pegar los
+DSN en Vercel → Settings → Environment Variables. La subida de source maps
+(`withSentryConfig` + `SENTRY_AUTH_TOKEN`/org/proyecto) queda diferida hasta
+que exista el proyecto — hoy los stacks de cliente llegan minimizados.
+PostHog (analytics) está **diferido** por decisión del dueño (Q4): exige
+decisión de producto y de privacidad reflejada en `/privacy`.
+
 ## Estructura
 
 ```

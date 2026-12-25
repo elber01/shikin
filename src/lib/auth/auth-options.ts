@@ -232,7 +232,22 @@ export const authOptions: NextAuthOptions = {
     },
     async session({ session, token }) {
       if (session.user) {
-        session.user.id = token.id as string;
+        const userId = token.id as string;
+        session.user.id = userId;
+        // T2.2 (ola 2): el token JWT conserva el `name` del inicio de sesión;
+        // sin esta lectura, un cambio de nombre vía `PATCH /api/me` no se
+        // reflejaría hasta re-login (el token no se refresca solo). La lectura
+        // va en try/catch: si la BD no responde, la sesión SIGUE funcionando
+        // con el nombre del token (mejor nombre stálido que sesión rota).
+        try {
+          const fresh = await db.user.findUnique({
+            where: { id: userId },
+            select: { name: true },
+          });
+          if (fresh) session.user.name = fresh.name;
+        } catch {
+          // Sesión preservada con el nombre del token (ver comentario).
+        }
       }
       return session;
     },

@@ -112,12 +112,23 @@ describe('dto-normalize — transacciones', () => {
     occurredOn: '2026-11-05T12:00:00.000Z',
     tags: 'manual',
     importSource: 'manual',
+    // T1.3: la ruta interna devuelve la columna `fitid` (null en filas no-OFX).
+    fitid: null,
     createdAt: '2026-11-05T12:00:00.000Z',
     updatedAt: '2026-11-05T12:00:00.000Z',
   };
 
   it('normaliza una transacción válida', () => {
     expect(normalizeTransaction(TRANSACTION)).toEqual(TRANSACTION);
+  });
+
+  it('T1.3: preserva el `fitid` cuando viene (OFX) y lo normaliza a null si no', () => {
+    expect(normalizeTransaction({ ...TRANSACTION, fitid: 'FITID-1' })?.fitid).toBe('FITID-1');
+    // Fila legacy sin la clave (pre-T1.3) ⇒ null, nunca undefined.
+    const { fitid: _ignored, ...legacy } = TRANSACTION;
+    expect(normalizeTransaction(legacy)?.fitid).toBeNull();
+    // fitid mal tipado ⇒ null (optString), la fila NO se descarta.
+    expect(normalizeTransaction({ ...TRANSACTION, fitid: 42 })?.fitid).toBeNull();
   });
 
   it('una `currency` INVÁLIDA cae a USD (nunca undefined)', () => {

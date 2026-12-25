@@ -93,6 +93,8 @@ const TRANSACTION_KEYS = [
   'createdAt',
   'currency',
   'description',
+  // T1.3 (ola 1): FITID del OFX — dedup por usuario (SDD.md §4.2).
+  'fitid',
   'fromAccountId',
   'id',
   'importSource',

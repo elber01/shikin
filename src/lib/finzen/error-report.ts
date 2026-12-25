@@ -19,6 +19,25 @@ function stackWithoutMessage(stack: string | undefined): string | undefined {
 }
 
 /**
+ * Puente opcional hacia la telemetría externa (T2.1, ola 2 — Sentry).
+ *
+ * `error-report.ts` es el seam de console-only del repo (deuda #27): NO
+ * importa el SDK de Sentry (mantenerlo ligero y testeable). El módulo de
+ * observabilidad REGISTRA aquí su bridge al inicializar (con DSN); sin
+ * bridge, `reportError` conserva el comportamiento histórico exacto (solo
+ * console). El bridge recibe SIEMPRE el reporte saneado (`scope`/`name`/
+ * `digest`/`stack`) — jamás el error crudo.
+ */
+export type ErrorBridge = (report: ErrorReport) => void;
+
+let bridge: ErrorBridge | null = null;
+
+/** Registra (o quita con `null`) el bridge de telemetría externa. */
+export function registerErrorBridge(fn: ErrorBridge | null): void {
+  bridge = fn;
+}
+
+/**
  * Registra un error sin datos financieros ni identificadores personales.
  *
  * Solo se conserva el tipo, el digest y el stack sin su primera línea (que
@@ -44,5 +63,8 @@ export function reportError(
   if (stack) report.stack = stack;
 
   console.error('[shikin:error]', report);
+  // T2.1: bridge de telemetría externa (Sentry) — solo si se registró (con
+  // DSN). Recibe el reporte saneado, nunca el error crudo.
+  if (bridge) bridge(report);
   return report;
 }

@@ -5,6 +5,7 @@ import {
   getDefaultExpenseAccount,
   resolveAccountFromPayload,
   resolveCategoryByName,
+  resolveFallbackCategoryForUser,
 } from '@/lib/finzen/v1-helpers';
 import type { TransactionUndoSnapshot } from '@/lib/finzen/undo';
 import { validateDoubleEntry } from '@/lib/services/double-entry';
@@ -262,6 +263,15 @@ export interface InternalTransactionCreatePayload {
   occurredOn: string;
   tags?: string[] | string;
   importSource?: string;
+  /**
+   * FITID del OFX (T1.3, ola 1): si viene presente, el alta deduplica por
+   * `(userId, fitid)` y rechaza el duplicado con `duplicate_transaction`
+   * (código INTERNAL — la API pública v1 no lo expone; su contrato
+   * congelado y el lock de 9 códigos no cambian). `null`/ausente = sin FITID
+   * (el unique de SQLite permite NULOS múltiples: las filas sin FITID no
+   * chocan entre sí). Spec: `SDD.md` §4.2.
+   */
+  fitid?: string | null;
 }
 
 /** Payload histórico de `PATCH /api/transactions/[id]`. */
@@ -281,7 +291,9 @@ export interface InternalTransactionUpdatePayload {
 export type InternalTransactionErrorCode =
   | 'invalid_amount'
   | 'invalid_payload'
-  | 'not_found';
+  | 'not_found'
+  /** T1.3: FITID ya existente para este usuario (dedup OFX). */
+  | 'duplicate_transaction';
 
 export type InternalTransactionFailure = {
   ok: false;
@@ -371,6 +383,27 @@ export async function createInternalTransactionForUser(
   });
   if (!references.ok) return internalReferenceFailure(references.reference);
 
+  // T1.3 (dedup OFX por FITID): normalizamos el FITID (cadena vacía ⇒ null)
+  // y, si viene presente, comprobamos ANTES de escribir que no exista ya una
+  // fila con el mismo `(userId, fitid)` — 0 escrituras en el camino de error.
+  // El unique `@@unique([userId, fitid])` es la última línea de defensa
+  // (carrera), pero el check previo da el código snake_case estable.
+  const rawFitid = payload.fitid;
+  const fitid = typeof rawFitid === 'string' && rawFitid.trim().length > 0 ? rawFitid.trim() : null;
+  if (fitid !== null) {
+    const existingFitid = await db.transaction.findFirst({
+      where: { userId, fitid },
+      select: { id: true },
+    });
+    if (existingFitid) {
+      return {
+        ok: false,
+        code: 'duplicate_transaction',
+        message: 'A transaction with this OFX FITID already exists',
+      };
+    }
+  }
+
   const transaction = await db.transaction.create({
     data: {
       userId,
@@ -388,6 +421,7 @@ export async function createInternalTransactionForUser(
       ),
       tags: Array.isArray(payload.tags) ? payload.tags.join(',') : payload.tags || '',
       importSource: payload.importSource || 'manual',
+      fitid,
     },
   });
 
@@ -777,9 +811,23 @@ export async function recordTransactionForUser(
     }
   }
 
+  // T1.1 (ola 1, decisión Q1-A del dueño): categoría vacía/ausente ⇒
+  // categoría FALLBACK por usuario ("Sin categoría"/"Uncategorized") —
+  // nunca `x_undefined` en el lado virtual. Se resuelve AQUÍ (después de la
+  // validación de cuenta: los caminos de error no crean la fallback) y
+  // ANTES de construir los lados. El 201 y el shape del payload son
+  // idénticos; no hay código de error nuevo (el lock de 9 códigos no cambia).
+  // Con `options.client` (Telegram) la fallback nace DENTRO de la tx.
+  if (cat.id === null) {
+    const fallback = await resolveFallbackCategoryForUser(userId, direction, client);
+    cat = { id: fallback.id, created: fallback.created, name: fallback.name };
+  }
+
   // 7. Doble entrada por construcción (idéntica en ambas rutas: la convención
   //    real ↔ `x_<categoryId>` es innegociable y `direction` fija los lados)
-  const virtualAccountId = cat.id ? `x_${cat.id}` : 'x_undefined';
+  // `cat.id` está garantizado no-null (paso 5 + fallback T1.1): el lado
+  // virtual siempre es `x_<idReal>`.
+  const virtualAccountId = `x_${cat.id}`;
   const fromAccountId = direction === 'expense' ? acc.id : virtualAccountId;
   const toAccountId = direction === 'expense' ? virtualAccountId : acc.id;
 
@@ -915,11 +963,20 @@ async function updateApiTransactionForUser(
 
   if (payload.category !== undefined) {
     const categoryText = typeof payload.category === 'string' ? payload.category : undefined;
-    const cat = await resolveCategoryByName(userId, categoryText, direction);
+    let cat = await resolveCategoryByName(userId, categoryText, direction);
+    // T1.1 (ola 1, Q1-A): `category: ''`/ausente-tras-trim (o no-string) ⇒
+    // categoría FALLBACK por usuario — el lado virtual se reescribe a
+    // `x_<idReal>` de la fallback, NUNCA a `x_undefined`. Idempotente: la
+    // segunda llamada reutiliza la misma categoría.
+    if (cat.id === null) {
+      const fallback = await resolveFallbackCategoryForUser(userId, direction);
+      cat = { id: fallback.id, created: fallback.created, name: fallback.name };
+    }
     data.categoryId = cat.id;
-    // Doble entrada: el lado virtual se reescribe con la nueva categoría.
-    if (direction === 'expense') data.toAccountId = cat.id ? `x_${cat.id}` : 'x_undefined';
-    else data.fromAccountId = cat.id ? `x_${cat.id}` : 'x_undefined';
+    // Doble entrada: el lado virtual se reescribe con la nueva categoría
+    // (`cat.id` garantizado no-null tras el fallback T1.1).
+    if (direction === 'expense') data.toAccountId = `x_${cat.id}`;
+    else data.fromAccountId = `x_${cat.id}`;
   }
 
   if (

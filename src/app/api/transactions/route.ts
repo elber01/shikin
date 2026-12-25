@@ -8,10 +8,12 @@ import {
 } from '@/lib/services/transactions-service';
 
 function transactionErrorResponse(result: InternalTransactionFailure): NextResponse {
-  return NextResponse.json(
-    { error: result.message, code: result.code },
-    { status: result.code === 'not_found' ? 404 : 400 }
-  );
+  // T1.3: `duplicate_transaction` (FITID OFX ya existente) ⇒ 409 Conflict.
+  // La API interna NO es v1: este mapeo no toca el contrato público ni su
+  // lock de 9 códigos.
+  const status =
+    result.code === 'not_found' ? 404 : result.code === 'duplicate_transaction' ? 409 : 400;
+  return NextResponse.json({ error: result.message, code: result.code }, { status });
 }
 
 export async function GET(req: Request) {

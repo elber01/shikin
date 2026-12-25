@@ -63,6 +63,13 @@ export function LandingPage() {
                   <ArrowRight className="ml-2 h-5 w-5" />
                 </Link>
               </Button>
+              {/* T2.3 (ola 2, Q3 aprobada): demo en vivo sin login. La
+                  landing es el prototipo es-only aprobado (i18n completa =
+                  paso de `docs/specs/public-site.md`); el texto sigue ese
+                  patrón hasta que la spec pública migre la página. */}
+              <Button variant="outline" size="lg" className="h-12 px-8 text-base" asChild>
+                <Link href="/demo">Ver demo</Link>
+              </Button>
               <ScrollToFeaturesButton />
             </div>
             

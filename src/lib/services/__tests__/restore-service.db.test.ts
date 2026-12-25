@@ -17,6 +17,10 @@ import { restoreForUser } from '@/lib/services/restore-service';
 
 const USER_A = 'user-restore-a';
 const OTHER_USER = 'user-restore-b';
+/** T1.6: usuario con baseCurrency EUR (el fallback NO puede ser 'DOP'). */
+const USER_EUR = 'user-restore-eur';
+/** T1.6: usuario con baseCurrency inválida ⇒ el guard canónico cae a 'USD'. */
+const USER_BAD_CUR = 'user-restore-badcur';
 const OWN_ACCOUNT = 'acc-restore-hardening-a';
 const FOREIGN_ACCOUNT = 'acc-restore-hardening-b';
 const CATEGORY_OWN = 'cat-restore-hardening-a';
@@ -30,6 +34,8 @@ describe('restore-service — importación masiva idempotente', () => {
       data: [
         { id: USER_A, email: 'restore-a@example.invalid', name: 'Restore A', passwordHash: 'not-a-real-hash' },
         { id: OTHER_USER, email: 'restore-b@example.invalid', name: 'Restore B', passwordHash: 'not-a-real-hash' },
+        { id: USER_EUR, email: 'restore-eur@example.invalid', name: 'Restore EUR', passwordHash: 'not-a-real-hash', baseCurrency: 'EUR' },
+        { id: USER_BAD_CUR, email: 'restore-badcur@example.invalid', name: 'Restore BadCur', passwordHash: 'not-a-real-hash', baseCurrency: 'XXX' },
       ],
     });
 
@@ -49,6 +55,9 @@ describe('restore-service — importación masiva idempotente', () => {
           currency: 'USD',
           currentBalance: 700,
         },
+        // T1.6: cuentas propias de los usuarios de prueba de moneda.
+        { id: 'acc-restore-t16-eur', userId: USER_EUR, name: 'Cuenta EUR', currency: 'EUR', currentBalance: 0 },
+        { id: 'acc-restore-t16-badcur', userId: USER_BAD_CUR, name: 'Cuenta BadCur', currency: 'USD', currentBalance: 0 },
       ],
     });
 
@@ -85,9 +94,96 @@ describe('restore-service — importación masiva idempotente', () => {
   });
 
   afterAll(async () => {
-    await db.user.deleteMany({ where: { id: { in: [USER_A, OTHER_USER] } } });
+    await db.user.deleteMany({
+      where: { id: { in: [USER_A, OTHER_USER, USER_EUR, USER_BAD_CUR] } },
+    });
     await db.$disconnect();
     Reflect.deleteProperty(globalThis, 'prisma');
+  });
+
+  // ── T1.6 (ola 1): moneda por defecto = baseCurrency del usuario ──
+  // Control negativo: si alguien revierte a `t.currency || 'DOP'`, estos
+  // tests fallan (recibirían 'DOP' en vez de la baseCurrency del usuario).
+
+  it('T1.6: transacción sin `currency` se restaura con la baseCurrency del usuario (EUR)', async () => {
+    const result = await restoreForUser(USER_EUR, {
+      transactions: [
+        {
+          id: 'tx-restore-t16-eur',
+          type: 'expense',
+          amount: 10,
+          // sin `currency` → fallback = baseCurrency del usuario
+          fromAccountId: 'acc-restore-t16-eur',
+          toAccountId: 'x_cat-restore-t16',
+          occurredOn: '2026-12-20T12:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result.restoredTransactions).toBe(1);
+    const tx = await db.transaction.findUnique({ where: { id: 'tx-restore-t16-eur' } });
+    expect(tx!.currency).toBe('EUR');
+    expect(tx!.currency).not.toBe('DOP');
+  });
+
+  it('T1.6: transacción sin `currency` de un usuario default cae a USD, nunca a DOP', async () => {
+    // USER_A se creó SIN baseCurrency explícita ⇒ default del schema ('USD').
+    const result = await restoreForUser(USER_A, {
+      transactions: [
+        {
+          id: 'tx-restore-t16-usd',
+          type: 'expense',
+          amount: 11,
+          fromAccountId: OWN_ACCOUNT,
+          toAccountId: `x_${CATEGORY_OWN}`,
+          occurredOn: '2026-12-20T12:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result.restoredTransactions).toBe(1);
+    const tx = await db.transaction.findUnique({ where: { id: 'tx-restore-t16-usd' } });
+    expect(tx!.currency).toBe('USD');
+    expect(tx!.currency).not.toBe('DOP');
+  });
+
+  it('T1.6: una baseCurrency inválida en BD cae a USD por el guard canónico', async () => {
+    const result = await restoreForUser(USER_BAD_CUR, {
+      transactions: [
+        {
+          id: 'tx-restore-t16-badcur',
+          type: 'expense',
+          amount: 12,
+          fromAccountId: 'acc-restore-t16-badcur',
+          toAccountId: 'x_cat-restore-t16',
+          occurredOn: '2026-12-20T12:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result.restoredTransactions).toBe(1);
+    const tx = await db.transaction.findUnique({ where: { id: 'tx-restore-t16-badcur' } });
+    expect(tx!.currency).toBe('USD');
+  });
+
+  it('T1.6: una transacción CON `currency` explícita la conserva (el fallback no pisa)', async () => {
+    const result = await restoreForUser(USER_EUR, {
+      transactions: [
+        {
+          id: 'tx-restore-t16-explicit',
+          type: 'expense',
+          amount: 13,
+          currency: 'DOP',
+          fromAccountId: 'acc-restore-t16-eur',
+          toAccountId: 'x_cat-restore-t16',
+          occurredOn: '2026-12-20T12:00:00.000Z',
+        },
+      ],
+    });
+
+    expect(result.restoredTransactions).toBe(1);
+    const tx = await db.transaction.findUnique({ where: { id: 'tx-restore-t16-explicit' } });
+    expect(tx!.currency).toBe('DOP');
   });
 
   it('restaura cuentas y transacciones con el shape previo', async () => {

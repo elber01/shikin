@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { useFinZenStore } from '@/store/finzen-store';
 import type { ViewKey } from '@/lib/finzen/views';
 import type { TransactionFilters } from '@/lib/finzen/transaction-filters';
@@ -36,6 +36,7 @@ export interface NavigateOptions {
  */
 export function useViewNavigation() {
   const router = useRouter();
+  const pathname = usePathname();
   const setActiveView = useFinZenStore((s) => s.setActiveView);
 
   return useCallback(
@@ -44,13 +45,15 @@ export function useViewNavigation() {
       // optimista y la URL puede ir por detrás.
       const isSameView = useFinZenStore.getState().activeView === view;
       setActiveView(view);
-      const url = buildViewHref(view, opts?.filters);
+      // T2.3: la base es la RUTA ACTUAL del shell ('/' la app real, '/demo'
+      // la demo en vivo) — navegar entre vistas nunca abandona el shell.
+      const url = buildViewHref(view, opts?.filters, pathname);
       if (opts?.replace || isSameView) {
         router.replace(url, { scroll: false });
       } else {
         router.push(url, { scroll: false });
       }
     },
-    [router, setActiveView]
+    [router, pathname, setActiveView]
   );
 }

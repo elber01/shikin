@@ -228,6 +228,8 @@ export function normalizeTransaction(raw: unknown): TransactionDto | null {
     occurredOn,
     tags,
     importSource: optString(raw.importSource),
+    // T1.3: FITID del OFX (nullable; ausente en filas no-OFX o legacies).
+    fitid: optString(raw.fitid),
     createdAt,
     updatedAt,
   };

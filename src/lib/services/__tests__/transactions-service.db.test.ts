@@ -368,4 +368,129 @@ describe('transactions-service — v1 y legacy contra la BD temporal', () => {
     expect(incomes.incomes).toEqual(all.incomes);
     expect(legacy.transactions).toEqual(all.transactions);
   });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // T1.1 (ola 1, Q1-A): categoría fallback por usuario — NUNCA `x_undefined`.
+  //
+  // Control negativo: si se revierte el fix (ternario `cat.id ? x_${cat.id} :
+  // 'x_undefined'`), estos tests fallan — el lado virtual volvería a contener
+  // la cadena `x_undefined` y `categoryId` volvería a ser null.
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('T1.1: un GASTO v1 SIN categoría usa la fallback real (ningún campo con x_undefined)', async () => {
+    const result = await recordExpenseForUser(USER_A, {
+      amount: 55,
+      currency: 'DOP',
+      date: '2026-12-21',
+      // sin `category` (payload vacío en ese campo)
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un alta válida');
+
+    const row = await db.transaction.findUnique({ where: { id: result.id } });
+    expect(row).not.toBeNull();
+    // Afirmación explícita del plan: NINGÚN campo contiene `x_undefined`.
+    expect(JSON.stringify(row)).not.toContain('x_undefined');
+    // Doble entrada por construcción: lado virtual = x_<categoryId REAL>.
+    expect(row!.categoryId).not.toBeNull();
+    expect(row!.toAccountId).toBe(`x_${row!.categoryId}`);
+    expect(row!.fromAccountId).toBe(ACC_A);
+
+    // La categoría fallback es real, propia del usuario y con ambos nombres.
+    const cat = await db.category.findUnique({ where: { id: row!.categoryId! } });
+    expect(cat).not.toBeNull();
+    expect(cat!.userId).toBe(USER_A);
+    expect(cat!.name).toBe('Uncategorized');
+    expect(cat!.nameEs).toBe('Sin categoría');
+    expect(cat!.isSystem).toBe(false);
+
+    // El 201 conserva el shape (category: string|null) y proyecta el nombre.
+    expect(result.transaction.category).toBe('Sin categoría');
+  });
+
+  it('T1.1: un INGRESO v1 SIN categoría también usa la fallback (lado virtual real)', async () => {
+    const result = await recordIncomeForUser(USER_A, {
+      amount: 700,
+      currency: 'DOP',
+      date: '2026-12-21',
+      category: '  ', // blank tras trim ⇒ misma rama que ausente
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un alta válida');
+
+    const row = await db.transaction.findUnique({ where: { id: result.id } });
+    expect(JSON.stringify(row)).not.toContain('x_undefined');
+    expect(row!.categoryId).not.toBeNull();
+    // Ingreso: virtual → real.
+    expect(row!.fromAccountId).toBe(`x_${row!.categoryId}`);
+    expect(row!.toAccountId).toBe(ACC_A);
+  });
+
+  it('T1.1: la fallback es IDEMPOTENTE — dos altas sin categoría reutilizan la misma', async () => {
+    const first = await recordExpenseForUser(USER_A, {
+      amount: 10,
+      currency: 'DOP',
+      date: '2026-12-22',
+    });
+    const second = await recordExpenseForUser(USER_A, {
+      amount: 20,
+      currency: 'DOP',
+      date: '2026-12-22',
+    });
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    if (!first.ok || !second.ok) throw new Error('se esperaban altas válidas');
+
+    const rowFirst = await db.transaction.findUnique({ where: { id: first.id } });
+    const rowSecond = await db.transaction.findUnique({ where: { id: second.id } });
+    // MISMA categoría fallback (no se crean duplicadas).
+    expect(rowSecond!.categoryId).toBe(rowFirst!.categoryId);
+
+    const fallbackCount = await db.category.count({
+      where: { userId: USER_A, OR: [{ name: 'Uncategorized' }, { nameEs: 'Sin categoría' }] },
+    });
+    expect(fallbackCount).toBe(1);
+  });
+
+  it('T1.1: PATCH con category:"" reescribe el lado virtual a la fallback (nunca x_undefined)', async () => {
+    // Parte de una transacción con categoría real.
+    const created = await recordExpenseForUser(USER_A, {
+      amount: 30,
+      currency: 'DOP',
+      category: 'Comida',
+      date: '2026-12-23',
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) throw new Error('se esperaba un alta válida');
+
+    const result = await updateExpenseForUser(USER_A, created.id, { category: '' });
+    expect(result.ok).toBe(true);
+
+    const row = await db.transaction.findUnique({ where: { id: created.id } });
+    expect(JSON.stringify(row)).not.toContain('x_undefined');
+    expect(row!.categoryId).not.toBeNull();
+    expect(row!.toAccountId).toBe(`x_${row!.categoryId}`);
+    // El shape PATCH conserva el nombre proyectado.
+    if (result.ok) expect(result.transaction.category).toBe('Sin categoría');
+  });
+
+  it('T1.1: un amount inválido SIN categoría NO crea la fallback (0 escrituras)', async () => {
+    // La validación de amount ocurre ANTES de resolver la categoría: el
+    // camino de error no deja escrituras parciales (ni fila ni categoría).
+    const beforeTx = await countTx(USER_A);
+    const beforeCats = await db.category.count({ where: { userId: USER_A } });
+
+    const result = await recordExpenseForUser(USER_A, {
+      amount: 0,
+      // sin `category`
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_amount');
+    expect(await countTx(USER_A)).toBe(beforeTx);
+    expect(await db.category.count({ where: { userId: USER_A } })).toBe(beforeCats);
+  });
 });

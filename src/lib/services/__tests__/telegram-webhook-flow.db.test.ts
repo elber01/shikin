@@ -778,7 +778,15 @@ describe('telegram-webhook-service (C7) — BD temporal, Bot API/LLM simulados',
   describe('allowlist', () => {
     it('chat fuera de allowlist ⇒ ignored, sin cubeto, sin BD, sin bot', async () => {
       const store = new InMemoryRateLimitStore();
-      const rowsBefore = await db.telegramUpdate.count({ where: { kind: 'message' } });
+      // Hermeticidad: el conteo se SCOPA a la conexión de este archivo. Los
+      // archivos de test comparten la BD temporal (workers en paralelo) y un
+      // conteo global sería una carrera (otro archivo inserta un mensaje
+      // entremedio ⇒ falso positivo). El chat foráneo no resuelve conexión
+      // alguna (allowlist fail-closed ANTES de escribir), así que el scoped
+      // afirma exactamente la misma garantía sin la carrera.
+      const rowsBefore = await db.telegramUpdate.count({
+        where: { connectionId: CONN, kind: 'message' },
+      });
 
       const result = await run(messageEnvelope('gasto 5 DOP comida', { chatId: CHAT_FOREIGN }), {
         bot,
@@ -788,7 +796,9 @@ describe('telegram-webhook-service (C7) — BD temporal, Bot API/LLM simulados',
       expect(result.kind).toBe('ignored');
       expect(store.size).toBe(0);
       expect(bot.calls).toHaveLength(0);
-      expect(await db.telegramUpdate.count({ where: { kind: 'message' } })).toBe(rowsBefore);
+      expect(
+        await db.telegramUpdate.count({ where: { connectionId: CONN, kind: 'message' } })
+      ).toBe(rowsBefore);
     });
   });
 

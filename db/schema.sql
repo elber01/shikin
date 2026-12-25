@@ -78,6 +78,7 @@ CREATE TABLE "Transaction" (
     "occurredOn" DATETIME NOT NULL,
     "tags" TEXT NOT NULL DEFAULT '',
     "importSource" TEXT,
+    "fitid" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL,
     CONSTRAINT "Transaction_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
@@ -213,6 +214,9 @@ CREATE INDEX "Transaction_fromAccountId_idx" ON "Transaction"("fromAccountId");
 
 -- CreateIndex
 CREATE INDEX "Transaction_categoryId_idx" ON "Transaction"("categoryId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Transaction_userId_fitid_key" ON "Transaction"("userId", "fitid");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ApiKey_keyHash_key" ON "ApiKey"("keyHash");

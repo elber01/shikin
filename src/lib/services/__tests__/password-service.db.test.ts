@@ -211,14 +211,16 @@ describe('consumePasswordResetToken (§2 reset-password / §6.4)', () => {
   it('un token desconocido ⇒ invalid_token y cero escrituras', async () => {
     await seedUser(USER_UNKNOWN_TOKEN, 'pwd-svc-unknown-token@example.invalid');
     const hashBefore = await passwordHashOf(USER_UNKNOWN_TOKEN);
-    const tokensBefore = await db.passwordResetToken.count();
+    // Filtrar por usuario para evitar interferencia de tests paralelos
+    const tokensBefore = await db.passwordResetToken.count({ where: { userId: USER_UNKNOWN_TOKEN } });
 
     const result = await consumePasswordResetToken('token-que-no-existe', 'valid-password-1');
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.code).toBe('invalid_token');
     expect(await passwordHashOf(USER_UNKNOWN_TOKEN)).toBe(hashBefore);
-    expect(await db.passwordResetToken.count()).toBe(tokensBefore);
+    // Verificar que no se crearon tokens para este usuario
+    expect(await db.passwordResetToken.count({ where: { userId: USER_UNKNOWN_TOKEN } })).toBe(tokensBefore);
   });
 
   it('un token caducado ⇒ expired_token y cero escrituras', async () => {

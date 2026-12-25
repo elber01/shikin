@@ -13,8 +13,22 @@ export interface BankPreset {
     credit: string[];
     amount: string[];
     type: string[];
+    /**
+     * T1.2 (ola 1): columna OPCIONAL de moneda del archivo. Si existe y trae
+     * un código válido (`isCurrencyCode`), esa moneda es la fuente primaria
+     * de la importación; si no, cae a la moneda de la cuenta destino
+     * (decisión 8.3 / Q2-A). Nunca se convierte.
+     */
+    currency: string[];
   };
 }
+
+/**
+ * Aliases normalizados (minúsculas, sin acentos — `normalizeHeader`) de la
+ * columna OPCIONAL de moneda (T1.2). Compartidos por todos los presets: el
+ * nombre de la columna no depende del banco.
+ */
+const CURRENCY_ALIASES = ['moneda', 'currency', 'tipo de moneda', 'tipo moneda'];
 
 export const BANK_PRESETS: BankPreset[] = [
   {
@@ -31,6 +45,7 @@ export const BANK_PRESETS: BankPreset[] = [
       credit: ['deposito', 'abono', 'abonos', 'credito'],
       amount: ['monto', 'importe', 'valor', 'amount'],
       type: ['tipo', 'naturaleza'],
+      currency: CURRENCY_ALIASES,
     },
   },
   {
@@ -47,6 +62,7 @@ export const BANK_PRESETS: BankPreset[] = [
       credit: ['credito', 'abono', 'deposito'],
       amount: ['monto', 'importe'],
       type: ['tipo'],
+      currency: CURRENCY_ALIASES,
     },
   },
   {
@@ -63,6 +79,7 @@ export const BANK_PRESETS: BankPreset[] = [
       credit: ['credito', 'abono', 'deposito'],
       amount: ['monto', 'importe', 'amount'],
       type: ['tipo', 'naturaleza'],
+      currency: CURRENCY_ALIASES,
     },
   },
   {
@@ -79,6 +96,7 @@ export const BANK_PRESETS: BankPreset[] = [
       credit: [],
       amount: ['monto', 'cuota', 'importe', 'pago', 'total pagado', 'valor'],
       type: [],
+      currency: CURRENCY_ALIASES,
     },
   },
   {
@@ -95,6 +113,7 @@ export const BANK_PRESETS: BankPreset[] = [
       credit: ['credit', 'credito', 'deposito', 'abono', 'deposit'],
       amount: ['amount', 'monto', 'importe', 'valor'],
       type: ['type', 'tipo'],
+      currency: CURRENCY_ALIASES,
     },
   },
 ];
@@ -126,7 +145,7 @@ export function parseBankAmount(raw: string | undefined | null, preferComma: boo
   return negative ? -Math.abs(n) : n;
 }
 
-const CANONICAL_FIELDS: (keyof BankPreset['aliases'])[] = ['date', 'description', 'debit', 'credit', 'amount', 'type'];
+const CANONICAL_FIELDS: (keyof BankPreset['aliases'])[] = ['date', 'description', 'debit', 'credit', 'amount', 'type', 'currency'];
 
 export function autoMapColumns(headers: string[], preset: BankPreset): Record<string, string> {
   const result: Record<string, string> = {};

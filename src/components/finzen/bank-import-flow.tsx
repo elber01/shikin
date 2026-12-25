@@ -15,6 +15,7 @@ import { parseLocalDate, toLocalDateString, toStorageISOString, matchCategory } 
 import { parseCSVLine } from '@/lib/finzen/csv';
 import { parseOfxStatement } from '@/lib/finzen/ofx';
 import { BANK_PRESETS, autoMapColumns, parseBankAmount, type BankPreset } from '@/lib/finzen/bank-presets';
+import { detectFileCurrency, resolveRowCurrency } from '@/lib/finzen/import-currency';
 import { localizedPair } from '@/lib/finzen/localize';
 import { EmptyState } from '@/components/finzen/ui/empty-state';
 import { CrudDialog } from '@/components/finzen/ui/crud-dialog';
@@ -27,6 +28,13 @@ interface ParsedBankTx {
   type: 'income' | 'expense';
   description: string;
   fitid: string | null;
+  /**
+   * T1.2: valor CRUDO de la columna `currency` del CSV (null si no hay
+   * columna mapeada; siempre null en OFX — el flujo OFX usa `CURDEF` a nivel
+   * de archivo con su aviso existente). La resolución por fila se hace en el
+   * preview y el commit con `resolveRowCurrency(rawCurrency, cuentaDestino)`.
+   */
+  rawCurrency: string | null;
 }
 
 type Step = 'bank' | 'upload' | 'mapping' | 'preview' | 'done';
@@ -66,6 +74,9 @@ export function BankImportFlow() {
     { key: 'credit', label: t['bank.credit'], required: false },
     { key: 'description', label: t['common.description'], required: false },
     { key: 'type', label: t['common.type'], required: false },
+    // T1.2: columna OPCIONAL de moneda del archivo (si trae un código válido,
+    // es la fuente primaria; si no, la moneda de la cuenta destino).
+    { key: 'currency', label: t['common.currency'], required: false },
   ];
 
   function reset() {
@@ -100,6 +111,9 @@ export function BankImportFlow() {
             type: tx.amount < 0 ? 'expense' as const : 'income' as const,
             description: tx.description,
             fitid: tx.fitid,
+            // T1.2: OFX no trae moneda por fila (usa `CURDEF` a nivel de
+            // archivo → `ofxCurrency`, con su aviso de divergencia existente).
+            rawCurrency: null,
           })));
           setIsOfx(true); setOfxCurrency(stmt.currency); setStep('preview');
           return;
@@ -157,7 +171,10 @@ export function BankImportFlow() {
         else if (tv.includes('gasto') || tv.includes('expense') || tv.includes('retiro') || tv.includes('debito') || tv.includes('cargo')) type = 'expense';
       }
       const description = (mapping.description ? (row[mapping.description] || '') : '').trim() || t['bank.defaultDescription'];
-      result.push({ date: toLocalDateString(d), amount, type, description, fitid: null });
+      // T1.2: el valor CRUDO de la columna de moneda viaja con la fila; se
+      // resuelve por fila en el commit (`resolveRowCurrency`).
+      const rawCurrency = mapping.currency ? (row[mapping.currency] ?? null) : null;
+      result.push({ date: toLocalDateString(d), amount, type, description, fitid: null, rawCurrency });
     }
     if (result.length === 0) { toast.error(t['bank.noValidTransactions']); return; }
     setParsed(result); setStep('preview');
@@ -168,11 +185,16 @@ export function BankImportFlow() {
     const income = parsed.filter(p => p.type === 'income').length;
     const existing = new Set<string>();
     const existingFitids = new Set<string>();
+    // T1.3: FITID persistido en la columna `fitid` (filas OFX nuevas). El
+    // set por TAGS (`ofx:<fitid>`) se conserva para el histórico importado
+    // antes de T1.3 (esas filas solo tienen el FITID en tags).
+    const existingColumnFitids = new Set<string>();
     transactions.forEach(tx => {
       const datePart = tx.occurredOn.split('T')[0];
       const realAccountId = tx.type === 'income' ? tx.toAccountId : tx.fromAccountId;
       existing.add(`${datePart}|${tx.amount}|${(tx.description || '').toLowerCase().trim()}|${realAccountId}`);
       extractOfxFitids(tx.tags, realAccountId, existingFitids);
+      if (tx.fitid) existingColumnFitids.add(tx.fitid);
     });
     let duplicates = 0;
     const seen = new Set<string>();
@@ -182,18 +204,25 @@ export function BankImportFlow() {
       const key = `${p.date}|${p.amount}|${p.description.toLowerCase().trim()}|${targetAccountId}`;
       const isDup =
         (fitidKey && (existingFitids.has(fitidKey) || seenFitids.has(fitidKey))) ||
+        (p.fitid !== null && existingColumnFitids.has(p.fitid)) ||
         existing.has(key) ||
         seen.has(key);
       if (isDup) duplicates++;
       else {
         seen.add(key);
         if (fitidKey) seenFitids.add(fitidKey);
+        if (p.fitid !== null) existingColumnFitids.add(p.fitid);
       }
     }
     return { min: sorted[0], max: sorted[sorted.length - 1], income, expense: parsed.length - income, duplicates };
   })() : null;
 
   const targetCurrency = (accounts.find(a => a.id === targetAccountId)?.currency ?? baseCurrency) as CurrencyCode;
+  // T1.2: moneda del ARCHIVO CSV (primera celda válida de la columna mapeada;
+  // null = el archivo no trae moneda reconocible). OFX conserva su `CURDEF`
+  // (`ofxCurrency`) con el aviso existente. La moneda por fila se resuelve en
+  // el commit con `resolveRowCurrency(rawCurrency, targetCurrency)`.
+  const csvFileCurrency = !isOfx ? detectFileCurrency(parsed.map((p) => p.rawCurrency)) : null;
 
   async function handleCommit() {
     if (!targetAccountId) { toast.error(t['common.selectAccount']); return; }
@@ -204,20 +233,30 @@ export function BankImportFlow() {
     const importedRows: ImportBatchUndoSnapshot['transactions'] = [];
     const existingTxKeys = new Set<string>();
     const existingFitids = new Set<string>();
+    // T1.3: FITID de la columna `fitid` (pre-check rápido contra lo ya
+    // cargado en el store; el servidor deduplica por (userId, fitid) y el
+    // 409 `duplicate_transaction` se cuenta como skip — ver el catch).
+    const existingColumnFitids = new Set<string>();
     transactions.forEach(tx => {
       const datePart = tx.occurredOn.split('T')[0];
       const realAccountId = tx.type === 'income' ? tx.toAccountId : tx.fromAccountId;
       existingTxKeys.add(`${datePart}|${tx.amount}|${(tx.description || '').toLowerCase().trim()}|${realAccountId}`);
       extractOfxFitids(tx.tags, realAccountId, existingFitids);
+      if (tx.fitid) existingColumnFitids.add(tx.fitid);
     });
     for (const p of parsed) {
       const d = parseLocalDate(p.date);
       const dateKey = toLocalDateString(d);
       const fitidKey = p.fitid ? `${targetAccountId}|ofx:${p.fitid}` : null;
       const txKey = `${dateKey}|${p.amount}|${p.description.toLowerCase().trim()}|${targetAccountId}`;
-      if ((fitidKey && existingFitids.has(fitidKey)) || existingTxKeys.has(txKey)) { duplicates++; continue; }
+      if (
+        (fitidKey && existingFitids.has(fitidKey)) ||
+        (p.fitid !== null && existingColumnFitids.has(p.fitid)) ||
+        existingTxKeys.has(txKey)
+      ) { duplicates++; continue; }
       existingTxKeys.add(txKey);
       if (fitidKey) existingFitids.add(fitidKey);
+      if (p.fitid !== null) existingColumnFitids.add(p.fitid);
       let categoryId: string | undefined;
       const matched = matchCategory(p.description, categories);
       if (matched) {
@@ -227,7 +266,12 @@ export function BankImportFlow() {
       try {
         const virtualAccountId = categoryId ? `x_${categoryId}` : 'x_uncategorized';
         const tags = p.fitid ? [importBatchId, `ofx:${p.fitid}`] : [importBatchId];
-        const created = await addTransaction({ type: p.type as TransactionType, amount: p.amount, currency, fromAccountId: p.type === 'income' ? virtualAccountId : targetAccountId, toAccountId: p.type === 'expense' ? virtualAccountId : targetAccountId, categoryId, description: p.description, occurredOn: toStorageISOString(d), tags, importSource: 'bank' });
+        // T1.3: el FITID viaja en el payload (columna `fitid`); el servidor
+        // lo persiste y deduplica por (userId, fitid).
+        // T1.2: moneda por fila — la del archivo si trae un código válido,
+        // si no la de la cuenta destino (decisión 8.3 / Q2-A). Nunca convierte.
+        const rowCurrency = resolveRowCurrency(p.rawCurrency, currency);
+        const created = await addTransaction({ type: p.type as TransactionType, amount: p.amount, currency: rowCurrency, fromAccountId: p.type === 'income' ? virtualAccountId : targetAccountId, toAccountId: p.type === 'expense' ? virtualAccountId : targetAccountId, categoryId, description: p.description, occurredOn: toStorageISOString(d), tags, importSource: 'bank', fitid: p.fitid });
         importedRows.push({
           id: created.id,
           updatedAt: created.updatedAt,
@@ -235,7 +279,13 @@ export function BankImportFlow() {
           importSource: 'bank',
         });
         imported++;
-      } catch { skipped++; }
+      } catch {
+        // T1.3: el 409 `duplicate_transaction` del servidor (dedup por FITID
+        // — p.ej. fila creada en otra pestaña/dispositivo entre el pre-check
+        // y el commit) cae aquí y cuenta como skip; la UI de skips ya existe
+        // (`import.bankInvalid`). El resto de errores también (histórico).
+        skipped++;
+      }
     }
     setCounts({ imported, duplicates, skipped });
     setStep('done');
@@ -356,6 +406,18 @@ export function BankImportFlow() {
                   {t['bank.currencyMismatch'].replace('{from}', ofxCurrency).replace('{to}', targetCurrency)}
                 </span>
               )}
+              {/* T1.2: chip de moneda del archivo CSV + aviso de divergencia
+                  (mismo copy `bank.currencyMismatch` que el flujo OFX). */}
+              {!isOfx && csvFileCurrency && (
+                <span className="text-xs px-2 py-1 rounded-md bg-surface-2">
+                  {t['import.bankFileCurrency']}: {csvFileCurrency}
+                </span>
+              )}
+              {!isOfx && csvFileCurrency && csvFileCurrency !== targetCurrency && (
+                <span className="text-xs px-2 py-1 rounded-md bg-warning-soft text-warning">
+                  {t['bank.currencyMismatch'].replace('{from}', csvFileCurrency).replace('{to}', targetCurrency)}
+                </span>
+              )}
               {previewData.duplicates > 0 && <span className="text-xs px-2 py-1 rounded-md bg-warning-soft text-warning">{previewData.duplicates} {t['import.bankDuplicates']}</span>}
             </div>
             <Table>
@@ -371,7 +433,7 @@ export function BankImportFlow() {
                   <TableRow key={i}>
                     <TableCell className="text-xs">{formatDate(parseLocalDate(p.date), locale)}</TableCell>
                     <TableCell className="text-xs max-w-[220px] truncate">{p.description}</TableCell>
-                    <TableCell className={`text-xs text-right tabular-nums ${p.type === 'income' ? 'text-income' : 'text-expense'}`}>{p.type === 'income' ? '+' : '−'}{formatMoney(p.amount, targetCurrency, locale)}</TableCell>
+                    <TableCell className={`text-xs text-right tabular-nums ${p.type === 'income' ? 'text-income' : 'text-expense'}`}>{p.type === 'income' ? '+' : '−'}{formatMoney(p.amount, resolveRowCurrency(p.rawCurrency, targetCurrency), locale)}</TableCell>
                   </TableRow>
                 ))}
                 {parsed.length > 8 && (

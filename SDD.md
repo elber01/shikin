@@ -256,7 +256,28 @@ resultado).
 | `TelegramDraft` | Borrador pending→confirmed | `payload` (DraftProposal validado) · `confirmBy` (+15 min) · `transactionId` unique (1:1 con la única Transaction) · purga 7 días |
 | `TelegramUpdate` | Update de Telegram con dedup | `telegramUpdateId` **BigInt** unique · `callbackId` unique · `body` saneado (texto ≤ 500) · `status`/`ignoreReason` · purga 30 días |
 
-### 4.2 Modelo aditivo de la Ola 2 (`PasswordResetToken` — DISEÑADO, pendiente de migración)
+### 4.2 Columna aditiva de la Ola 1 (`Transaction.fitid` — dedup OFX, T1.3)
+
+> **Estado:** IMPLEMENTADO en el schema (24-dic-2026). Columna **aditiva** y
+> nullable: filas sin FITID (todo lo no-OFX) no chocan entre sí porque
+> SQLite/libSQL permiten NULOS múltiples en un unique. La migración real
+> (`scripts/migrate-ofx-fitid.ts`, dry-run/apply/verify/rollback +
+> `--allow-production`, patrón `migrate-telegram-agent.ts`) está **lista pero
+> NO ejecutada contra Turso** (pendiente del dueño, como la de Telegram).
+> Spec de la tarea: `docs/plans/olas-1-y-2-completacion.md` + plan
+> `docs/plans/olas-1-y-2-plan.md` §3 T1.3.
+
+| Campo | Tipo | Rol | Invariantes |
+|---|---|---|---|
+| `Transaction.fitid` | `String?` | FITID del OFX (Financial Institution Transaction ID) | `@@unique([userId, fitid])` ⇒ dedup **por usuario** (FITID de bancos distintos no chocan); `null` = sin FITID (fuera del unique). El servicio interno (`createInternalTransactionForUser`) rechaza un FITID ya existente con `duplicate_transaction` (**código interno**: la API pública v1 NO lo expone ⇒ su contrato congelado y el lock de 9 códigos no cambian). |
+
+**Límite conocido (decisión del plan T1.3.10):** el snapshot de undo
+(`TransactionUndoSnapshot`) es un `Pick` explícito que **no** incluye `fitid`
+— una transacción restaurada por undo pierde su FITID (re-importar el mismo
+OFX la duplicaría). No se amplía el snapshot para no mutar el input del
+recibo HMAC efímero.
+
+### 4.3 Modelo aditivo de la Ola 2 (`PasswordResetToken` — DISEÑADO, pendiente de migración)
 
 > **Estado:** DISEÑADO en el Paso 0 spec-first de la Ola 2 (22-dic-2026;
 > spec `docs/specs/auth-hardening.md` §6.4). **Aún NO está en
@@ -330,7 +351,7 @@ resultado).
 | **B — Hardening de seguridad y dependencias (cerrado 16-dic-2026, secuencia B→A→C)** | Cerrar los hallazgos de la auditoría 13/14-dic-2026 sin tocar contratos: propiedad de referencias (internas + legacy + restore + presupuestos + proyecciones), `ensureDb` en rutas internas con health check honesto y sin autocreación en producción, `DELETE /api/me` atómico vía servicio, y bumps selectivos de dependencias | **ESTADO: ✅ IMPLEMENTADO Y REVISADO (APRUEBA)** · spec `docs/specs/security-hardening.md` vigente + matriz `docs/dependency-audit-2026-12-14.md` · v1/MCP/schema congelados · 0 escrituras en todo camino de error · `bun audit --production`: **72 → 2 high residuales** documentados · `bun run verify`: **531 tests / 42 ficheros** · revisor: 1ª RECHAZA (IDs vacíos + metadatos Category) → correcciones A/B → 2ª **APRUEBA** · **sin commit/push** |
 | **A — UI/UX y estados honestos (cerrado 18-dic-2026)** | Preferencias persistentes, errores de carga diferenciados de empty states, corrección de deltas/formularios y accesibilidad sin rediseño | **ESTADO: ✅ IMPLEMENTADO Y REVISADO (APRUEBA)** · spec `docs/specs/design-system-i18n.md` vigente · store `loading/hasLoaded/loadError` verificado · persistencia con éxito/error en Ajustes/sidebar/móvil/paleta · labels/grupos, DocumentLocale, overlays y targets · `bun run verify`: **569 tests / 47 ficheros** · revisor: 1ª RECHAZA (grupos Ajustes) + 2 avisos (paleta/CommandDialog) → correcciones → 2ª APRUEBA · manual navegador/lector pantalla pendiente · **sin commit/push** |
 | **C — Agente Telegram (piloto; cerrado 20-dic-2026)** | Registrar gastos/ingresos por texto en Telegram DM con borrador LLM y confirmación humana, reutilizando el executor y el rate limit compartido sin tocar v1/MCP | **ESTADO: ✅ IMPLEMENTADO Y REVISADO (APRUEBA)** · spec `docs/specs/telegram-agent.md` vigente + 3 skills 🧪 · 4 modelos aditivos (13 vigentes) · migración preparada pero **no ejecutada** · C2 executor aditivo · C3/C4/C5/C6/C7/C8 implementados · `bun run verify`: **967 tests / 63 ficheros** · E2E simulado **25/25** · revisor APRUEBA (4 avisos no bloqueantes) · **pendiente del dueño:** migración real, credenciales/bot de prueba, setWebhook y verificación manual §8 |
-| **Ola 2 — Auth hardening, sitio público y onboarding (spec-first 22-dic-2026)** | Endurecer la autenticación para SaaS comercial (registro validado con consentimiento, rate limit de auth, recuperación/cambio de contraseña, OAuth Google, permiso `read` en los 4 GET v1) · superficie pública (landing Free/Pro/Family, demo sin login, legales, SEO) · onboarding de 3 pasos y gestión de perfil | **ESTADO: 🚧 PASO 0 (SPEC-FIRST) COMPLETADO 22-dic-2026** — 3 specs nuevas (`docs/specs/auth-hardening.md`, `docs/specs/public-site.md`, `docs/specs/onboarding-profile.md`) + cambios declarados en §2 (Nota Ola 2), §4.2 (`PasswordResetToken`), §8.7 y las Notas de `skills.md`/`AGENTS.md` §5 · **implementación PENDIENTE** (código, migración del modelo, tests) · decisiones pendientes del dueño visibles en las specs (Q6 demo, proveedor de email, política de contraseña, consentimiento OAuth, `sessionVersion`) · `agents/orchestrator.md` **sin cambios** (ninguna skill del orquestador cambia; la biyección R11 14↔14 se preserva) |
+| **Ola 2 — Auth hardening, sitio público y onboarding (spec-first 22-dic-2026)** | Endurecer la autenticación para SaaS comercial (registro validado con consentimiento, rate limit de auth, recuperación/cambio de contraseña, OAuth Google, permiso `read` en los 4 GET v1) · superficie pública (landing Free/Pro/Family, demo sin login, legales, SEO) · onboarding de 3 pasos y gestión de perfil | **ESTADO: 🚧 PASO 0 (SPEC-FIRST) COMPLETADO 22-dic-2026** — 3 specs nuevas (`docs/specs/auth-hardening.md`, `docs/specs/public-site.md`, `docs/specs/onboarding-profile.md`) + cambios declarados en §2 (Nota Ola 2), §4.3 (`PasswordResetToken`), §8.7 y las Notas de `skills.md`/`AGENTS.md` §5 · **implementación PENDIENTE** (código, migración del modelo, tests) · decisiones pendientes del dueño visibles en las specs (Q6 demo, proveedor de email, política de contraseña, consentimiento OAuth, `sessionVersion`) · `agents/orchestrator.md` **sin cambios** (ninguna skill del orquestador cambia; la biyección R11 14↔14 se preserva) |
 | **4 — Multiagentes** | Roles definidos en `agent.md` (arquitecto, implementador, verificador, ops) operando con skills + MCP | Un flujo completo ejecutado por agentes con verificación automática |
 
 - Cada fase cierra con: triple verificación ✓ + tests de la fase + `MEMORY.md` actualizado + entrada en `worklog.md`.
@@ -504,7 +525,7 @@ Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es ac
 
 | Spec | Feature | Skills cubiertas | Contratos relacionados |
 |---|---|---|---|
-| `docs/specs/auth-hardening.md` | Endurecimiento de auth para SaaS: registro validado con consentimiento, `PATCH /api/me` validado, forgot/reset/change de contraseña, rate limit de auth (scopes hasheados), OAuth Google (Apple opcional) y permiso `read` en los 4 GET v1 | `get_financial_summary`, `list_transactions`, `list_accounts` (solo Notas: GET v1 exigen `read`) + `shared_rate_limit` (convención de cubetos) | §2 Nota Ola 2 (**cambio de comportamiento v1 declarado**: keys write-only → `403 forbidden` en los 4 GET; lock de 9 códigos intacto) · §4.2 (`PasswordResetToken`, pendiente de migración) |
+| `docs/specs/auth-hardening.md` | Endurecimiento de auth para SaaS: registro validado con consentimiento, `PATCH /api/me` validado, forgot/reset/change de contraseña, rate limit de auth (scopes hasheados), OAuth Google (Apple opcional) y permiso `read` en los 4 GET v1 | `get_financial_summary`, `list_transactions`, `list_accounts` (solo Notas: GET v1 exigen `read`) + `shared_rate_limit` (convención de cubetos) | §2 Nota Ola 2 (**cambio de comportamiento v1 declarado**: keys write-only → `403 forbidden` en los 4 GET; lock de 9 códigos intacto) · §4.3 (`PasswordResetToken`, pendiente de migración) |
 | `docs/specs/public-site.md` | Superficie pública: landing (propuesta de valor, capturas reales, tabla Free/Pro/Family, CTAs), demo sin login (Q6 pendiente), legales `/privacy` `/terms` `/support` con contenido real, robots/sitemap | ninguna nueva (features de usuario final); verificación con `verify_quality`, `unit_test`, `error_boundary` | ninguno v1/MCP — páginas estáticas/SSG · política «sin placeholders» (AGENTS.md §5/§7) |
 | `docs/specs/onboarding-profile.md` | Onboarding de 3 pasos (moneda base → primera cuenta → primer gasto/presupuesto) con disparador determinista y «saltar» persistente (flag de UI en localStorage, no financiero); gestión de perfil (nombre editable, email solo-lectura, moneda base) y seguridad (cambiar contraseña, cerrar sesión, `sessionVersion` opcional) | ninguna nueva; verificación con `verify_quality`, `unit_test`, `error_boundary` | `PATCH /api/me` validado (spec de auth-hardening) · doble entrada intacta (el primer gasto usa el flujo normal) |
 

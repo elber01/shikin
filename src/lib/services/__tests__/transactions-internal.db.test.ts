@@ -498,6 +498,107 @@ describe('Incremento B3a — transacciones internas y proyecciones', () => {
     expect(ids).not.toContain(CAT_ORPHAN);
   });
 
+  // ── T1.3 (ola 1): dedup por FITID en el alta interna ──
+  // El unique `@@unique([userId, fitid])` es la última línea de defensa; el
+  // servicio responde `duplicate_transaction` (409 en la ruta interna) con
+  // 0 escrituras. La API pública v1 NO expone este código (contrato intacto).
+
+  it('T1.3: POST con `fitid` persiste la fila con el FITID', async () => {
+    const res = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'OFX con FITID', fitid: 'FITID-T13-UNIQUE' }))
+    );
+
+    expect(res.status).toBe(200);
+    const body = await responseObject(res);
+    expect(body.fitid).toBe('FITID-T13-UNIQUE');
+
+    const row = await db.transaction.findUnique({ where: { id: String(body.id) } });
+    expect(row?.fitid).toBe('FITID-T13-UNIQUE');
+  });
+
+  it('T1.3: el MISMO fitid del mismo usuario ⇒ 409 duplicate_transaction y 0 escrituras', async () => {
+    const fitid = 'FITID-T13-DUP';
+    const first = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'Primera', fitid }))
+    );
+    expect(first.status).toBe(200);
+
+    const before = await countTransactions();
+    const second = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'Duplicada', fitid }))
+    );
+
+    expect(second.status).toBe(409);
+    const body = await responseObject(second);
+    expect(body.code).toBe('duplicate_transaction');
+    expect(typeof body.error).toBe('string');
+    // 0 escrituras en el camino de error.
+    expect(await countTransactions()).toBe(before);
+  });
+
+  it('T1.3: varias filas SIN fitid conviven (NULOS múltiples en el unique)', async () => {
+    const before = await countTransactions();
+
+    const first = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'Sin FITID 1', fitid: null }))
+    );
+    const second = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'Sin FITID 2' }))
+    );
+
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect(await countTransactions()).toBe(before + 2);
+    const firstRow = await db.transaction.findUnique({ where: { id: String((await responseObject(first)).id) } });
+    expect(firstRow?.fitid).toBeNull();
+  });
+
+  it('T1.3: un fitid de OTRO usuario no bloquea (el unique es por usuario)', async () => {
+    const sharedFitid = 'FITID-T13-CROSS-USER';
+    // Fila de USER_B con ese FITID (creada directo: la sesión mockeada es A).
+    await db.transaction.create({
+      data: {
+        id: 'tx-fitid-cross-user-b',
+        userId: USER_B,
+        type: 'expense',
+        amount: 5,
+        currency: 'DOP',
+        fromAccountId: ACC_B,
+        toAccountId: `x_${CAT_B}`,
+        categoryId: CAT_B,
+        occurredOn: new Date('2026-12-20T12:00:00.000Z'),
+        fitid: sharedFitid,
+      },
+    });
+
+    const before = await countTransactions();
+    const res = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'Mismo FITID, otro usuario', fitid: sharedFitid }))
+    );
+
+    expect(res.status).toBe(200);
+    expect(await countTransactions()).toBe(before + 1);
+  });
+
+  it('T1.3: fitid vacío/blank se normaliza a null (sin dedup, sin colisión)', async () => {
+    const before = await countTransactions();
+
+    const blank = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'FITID blank', fitid: '   ' }))
+    );
+    const empty = await internalPostTransaction(
+      jsonRequest('POST', internalPayload({ description: 'FITID vacío', fitid: '' }))
+    );
+
+    expect(blank.status).toBe(200);
+    expect(empty.status).toBe(200);
+    expect(await countTransactions()).toBe(before + 2);
+    const blankRow = await db.transaction.findUnique({
+      where: { id: String((await responseObject(blank)).id) },
+    });
+    expect(blankRow?.fitid).toBeNull();
+  });
+
   it('CONTROL NEGATIVO A/B: sin guard la BD admite el destino ajeno; el servicio lo bloquea', async () => {
     // A = comportamiento histórico sin guard, ejecutado solo contra el temporal.
     const unguarded = await db.transaction.create({

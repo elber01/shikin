@@ -75,7 +75,18 @@ function request(emailBody: unknown, ip = '203.0.113.7'): Request {
   });
 }
 
+/**
+ * Hermeticidad de entorno: el route resuelve `process.env.NEXTAUTH_URL?.trim()
+ * || origin`. El `.env` local de desarrollo define NEXTAUTH_URL (y Vitest
+ * carga los `.env` del proyecto), lo que rompía el caso documentado
+ * «sin NEXTAUTH_URL ⇒ el origin de la petición». Se elimina antes de cada
+ * test y se restaura al final (cada archivo de test vive en su propio worker,
+ * pero restaurar es la conducta correcta).
+ */
+const ORIGINAL_NEXTAUTH_URL = process.env.NEXTAUTH_URL;
+
 beforeEach(() => {
+  delete process.env.NEXTAUTH_URL;
   __setAuthRateLimitStoreForTests(new InMemoryRateLimitStore());
   mailerState.calls.length = 0;
   mailerState.outcome = { ok: true };
@@ -87,6 +98,9 @@ afterEach(() => {
 });
 
 afterAll(async () => {
+  if (ORIGINAL_NEXTAUTH_URL !== undefined) {
+    process.env.NEXTAUTH_URL = ORIGINAL_NEXTAUTH_URL;
+  }
   await db.user.deleteMany({ where: { id: { in: [...ALL_USER_IDS] } } });
   await db.$disconnect();
   Reflect.deleteProperty(globalThis, 'prisma');

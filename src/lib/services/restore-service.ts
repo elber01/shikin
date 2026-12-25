@@ -18,9 +18,31 @@
  *    la rechace y la fila **se omite** (no se cuenta en el resultado).
  * 5. **Shape de respuesta intacto** — `{ success, restoredAccounts,
  *    restoredTransactions }`.
+ *
+ * ── Auditoría de moneda por defecto (T1.6, ola 1 — cierre 24-dic-2026) ──
+ * Tabla completa ocurrencia ⇒ clasificación ⇒ acción (Q6 del dueño: los
+ * defaults DOP del contrato v1 CONGELADO se mantienen; solo se corrigieron
+ * las superficies NO congeladas):
+ *
+ * | Occurrencia                                | Clasificación        | Acción                          |
+ * |--------------------------------------------|----------------------|---------------------------------|
+ * | `transactions-service.ts` `parseCurrency`   | v1 congelado (D8/33a)| NO tocar (coerción DOP\|USD)    |
+ * |   (DOP\|USD, coerción silenciosa)           |                      |                                 |
+ * | `accounts-service.ts` default DOP al crear  | v1 congelado         | NO tocar                        |
+ * | `analytics-service.ts` summary fallback DOP | v1 congelado (33b)   | NO tocar (summary no convierte) |
+ * | Docs `v1/{accounts,expenses,incomes}`       | v1 congelado         | NO tocar                        |
+ * | `db.ts` seed `baseCurrency: 'DOP'`          | solo dev             | NO tocar                        |
+ * | `v1-helpers.ts` param `preferredCurrency`   | dead-ish (v1)        | opcional, no urgente            |
+ * | **`restore-service.ts` `t.currency\|\|'DOP'`**| **NO congelado**     | **CORREGIDO ⇒ baseCurrency**    |
+ * | **`onboarding-wizard.tsx` `useState('DOP')`**| **NO congelado**     | **CORREGIDO ⇒ store.baseCurrency**|
+ * | **`ocr.ts` detección de moneda**            | **NO congelado**     | **VERIFICADO: bytes íntegros**  |
+ * |   (regex `€` posiblemente corrupto)         |                      | (`\b€\b\|\bEUR\b` OK); el       |
+ * |                                            |                      | fallback delega en `baseCurrency`|
+ * |                                            |                      | en el call-site (`ocr-flow.tsx`)|
  */
 
 import { db } from '@/lib/db';
+import { isCurrencyCode } from '@/lib/finzen/domain';
 import { validateTransactionReferencesForUser } from '@/lib/services/reference-ownership';
 
 /**
@@ -89,6 +111,17 @@ export async function restoreForUser(
   let restoredAccounts = 0;
   let restoredTransactions = 0;
 
+  // T1.6: la moneda de respaldo de una transacción sin `currency` es la
+  // `baseCurrency` del usuario (antes se hardcodeaba 'DOP'). Se lee UNA vez
+  // por lote; se valida con el guard canónico (`isCurrencyCode`) y una
+  // `baseCurrency` inválida/ausente cae al default del schema ('USD'),
+  // nunca a 'DOP' (mismo patrón que `loadData` en el store).
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: { baseCurrency: true },
+  });
+  const fallbackCurrency = isCurrencyCode(user?.baseCurrency) ? user.baseCurrency : 'USD';
+
   // ── Cuentas ──
   if (Array.isArray(payload.accounts)) {
     for (const raw of payload.accounts) {
@@ -134,7 +167,8 @@ export async function restoreForUser(
               userId,
               type: t.type,
               amount: Number(t.amount),
-              currency: t.currency || 'DOP',
+              // T1.6: fallback = baseCurrency del usuario (validada), no 'DOP'.
+              currency: t.currency || fallbackCurrency,
               fromAccountId: t.fromAccountId,
               toAccountId: t.toAccountId,
               categoryId: t.categoryId || null,

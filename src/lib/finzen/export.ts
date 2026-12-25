@@ -68,10 +68,25 @@ const CSV_HEADER = ['Date', 'Type', 'Amount', 'Currency', 'Description', 'Catego
  * Celda CSV: siempre entrecomillada, con las comillas internas duplicadas
  * (RFC 4180) y mitigación contra formula injection en hojas de cálculo
  * (`=`, `+`, `-`, `@`, `\t`, `\r` al inicio se prefijan con apóstrofo).
+ *
+ * T1.4 (ola 1): los caracteres de control internos (`\x00`–`\x1F`, `\x7F`,
+ * incluidos saltos de línea y tabuladores DENTRO de la celda) se reemplazan
+ * por espacios ANTES de entrecomillar. Sin esto, una descripción con `\n`
+ * partía la fila en dos al abrir el CSV en una hoja de cálculo (aunque el
+ * RFC 4180 tolera celdas multilínea entrecomilladas, varios consumidores
+ * ingenuos las rompen). El prefijo anti-injection y el doubling de comillas
+ * se conservan; tras la sanitización `\t`/`\r` iniciales ya no pueden
+ * aparecer, pero el regex se mantiene a prueba de reordenamientos futuros.
  */
 function csvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  return `"${safe.replace(/"/g, '""')}"`;
+  // 1) Prefijo anti-injection sobre el valor ORIGINAL: un `\t`/`\r` inicial
+  //    también cuenta (algunos parsers ingenuos saltan whitespace antes de
+  //    evaluar fórmulas). El apóstrofo no es carácter de control, sobrevive.
+  const prefixed = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  // 2) Sanitización T1.4: caracteres de control internos → espacio.
+  const cleaned = prefixed.replace(/[\x00-\x1F\x7F]/g, ' ');
+  // 3) RFC 4180: comillas internas duplicadas.
+  return `"${cleaned.replace(/"/g, '""')}"`;
 }
 
 function isoDate(occurredOn: string | Date): string {
@@ -145,13 +160,20 @@ export function exportTransactionsJson(
 }
 
 /**
+ * Prepende el BOM UTF-8 a un contenido CSV si aún no lo tiene (T1.4: helper
+ * puro, testeable sin DOM; `downloadTextFile` lo consume con comportamiento
+ * idéntico al histórico).
+ */
+export function prependCsvBom(content: string): string {
+  return content.startsWith('\uFEFF') ? content : `\uFEFF${content}`;
+}
+
+/**
  * Descarga un texto como archivo. Único punto del repo que toca el DOM para
  * exports (Blob + object URL + `<a download>`).
  */
 export function downloadTextFile(filename: string, content: string, mimeType: string): void {
-  const payload = mimeType.startsWith('text/csv') && !content.startsWith('\uFEFF')
-    ? `\uFEFF${content}`
-    : content;
+  const payload = mimeType.startsWith('text/csv') ? prependCsvBom(content) : content;
   const blob = new Blob([payload], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

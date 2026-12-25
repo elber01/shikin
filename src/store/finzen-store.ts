@@ -4,6 +4,8 @@ import { create } from 'zustand';
 import { toast } from 'sonner';
 import type { Locale } from '@/lib/finzen/currency';
 import { isCurrencyCode, type CurrencyCode } from '@/lib/finzen/domain';
+import { buildDemoFixtures } from '@/lib/finzen/demo-fixtures';
+import { translations } from '@/lib/finzen/i18n';
 import {
   normalizeAccounts,
   normalizeBudgets,
@@ -94,6 +96,11 @@ interface FinZenState {
   baseCurrency: CurrencyCode;
   themePref: 'light' | 'dark' | 'system';
 
+  // Demo en vivo sin login (T2.3, ola 2 — Q3 opción A: fixtures en cliente,
+  // escrituras bloqueadas, cero red). `startDemo`/`exitDemo` administran el
+  // modo; `loadData` en demo carga fixtures (nunca fetch).
+  demoMode: boolean;
+
   // UI state
   activeView: ViewKey;
   addSheetOpen: boolean;
@@ -129,6 +136,10 @@ interface FinZenState {
   setCommandPaletteOpen: (open: boolean) => void;
   setShortcutsDialogOpen: (open: boolean) => void;
   setPendingUndo: (pendingUndo: PendingUndo | null) => void;
+
+  // Demo (T2.3): entrar/salir del modo demo con fixtures.
+  startDemo: () => void;
+  exitDemo: () => void;
 
   // Data actions (server-synced)
   loadData: () => Promise<boolean>;
@@ -189,7 +200,36 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * Error de escritura bloqueada en modo demo (T2.3, ola 2 — Q3 opción A).
+ * El `message` es el copy localizado de "solo lectura" (lo muestra el
+ * `String(err)` de los catch de la UI como descripción).
+ */
+export class DemoModeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DemoModeError';
+  }
+}
+
+/**
+ * Guard central de la demo (T2.3): en `demoMode` NINGÚN mutador toca el
+ * estado ni la red — toast localizado DEDUPLICADO (mismo `id` de sonner:
+ * N intentos = 1 toast, sin spam en importaciones de N filas) +
+ * `DemoModeError`. Se llama al inicio de `apiFetch` (red cero) y de los
+ * mutadores optimistas (antes de cualquier `set`, sin flicker).
+ */
+function assertNotDemoMode(): void {
+  const state = useFinZenStore.getState();
+  if (!state.demoMode) return;
+  const message = translations[state.locale]['demo.readOnly'];
+  toast.info(message, { id: 'demo-readonly' });
+  throw new DemoModeError(message);
+}
+
 async function apiFetch<T>(url: string, options?: RequestInit): Promise<T> {
+  // T2.3: la demo NUNCA toca la red (guard defensivo de última línea).
+  assertNotDemoMode();
   const res = await fetch(url, {
     ...options,
     headers: {
@@ -255,6 +295,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   baseCurrency: 'USD',
   themePref: 'system',
 
+  // Demo (T2.3)
+  demoMode: false,
+
   // UI
   activeView: 'dashboard',
   addSheetOpen: false,
@@ -288,8 +331,61 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   setShortcutsDialogOpen: (open) => set({ shortcutsDialogOpen: open }),
   setPendingUndo: (pendingUndo) => set({ pendingUndo }),
 
+  // ── Demo en vivo sin login (T2.3, ola 2 — Q3 opción A) ──
+  // Fixtures EN CLIENTE: cero servidor, cero estado compartido, cero riesgo
+  // de contaminación entre visitantes. Las escrituras están bloqueadas por
+  // `assertNotDemoMode` (toast + DemoModeError). Recargar/cerrar la pestaña
+  // reinicia la demo por diseño (estado efímero en memoria).
+  startDemo: () => {
+    if (get().demoMode) return;
+    const fixtures = buildDemoFixtures();
+    set({
+      demoMode: true,
+      transactions: fixtures.transactions,
+      accounts: fixtures.accounts,
+      categories: fixtures.categories,
+      budget: fixtures.budget,
+      loading: false,
+      hasLoaded: true,
+      loadError: null,
+      pendingUndo: null,
+    });
+  },
+
+  exitDemo: () => {
+    if (!get().demoMode) return;
+    const pending = get().pendingUndo;
+    if (pending) toast.dismiss(pending.toastId);
+    set({
+      demoMode: false,
+      transactions: [],
+      accounts: [],
+      categories: [],
+      budget: null,
+      loading: true,
+      hasLoaded: false,
+      loadError: null,
+      pendingUndo: null,
+    });
+  },
+
   // Load all data from API
   loadData: async () => {
+    // T2.3: en modo demo loadData carga FIXTURES (cero fetch — la demo nunca
+    // toca la red; el guard de `apiFetch` es la última línea de defensa).
+    if (get().demoMode) {
+      const fixtures = buildDemoFixtures();
+      set({
+        transactions: fixtures.transactions,
+        accounts: fixtures.accounts,
+        categories: fixtures.categories,
+        budget: fixtures.budget,
+        loading: false,
+        hasLoaded: true,
+        loadError: null,
+      });
+      return true;
+    }
     // Inicio/reintento: conserva tanto los datos como el histórico de éxito.
     // Así un refresco nunca sustituye datos válidos por un empty state.
     set({ loading: true, loadError: null });
@@ -357,6 +453,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
 
   // Transaction CRUD
   addTransaction: async (tx) => {
+    // T2.3: demo = solo lectura. El guard va ANTES del optimistic set (sin
+    // flicker de fila temporal) y lanza DemoModeError con toast dedupe.
+    assertNotDemoMode();
     // Optimistic: add to local state immediately.
     const tempId = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const now = new Date().toISOString();
@@ -372,6 +471,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       occurredOn: tx.occurredOn,
       tags: normalizeTags(tx.tags),
       importSource: tx.importSource ?? 'manual',
+      // T1.3: FITID del OFX — la fila autoritativa del servidor lo trae;
+      // la optimista refleja lo que el cliente envió (null si no hay).
+      fitid: tx.fitid ?? null,
       createdAt: now,
       updatedAt: now,
     };
@@ -394,6 +496,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   },
 
   updateTransaction: async (id, patch) => {
+    // T2.3: demo = solo lectura (antes del optimistic set).
+    assertNotDemoMode();
     const { tags, ...patchWithoutTags } = patch;
     const normalizedPatch: NormalizedTransactionPatch = {
       ...patchWithoutTags,
@@ -426,6 +530,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   },
 
   deleteTransaction: async (id) => {
+    // T2.3: demo = solo lectura (antes del optimistic remove).
+    assertNotDemoMode();
     // Optimistic: remove from local state immediately
     const prev = get().transactions.find((t) => t.id === id);
     set((s) => ({
@@ -644,6 +750,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       commandPaletteOpen: false,
       shortcutsDialogOpen: false,
       pendingUndo: null,
+      // T2.3: el logout SIEMPRE sale del modo demo (la demo nunca arrastra
+      // fixtures a la app real; belt-and-suspenders junto a exitDemo).
+      demoMode: false,
       // Keep locale, baseCurrency, themePref — they'll be reloaded on next login
     });
   },

@@ -3,6 +3,7 @@ import {
   buildExportRows,
   exportTransactionsCsv,
   exportTransactionsJson,
+  prependCsvBom,
   type ExportContext,
   type ExportRow,
 } from '@/lib/finzen/export';
@@ -59,11 +60,13 @@ describe('exportTransactionsCsv', () => {
   });
 
   it('una celda con comas y saltos de línea no rompe las columnas', () => {
+    // T1.4: los saltos de línea INTERNOS ya no se conservan (se sanitizan a
+    // espacio), así que cada transacción ocupa exactamente una línea física.
     const csv = exportTransactionsCsv([row({ description: 'a,b\nc"d' })], CTX);
     const lines = csv.split('\n');
-    // cabecera + 1 línea física (la celda multilínea va entrecomillada)
     expect(lines[0]).toBe('Date,Type,Amount,Currency,Description,Category,Account');
-    expect(csv).toContain('"a,b\nc""d"');
+    expect(lines).toHaveLength(2); // cabecera + 1 fila (sin salto interno)
+    expect(csv).toContain('"a,b c""d"');
   });
 
   it('sin categoría o cuenta deja la celda vacía', () => {
@@ -80,6 +83,63 @@ describe('exportTransactionsCsv', () => {
       CTX
     );
     expect(csv.split('\n')[1]).toContain('"\'=SUM(A1:A2)"');
+  });
+
+  // ---- T1.4 (ola 1): sanitización de caracteres de control ----
+
+  it('T1.4: sanitiza saltos de línea y tabuladores internos a espacios', () => {
+    const csv = exportTransactionsCsv(
+      [row({ description: 'linea1\nlinea2\tlinea3' })],
+      CTX
+    );
+    expect(csv).toContain('"linea1 linea2 linea3"');
+    // Una sola fila física por transacción (el \n interno ya no existe).
+    expect(csv.split('\n')).toHaveLength(2);
+  });
+
+  it('T1.4: sanitiza \\r, \\x00 y \\x7F internos', () => {
+    const csv = exportTransactionsCsv(
+      [row({ description: 'a\rb\x00c\u007Fd' })],
+      CTX
+    );
+    expect(csv).toContain('"a b c d"');
+    expect(csv).not.toContain('\r');
+    expect(csv).not.toContain('\x00');
+    expect(csv).not.toContain('\u007F');
+  });
+
+  it('T1.4: el prefijo anti-injection sobrevive a la sanitización (=\\n...)', () => {
+    // Un valor que empieza con `=` y lleva \n después: el apóstrofo se aplica
+    // sobre el valor ORIGINAL y el \n se sanitiza, sin perder la mitigación.
+    const csv = exportTransactionsCsv(
+      [row({ description: '=CMD|c\nx' })],
+      CTX
+    );
+    expect(csv.split('\n')[1]).toContain('"\'=CMD|c x"');
+  });
+
+  it('T1.4: CONTROL NEGATIVO — sin la sanitización el \\n rompería la fila', () => {
+    // Demostración del bug que elimina T1.4: un CSV ingenuo que NO sanitiza
+    // parte la celda en dos líneas al hacer split('\n').
+    const unsanitized = `"a,b\nc""d"`; // lo que producía el código viejo
+    expect(unsanitized.split('\n')).toHaveLength(2); // fila partida (basura)
+    // Con la sanitización actual, esto NO ocurre:
+    const csv = exportTransactionsCsv([row({ description: 'a,b\nc"d' })], CTX);
+    expect(csv.split('\n')).toHaveLength(2); // cabecera + 1 fila
+  });
+});
+
+describe('prependCsvBom (T1.4 — helper puro, sin DOM)', () => {
+  it('prepende el BOM UTF-8 cuando falta', () => {
+    expect(prependCsvBom('Date,Type')).toBe('\uFEFFDate,Type');
+  });
+
+  it('no duplica el BOM si ya está presente', () => {
+    expect(prependCsvBom('\uFEFFDate,Type')).toBe('\uFEFFDate,Type');
+  });
+
+  it('maneja contenido vacío', () => {
+    expect(prependCsvBom('')).toBe('\uFEFF');
   });
 });
 

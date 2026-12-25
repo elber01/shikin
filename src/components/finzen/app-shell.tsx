@@ -23,6 +23,7 @@ import { Loader2 } from 'lucide-react';
 import { translations } from '@/lib/finzen/i18n';
 import type { ViewKey } from '@/lib/finzen/views';
 import { ViewErrorBoundary } from '@/components/finzen/view-error-boundary';
+import { DemoBanner } from '@/components/finzen/demo-banner';
 
 // `Record<ViewKey, …>` → `tsc` falla si falta una vista (anti-drift 10-U2).
 const VIEWS: Record<ViewKey, ComponentType> = {
@@ -44,6 +45,9 @@ export function AppShell() {
     hasLoaded,
     loadError,
     locale,
+    // T2.3: en la demo en vivo (/demo) el banner persistente vive en la
+    // columna de contenido (nunca choca con el sidebar fixed).
+    demoMode,
   } = useFinZenStore();
   const t = translations[locale];
 
@@ -118,6 +122,7 @@ export function AppShell() {
         )}
       >
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-6">
+          {demoMode && <DemoBanner />}
           {loadError === 'load_failed' && (
             <div
               role="alert"

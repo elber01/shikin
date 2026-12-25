@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Image from 'next/image';
+import { useFinZenStore } from '@/store/finzen-store';
 
 const STEPS = [
   { id: 1, title: 'Bienvenido', description: 'Configuración inicial' },
@@ -45,7 +46,13 @@ export function OnboardingWizard() {
   const [accountName, setAccountName] = useState('');
   const [accountType, setAccountType] = useState<'checking' | 'savings' | 'credit_card'>('checking');
   const [initialBalance, setInitialBalance] = useState('');
-  const [baseCurrency, setBaseCurrency] = useState('DOP');
+  // T1.6: la moneda inicial viene del store (`baseCurrency`, ya validada con
+  // el guard canónico en `loadData`; default 'USD') — antes se hardcodeaba
+  // 'DOP'. En /onboarding el store puede no estar hidratado todavía (la ruta
+  // no monta el app-shell); en ese caso se usa su default, nunca 'DOP'.
+  const [baseCurrency, setBaseCurrency] = useState<string>(
+    () => useFinZenStore.getState().baseCurrency
+  );
 
   const handleNext = () => {
     if (currentStep < STEPS.length) {

@@ -129,6 +129,68 @@ export async function resolveCategoryByName(
 }
 
 /**
+ * Nombres canónicos de la categoría FALLBACK por usuario (T1.1, ola 1 —
+ * decisión Q1-A del dueño). Cuando un payload v1 llega SIN categoría
+ * (vacía/ausente/tratada-blank), el asiento usa esta categoría real en vez
+ * de materializar `x_undefined` en el lado virtual: la doble entrada queda
+ * satisfecha por construcción y el contrato v1 (201 + shape + 9 códigos)
+ * NO cambia.
+ *
+ * Búsqueda EXACTA (sin contains/fuzzy): `name` o `nameEs` en cualquiera de
+ * los dos idiomas. Idempotente: la segunda llamada reutiliza la misma fila.
+ *
+ * ⚠️ Límite conocido (documentado en el plan T1.1): dos escrituras
+ * simultáneas sin categoría podrían crear dos fallbacks a la vez — la misma
+ * carrera que ya existe en la autocreación v1 de `resolveCategoryByName`
+ * (aceptable; el unique de nombre no existe en el schema de Category).
+ */
+export const FALLBACK_CATEGORY_NAME = 'Uncategorized';
+export const FALLBACK_CATEGORY_NAME_ES = 'Sin categoría';
+
+/**
+ * Resuelve (o crea) la categoría fallback del usuario. Se usa SOLO cuando la
+ * categoría del payload viene vacía/ausente (T1.1). Con `client`, la creación
+ * ocurre DENTRO de la transacción interactiva del llamador (mismo patrón que
+ * la autocreación de `resolveCategoryByName`, spec Telegram §6.4.2).
+ *
+ * Returns `{ id, created, name }` — `name` es el nombre localizado preferente
+ * (`nameEs || name`), coherente con `resolveCategoryByName`.
+ */
+export async function resolveFallbackCategoryForUser(
+  userId: string,
+  direction: 'expense' | 'income',
+  client: Prisma.TransactionClient = db
+): Promise<{ id: string; created: boolean; name: string }> {
+  const existing = await client.category.findFirst({
+    where: {
+      userId,
+      OR: [
+        { name: FALLBACK_CATEGORY_NAME },
+        { name: FALLBACK_CATEGORY_NAME_ES },
+        { nameEs: FALLBACK_CATEGORY_NAME },
+        { nameEs: FALLBACK_CATEGORY_NAME_ES },
+      ],
+    },
+    select: { id: true, name: true, nameEs: true },
+  });
+  if (existing) {
+    return { id: existing.id, created: false, name: existing.nameEs || existing.name };
+  }
+
+  const created = await client.category.create({
+    data: {
+      userId,
+      name: FALLBACK_CATEGORY_NAME,
+      nameEs: FALLBACK_CATEGORY_NAME_ES,
+      direction,
+      isSystem: false,
+    },
+    select: { id: true, name: true, nameEs: true },
+  });
+  return { id: created.id, created: true, name: created.nameEs || created.name };
+}
+
+/**
  * Returns the user's default account to debit/credit when an external API
  * request doesn't specify one. Prefers, in order:
  *   1. Asset account in the preferred currency (cash/checking)

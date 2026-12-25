@@ -12,6 +12,7 @@ import { translations } from '@/lib/finzen/i18n';
 import { CURRENCIES, type CurrencyCode } from '@/lib/finzen/currency';
 import { parseLocalDate, toLocalDateString, toStorageISOString, matchCategory } from '@/lib/finzen/date-utils';
 import { parseCSVLine } from '@/lib/finzen/csv';
+import { resolveRowCurrency } from '@/lib/finzen/import-currency';
 import {
   downloadTransactions,
 } from '@/lib/finzen/export';
@@ -46,6 +47,9 @@ export function ImportView() {
     { key: 'description', label: t['common.description'], required: false },
     { key: 'category', label: t['common.category'], required: false },
     { key: 'type', label: t['common.type'], required: false },
+    // T1.2: columna OPCIONAL de moneda del archivo (fuente primaria si trae
+    // un código válido; si no, la moneda de la cuenta destino — Q2-A).
+    { key: 'currency', label: t['common.currency'], required: false },
   ];
 
   function resetWizard() { setStep('upload'); setHeaders([]); setAllRows([]); setMapping({}); setImportedCount(0); setIsDragging(false); }
@@ -65,7 +69,7 @@ export function ImportView() {
         const ph = parseCSVLine(lines[0]);
         const pr = lines.slice(1).map(line => { const v = parseCSVLine(line); const r: Record<string,string> = {}; ph.forEach((h,i) => { r[h] = v[i] ?? ''; }); return r; });
         setHeaders(ph); setAllRows(pr);
-        const lookup: Record<string,string[]> = { date: ['date','fecha'], amount: ['amount','monto','value'], description: ['description','descripción','detalle','concepto'], category: ['category','categoría'], type: ['type','tipo'] };
+        const lookup: Record<string,string[]> = { date: ['date','fecha'], amount: ['amount','monto','value'], description: ['description','descripción','detalle','concepto'], category: ['category','categoría'], type: ['type','tipo'], currency: ['currency','moneda','tipo de moneda','tipo moneda'] };
         const autoMap: Record<string,string> = {};
         Object.entries(lookup).forEach(([can, cands]) => { const m = ph.find(h => cands.some(c => h.toLowerCase().trim() === c)); if (m) autoMap[can] = m; });
         setMapping(autoMap); setStep('mapping');
@@ -121,7 +125,11 @@ export function ImportView() {
       }
       try {
         const virtualAccountId = categoryId ? `x_${categoryId}` : 'x_uncategorized';
-        const created = await store.addTransaction({ type, amount, currency: targetCurrency, fromAccountId: type === 'income' ? virtualAccountId : targetAccountId, toAccountId: type === 'expense' ? virtualAccountId : targetAccountId, categoryId, description: desc, occurredOn: toStorageISOString(d), tags: [importBatchId], importSource: 'csv' });
+        // T1.2: moneda por fila — la del archivo (columna `currency` mapeada)
+        // si trae un código válido; si no, la de la cuenta destino (Q2-A).
+        // Nunca se convierte: los importes conservan su moneda de origen.
+        const rowCurrency = resolveRowCurrency(mapping.currency ? row[mapping.currency] : undefined, targetCurrency);
+        const created = await store.addTransaction({ type, amount, currency: rowCurrency, fromAccountId: type === 'income' ? virtualAccountId : targetAccountId, toAccountId: type === 'expense' ? virtualAccountId : targetAccountId, categoryId, description: desc, occurredOn: toStorageISOString(d), tags: [importBatchId], importSource: 'csv' });
         importedRows.push({
           id: created.id,
           updatedAt: created.updatedAt,

@@ -143,12 +143,18 @@ model Transaction {
   occurredOn    DateTime
   tags          String        @default("")
   importSource  String?       // manual|csv|ocr|plaid
+  /// FITID del OFX (Financial Institution Transaction ID) — dedup por
+  /// usuario (T1.3, ola 1). Nullable: SQLite/libSQL permiten NULOS múltiples
+  /// en un unique, así que las filas sin FITID no chocan entre sí.
+  /// Spec: SDD.md §4.2.
+  fitid         String?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
   @@index([userId, occurredOn])
   @@index([fromAccountId])
   @@index([categoryId])
+  @@unique([userId, fitid])
 
   // Piloto Telegram (C1): SOLO la relación inversa — ninguna columna ni payload
   // de Transaction cambia (spec: docs/specs/telegram-agent.md §6.6).
