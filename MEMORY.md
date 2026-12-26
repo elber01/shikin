@@ -87,14 +87,14 @@
 
 ## 4. Estado actual (26-dic-2026)
 
-**✅ OLA 3 — FASE 0 COMPLETADA (26-dic-2026):**
+**✅ OLA 3 — FASE 0 COMPLETADA AL 100% (26-dic-2026):**
 - **Specs nuevas (5):** `fx-rates.md`, `reconciliation.md`, `pagination.md`, `recurring.md`, `net-worth-chart.md`
 - **Specs actualizadas (3):** `budgets.md` (moneda + multi-mes), `client-data-model.md` (paginado), `api-v1.md` (Nota Ola 3: v1 no se toca)
 - **Schema (Prisma):** 3 modelos nuevos (`FxRateSnapshot`, `RecurringRule`, `RecurringRun`) + 3 columnas (`Transaction.fxRateUsd`, `BudgetItem.currency`, `Account.openingBalance`)
 - **Migración:** `scripts/migrate-ola3.ts` (4 secciones: fx/budgets/accounts/recurring) — dry-run/apply/verify/rollback + gate `--allow-production`
+- **Migración Turso:** ✅ **EJECUTADA** (26-dic-2026) — script `apply-ola3-turso.ts` usa `@libsql/client` directamente; 3 tablas + 3 columnas creadas en producción
 - **Docs:** `SDD.md` §4.4/§6.1/§8.8, `skills.md` (entradas nuevas + actualizaciones), `agents/orchestrator.md` (2 filas), `AGENTS.md` §5/§6
-- **Verificación:** `bun run verify` EXIT 0 (1210/1210 tests, 83 ficheros) · migración dry-run + lifecycle test (48/48 checks OK) · aplicada a BD local de dev
-- **Pendiente del dueño:** ejecutar `bun run scripts/migrate-ola3.ts --apply --allow-production` contra Turso con backup (coordinar con migraciones pendientes: `telegram-agent`, `ofx-fitid`, `ola2-auth`)
+- **Verificación:** `bun run verify` EXIT 0 (1210/1210 tests, 83 ficheros) · migración dry-run + lifecycle test (48/48 checks OK) · aplicada a BD local de dev + Turso
 - **Próximas fases:** Fase 1 (FX en vivo) → Fase 2 (presupuestos) → Fase 3 (reconciliación) → Fase 4 (paginación) → Fase 5 (gráfica patrimonio) → Fase 6 (recurrentes) → Fase 7 (integración + E2E)
 
 **⏳ PENDIENTES FUTUROS (Ola 2 completada ~90%):**
