@@ -5,6 +5,7 @@ import {
   createBudgetForUser,
   deleteBudgetItemForUser,
   listBudgetsForUser,
+  updateBudgetForUser,
   updateBudgetItemForUser,
 } from '@/lib/services/budgets-service';
 
@@ -467,11 +468,13 @@ describe('budgets-service — listado y actualización de partidas', () => {
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error('se esperaba un éxito');
+    // Ola 3 · F2: el snapshot de undo gana `currency` (def del schema 'USD').
     expect(result.deleted).toEqual({
       id: created.id,
       budgetId: BUDGET_A,
       categoryId: CATEGORY_A,
       plannedAmount: 123,
+      currency: 'USD',
       alertThresholdPct: 70,
     });
     expect(result.undoReceipt).toBeTruthy();
@@ -499,5 +502,298 @@ describe('budgets-service — listado y actualización de partidas', () => {
     expect(result.resource).toBe('item');
 
     expect(await db.budgetItem.findUnique({ where: { id: ITEM_B } })).not.toBeNull();
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Ola 3 · F2 — moneda de la partida (`BudgetItem.currency`)
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it('añade una partida con moneda propia (DOP) y la proyecta en el wire interno', async () => {
+    const result = await addBudgetItemForUser(USER_A, BUDGET_A, {
+      categoryId: CATEGORY_A,
+      plannedAmount: 5000,
+      currency: 'DOP',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+    expect(result.item.currency).toBe('DOP');
+
+    const row = await db.budgetItem.findUnique({ where: { id: result.item.id } });
+    expect(row!.currency).toBe('DOP');
+
+    await db.budgetItem.delete({ where: { id: result.item.id } });
+  });
+
+  it('sin moneda la partida toma el default del schema (USD)', async () => {
+    const result = await addBudgetItemForUser(USER_A, BUDGET_A, {
+      categoryId: CATEGORY_A,
+      plannedAmount: 100,
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+    expect(result.item.currency).toBe('USD');
+
+    await db.budgetItem.delete({ where: { id: result.item.id } });
+  });
+
+  it('una moneda fuera del enum → invalid_currency y 0 escrituras (add)', async () => {
+    const before = await scopedItemCount();
+
+    for (const currency of ['XYZ', 'dolares', 'us', '']) {
+      const result = await addBudgetItemForUser(USER_A, BUDGET_A, {
+        categoryId: CATEGORY_A,
+        plannedAmount: 100,
+        currency,
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) throw new Error('se esperaba un error');
+      expect(result.code).toBe('invalid_currency');
+    }
+
+    expect(await scopedItemCount()).toBe(before);
+  });
+
+  it('actualiza la moneda de una partida propia', async () => {
+    const result = await updateBudgetItemForUser(USER_A, BUDGET_A, ITEM_A, {
+      currency: 'EUR',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+
+    const row = await db.budgetItem.findUnique({ where: { id: ITEM_A } });
+    expect(row!.currency).toBe('EUR');
+  });
+
+  it('una moneda inválida en el update → invalid_currency y 0 escrituras', async () => {
+    const before = await db.budgetItem.findUnique({ where: { id: ITEM_A } });
+
+    const result = await updateBudgetItemForUser(USER_A, BUDGET_A, ITEM_A, {
+      currency: 'XYZ',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_currency');
+    expect(result.resource).toBe('item');
+
+    const after = await db.budgetItem.findUnique({ where: { id: ITEM_A } });
+    expect(after!.currency).toBe(before!.currency);
+  });
+
+  it('el lote de `createBudgetForUser` acepta monedas por item y aborta si alguna es inválida', async () => {
+    // Lote inválido: 0 presupuestos, 0 items.
+    const beforeBudgets = await db.budget.count({ where: { userId: USER_A } });
+    const beforeItems = await db.budgetItem.count({
+      where: { budget: { userId: USER_A } },
+    });
+
+    const invalid = await createBudgetForUser(USER_A, {
+      name: 'Lote con moneda inválida',
+      items: [
+        { categoryId: CATEGORY_A, plannedAmount: 100, currency: 'DOP' },
+        { categoryId: CATEGORY_A, plannedAmount: 200, currency: 'XYZ' },
+      ],
+    });
+
+    expect(invalid.ok).toBe(false);
+    if (invalid.ok) throw new Error('se esperaba un error');
+    expect(invalid.code).toBe('invalid_currency');
+    expect(await db.budget.count({ where: { userId: USER_A } })).toBe(beforeBudgets);
+    expect(
+      await db.budgetItem.count({ where: { budget: { userId: USER_A } } })
+    ).toBe(beforeItems);
+
+    // Lote válido: las monedas se persisten.
+    const valid = await createBudgetForUser(USER_A, {
+      name: 'Lote multi-moneda válido',
+      items: [
+        { categoryId: CATEGORY_A, plannedAmount: 100, currency: 'DOP' },
+        { categoryId: CATEGORY_SYSTEM, plannedAmount: 200 },
+      ],
+    });
+
+    expect(valid.ok).toBe(true);
+    if (!valid.ok) throw new Error('se esperaba un éxito');
+    const dopItem = valid.budget.items.find((item) => item.currency === 'DOP');
+    const usdItem = valid.budget.items.find((item) => item.currency === 'USD');
+    expect(dopItem).toBeDefined();
+    expect(usdItem).toBeDefined();
+
+    await db.budget.delete({ where: { id: valid.budget.id } });
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Ola 3 · F7 — periodo del presupuesto (validación + edición)
+  // ───────────────────────────────────────────────────────────────────────────
+
+  it.each([
+    ['endDate anterior a startDate', '2026-11-15', '2026-11-01'],
+    ['fecha inexistente (30-feb)', '2026-01-01', '2026-02-30'],
+    ['fecha inexistente (mes 13)', '2026-01-01', '2026-13-01'],
+    ['texto basura', '2026-01-01', 'basura'],
+  ])('un periodo inválido (%s) → invalid_period y 0 escrituras', async (_label, startDate, endDate) => {
+    const beforeBudgets = await db.budget.count({ where: { userId: USER_A } });
+    const beforeItems = await db.budgetItem.count({
+      where: { budget: { userId: USER_A } },
+    });
+
+    const result = await createBudgetForUser(USER_A, {
+      name: 'Periodo inválido',
+      startDate,
+      endDate,
+      items: [{ categoryId: CATEGORY_A, plannedAmount: 100 }],
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_period');
+    expect(await db.budget.count({ where: { userId: USER_A } })).toBe(beforeBudgets);
+    expect(
+      await db.budgetItem.count({ where: { budget: { userId: USER_A } } })
+    ).toBe(beforeItems);
+  });
+
+  it('indicar solo un extremo del periodo → invalid_period y 0 escrituras', async () => {
+    const beforeBudgets = await db.budget.count({ where: { userId: USER_A } });
+
+    const onlyStart = await createBudgetForUser(USER_A, {
+      name: 'Solo inicio',
+      startDate: '2027-01-01',
+    });
+    expect(onlyStart.ok).toBe(false);
+    if (onlyStart.ok) throw new Error('se esperaba un error');
+    expect(onlyStart.code).toBe('invalid_period');
+
+    const onlyEnd = await createBudgetForUser(USER_A, {
+      name: 'Solo fin',
+      endDate: '2027-01-31',
+    });
+    expect(onlyEnd.ok).toBe(false);
+    if (onlyEnd.ok) throw new Error('se esperaba un error');
+    expect(onlyEnd.code).toBe('invalid_period');
+
+    expect(await db.budget.count({ where: { userId: USER_A } })).toBe(beforeBudgets);
+  });
+
+  it('sin fechas el presupuesto toma el mes actual (comportamiento de hoy, intacto)', async () => {
+    const result = await createBudgetForUser(USER_A, {
+      name: 'Presupuesto sin fechas',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+
+    const now = new Date();
+    const expectedStart = new Date(now.getFullYear(), now.getMonth(), 1);
+    const expectedEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+    expect(result.budget.startDate.getTime()).toBe(expectedStart.getTime());
+    expect(result.budget.endDate.getTime()).toBe(expectedEnd.getTime());
+
+    await db.budget.delete({ where: { id: result.budget.id } });
+  });
+
+  it('acepta un periodo multi-mes válido (ISO con hora, como lo envía la UI)', async () => {
+    const result = await createBudgetForUser(USER_A, {
+      name: 'Trimestre Q1 2027',
+      startDate: '2027-01-01T00:00:00.000Z',
+      endDate: '2027-03-31T00:00:00.000Z',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+    expect(result.budget.startDate.toISOString()).toBe('2027-01-01T00:00:00.000Z');
+    expect(result.budget.endDate.toISOString()).toBe('2027-03-31T00:00:00.000Z');
+
+    await db.budget.delete({ where: { id: result.budget.id } });
+  });
+
+  it('updateBudgetForUser actualiza nombre y periodo del presupuesto propio', async () => {
+    const result = await updateBudgetForUser(USER_A, BUDGET_A, {
+      name: 'Presupuesto A editado',
+      startDate: '2026-12-01',
+      endDate: '2027-02-28',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+    expect(result.budget.name).toBe('Presupuesto A editado');
+    expect(result.budget.items.map((item) => item.id)).toContain(ITEM_A);
+
+    // Restaurar el fixture para los tests siguientes.
+    await updateBudgetForUser(USER_A, BUDGET_A, {
+      name: 'Presupuesto A',
+      startDate: '2026-11-01T12:00:00.000',
+      endDate: '2026-11-30T12:00:00.000',
+    });
+  });
+
+  it('updateBudgetForUser con periodo incoherente → invalid_period y la fila intacta', async () => {
+    const before = await db.budget.findFirst({ where: { id: BUDGET_A } });
+
+    const result = await updateBudgetForUser(USER_A, BUDGET_A, {
+      startDate: '2026-11-15',
+      endDate: '2026-11-01',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('invalid_period');
+
+    const after = await db.budget.findFirst({ where: { id: BUDGET_A } });
+    expect(after!.startDate.getTime()).toBe(before!.startDate.getTime());
+    expect(after!.endDate.getTime()).toBe(before!.endDate.getTime());
+  });
+
+  it('updateBudgetForUser de un presupuesto ajeno → not_found y 0 escrituras', async () => {
+    const before = await db.budget.findFirst({ where: { id: BUDGET_B } });
+
+    const result = await updateBudgetForUser(USER_A, BUDGET_B, {
+      name: 'Robo de presupuesto',
+      startDate: '2027-01-01',
+      endDate: '2027-12-31',
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('se esperaba un error');
+    expect(result.code).toBe('not_found');
+
+    const after = await db.budget.findFirst({ where: { id: BUDGET_B } });
+    expect(after!.name).toBe(before!.name);
+    expect(after!.startDate.getTime()).toBe(before!.startDate.getTime());
+  });
+
+  it('updateBudgetForUser con patch vacío es un no-op (devuelve la fila sin escribir)', async () => {
+    const before = await db.budget.findFirst({ where: { id: BUDGET_A } });
+
+    const result = await updateBudgetForUser(USER_A, BUDGET_A, {});
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+    expect(result.budget.name).toBe(before!.name);
+
+    const after = await db.budget.findFirst({ where: { id: BUDGET_A } });
+    expect(after!.startDate.getTime()).toBe(before!.startDate.getTime());
+  });
+
+  it('updateBudgetForUser resuelve el periodo contra la fila (patch parcial coherente)', async () => {
+    // Solo se mueve el fin: el inicio queda el de la fila (01-nov) ⇒ rango
+    // coherente (noviembre completo → febrero).
+    const result = await updateBudgetForUser(USER_A, BUDGET_A, {
+      endDate: '2027-02-28',
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error('se esperaba un éxito');
+    expect(result.budget.startDate.getMonth()).toBe(10); // noviembre (0-based)
+    expect(result.budget.endDate.getMonth()).toBe(1); // febrero
+
+    // Restaurar el fixture.
+    await updateBudgetForUser(USER_A, BUDGET_A, {
+      startDate: '2026-11-01T12:00:00.000',
+      endDate: '2026-11-30T12:00:00.000',
+    });
   });
 });

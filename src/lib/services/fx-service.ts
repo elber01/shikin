@@ -249,3 +249,30 @@ export async function getRateForCurrency(
     return null;
   }
 }
+
+/**
+ * Último mapa COMPLETO de tasas desde la caché en BD — **nunca fetchea** y
+ * **nunca lanza** (sin dato o BD caída ⇒ `null`).
+ *
+ * Contrapartida de solo lectura de `getFxRates` para consumidores que NO deben
+ * disparar red (analytics/valuaciones de presupuesto, Ola 3 · F2): refrescar
+ * la caché es trabajo del endpoint de tasas (`GET /api/fx/rates`), no de una
+ * lectura. El llamador degrada a `FX_RATES` cuando recibe `null` (misma
+ * política degradada que el paso 4 de `getFxRates`).
+ */
+export async function getLatestCachedRates(): Promise<
+  Record<CurrencyCode, number> | null
+> {
+  try {
+    const latest = await db.fxRateSnapshot.findFirst({
+      orderBy: { date: 'desc' },
+      take: 1,
+      select: { rates: true },
+    });
+    if (!latest) return null;
+    return parseStoredRates(latest.rates);
+  } catch {
+    // Lectura de caché: un fallo degrada a `null`, nunca rompe la lectura.
+    return null;
+  }
+}

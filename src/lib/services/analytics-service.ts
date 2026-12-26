@@ -9,16 +9,24 @@
  * Reglas:
  * 1. **Scoping por `userId`** — nunca se lee nada de otro usuario.
  * 2. **Moneda** — el patrimonio y el progreso se CONVIERTEN a la `baseCurrency`
- *    del usuario (`convertAmount`); `planned` se devuelve tal cual porque el
- *    modelo `BudgetItem` no tiene moneda.
+ *    del usuario (`convertAmount`). `planned` se devuelve TAL CUAL por defecto
+ *    (contrato v1 CONGELADO); la opción `convertPlanned` (Ola 3 · F2) lo
+ *    convierte desde `item.currency` con las tasas de la caché FX — la usan
+ *    los consumidores internos, no el wire v1.
  * 3. **Cuentas virtuales** — `income`/`expense` no cuentan en el patrimonio.
  * 4. **Presupuesto** — el primero del usuario (`findFirst` sin `orderBy`),
  *    igual que hacía la ruta legacy.
  */
 
 import { db } from '@/lib/db';
-import { convertAmount, type CurrencyCode } from '@/lib/finzen/currency';
+import {
+  convertAmount,
+  convertAmountWithRates,
+  FX_RATES,
+  type CurrencyCode,
+} from '@/lib/finzen/currency';
 import { isCurrencyCode } from '@/lib/finzen/domain';
+import { getLatestCachedRates } from '@/lib/services/fx-service';
 import { toLocalDateString } from '@/lib/finzen/date-utils';
 import { budgetPeriodRange } from '@/lib/finzen/budget-period';
 import {
@@ -323,19 +331,40 @@ export interface BudgetProgressForUser {
 }
 
 /**
+ * Opciones de `getBudgetProgressForUser` (Ola 3 · F2 —
+ * `docs/specs/budgets.md` §6 regla 9).
+ */
+export interface BudgetProgressOptions {
+  /**
+   * Convierte `planned` de `item.currency` a la `baseCurrency` con las tasas
+   * de la caché FX en BD (lectura pura — nunca fetchea; sin dato ⇒ estáticos
+   * `FX_RATES`, la misma degradación del servicio FX) antes de compararlo con
+   * `spent`: magnitudes homogéneas.
+   *
+   * Default `false` ⇒ `planned` se devuelve TAL CUAL: el wire v1
+   * `GET /api/v1/budget-progress` está CONGELADO (la conversión vive en la UI
+   * y en los consumidores internos hasta una decisión de contrato aparte).
+   */
+  convertPlanned?: boolean;
+}
+
+/**
  * Progreso por partida de presupuesto.
  *
  * - `scope.kind = 'month'` → el mes natural indicado.
  * - `scope.kind = 'budget_period'` → el periodo PROPIO del presupuesto
  *   (`startDate`…`endDate`, `budgetPeriodRange`).
  *
- * `spent` se convierte a la `baseCurrency`; `planned` se devuelve tal cual
- * (el modelo `BudgetItem` no tiene moneda).
+ * `spent` se convierte a la `baseCurrency`. `planned` se devuelve tal cual
+ * POR DEFECTO (contrato v1 congelado); con `options.convertPlanned` se
+ * convierte desde `item.currency` (Ola 3 · F2) para comparar magnitudes
+ * homogéneas.
  */
 export async function getBudgetProgressForUser(
   userId: string,
   scope: BudgetProgressScope,
-  baseCurrency?: string
+  baseCurrency?: string,
+  options?: BudgetProgressOptions
 ): Promise<BudgetProgressForUser> {
   const user = await db.user.findUnique({
     where: { id: userId },
@@ -388,12 +417,24 @@ export async function getBudgetProgressForUser(
     spentByCategory.set(tx.categoryId, (spentByCategory.get(tx.categoryId) ?? 0) + value);
   }
 
+  // Ola 3 · F2: las tasas sólo se leen si el llamador opted-in a convertir
+  // `planned` (el wire v1 no las toca — contrato congelado). Lectura pura de
+  // la caché en BD; sin dato ⇒ estáticos `FX_RATES` (degradación visible en
+  // el propio servicio FX, no se inventa una tasa histórica).
+  const plannedRates =
+    options?.convertPlanned === true
+      ? (await getLatestCachedRates()) ?? FX_RATES
+      : null;
+
   const items: BudgetProgressItem[] = budget
     ? budget.items
         .filter((item) => isCategoryAvailableToUser(item.category, userId))
         .map((item) => {
           const spent = spentByCategory.get(item.categoryId) ?? 0;
-          const planned = item.plannedAmount;
+          const itemCurrency = isCurrencyCode(item.currency) ? item.currency : 'USD';
+          const planned = plannedRates
+            ? convertAmountWithRates(item.plannedAmount, itemCurrency, currency, plannedRates)
+            : item.plannedAmount;
           return {
             category: item.category?.name || 'Unknown',
             categoryEs: item.category?.nameEs || item.category?.name || 'Unknown',

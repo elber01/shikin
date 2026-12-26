@@ -62,6 +62,7 @@ vi.mock('@/lib/db', () => ({ db: fakeDb }));
 const {
   getFxRates,
   getRateForCurrency,
+  getLatestCachedRates,
   utcDateKey,
   FX_SNAPSHOT_TTL_MS,
 } = await import('@/lib/services/fx-service');
@@ -248,5 +249,82 @@ describe('getRateForCurrency — lectura de caché sin red', () => {
   it('un fallo de BD ⇒ null (nunca lanza — la escritura no puede romper por FX)', async () => {
     state.failFindFirst = true;
     await expect(getRateForCurrency('DOP')).resolves.toBeNull();
+  });
+});
+
+describe('getLatestCachedRates — mapa completo de solo lectura (Ola 3 · F2)', () => {
+  it('devuelve el mapa del último snapshot (las 5 monedas)', async () => {
+    snapshots.push({
+      date: '2026-12-20',
+      rates: JSON.stringify({ USD: 1, DOP: 61.5, EUR: 0.91, USDT: 1, BTC: 0.000015 }),
+      source: 'er_api',
+      fetchedAt: new Date(),
+    });
+
+    await expect(getLatestCachedRates()).resolves.toEqual({
+      USD: 1,
+      DOP: 61.5,
+      EUR: 0.91,
+      USDT: 1,
+      BTC: 0.000015,
+    });
+  });
+
+  it('un snapshot VIEJO se sirve igual (la frescura la gestiona `getFxRates`)', async () => {
+    snapshots.push({
+      date: '2020-01-01',
+      rates: JSON.stringify({ USD: 1, DOP: 50, EUR: 0.8, USDT: 1, BTC: 0.00001 }),
+      source: 'er_api',
+      fetchedAt: new Date(Date.now() - FX_SNAPSHOT_TTL_MS * 10), // muy viejo
+    });
+
+    const rates = await getLatestCachedRates();
+    expect(rates?.DOP).toBe(50);
+  });
+
+  it('sin snapshot ⇒ null (el llamador degrada a estáticos)', async () => {
+    await expect(getLatestCachedRates()).resolves.toBeNull();
+  });
+
+  it('JSON de rates corrupto ⇒ null (no sirve un mapa roto)', async () => {
+    snapshots.push({
+      date: '2026-12-20',
+      rates: '{invalid',
+      source: 'er_api',
+      fetchedAt: new Date(),
+    });
+
+    await expect(getLatestCachedRates()).resolves.toBeNull();
+  });
+
+  it('un snapshot INCOMPLETO (falta una moneda) ⇒ null', async () => {
+    snapshots.push({
+      date: '2026-12-20',
+      rates: JSON.stringify({ USD: 1, DOP: 61.5 }),
+      source: 'er_api',
+      fetchedAt: new Date(),
+    });
+
+    await expect(getLatestCachedRates()).resolves.toBeNull();
+  });
+
+  it('NUNCA fetchea: es una lectura de caché pura (cero red)', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    snapshots.push({
+      date: '2026-12-20',
+      rates: JSON.stringify({ USD: 1, DOP: 61.5, EUR: 0.91, USDT: 1, BTC: 0.000015 }),
+      source: 'er_api',
+      fetchedAt: new Date(),
+    });
+
+    await getLatestCachedRates();
+
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('un fallo de BD ⇒ null (nunca lanza)', async () => {
+    state.failFindFirst = true;
+    await expect(getLatestCachedRates()).resolves.toBeNull();
   });
 });

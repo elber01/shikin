@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { budgetPeriodRange } from '@/lib/finzen/budget-period';
+import {
+  budgetPeriodPresetRange,
+  budgetPeriodRange,
+  extractCalendarDate,
+} from '@/lib/finzen/budget-period';
 import {
   applyTransactionFilters,
   EMPTY_TRANSACTION_FILTERS,
@@ -213,5 +217,90 @@ describe('presupuesto multi-mes — el gasto y el destino comparten el rango', (
     expect(withoutType.map((t) => t.id)).toContain('tx-ajuste');
     expect(spent.map((t) => t.id)).not.toContain('tx-ajuste');
     expect(spent.map((t) => t.id)).toEqual(['tx-nov', 'tx-oct', 'tx-sep']);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Ola 3 · F7 — presets de periodo (mapeo preset → rango, módulo puro)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('budgetPeriodPresetRange (Ola 3 · F7)', () => {
+  it('`thisMonth` es el mes natural de `now`', () => {
+    expect(budgetPeriodPresetRange('thisMonth', NOW)).toEqual({
+      from: '2026-11-01',
+      to: '2026-11-30',
+    });
+  });
+
+  it('`nextMonth` es el mes siguiente', () => {
+    expect(budgetPeriodPresetRange('nextMonth', NOW)).toEqual({
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+  });
+
+  it('`nextMonth` cruza el año sin problema', () => {
+    const december = new Date(2026, 11, 20);
+    expect(budgetPeriodPresetRange('nextMonth', december)).toEqual({
+      from: '2027-01-01',
+      to: '2027-01-31',
+    });
+  });
+
+  it('`quarter` es el trimestre CALENDARIO de `now` (noviembre → Q4)', () => {
+    expect(budgetPeriodPresetRange('quarter', NOW)).toEqual({
+      from: '2026-10-01',
+      to: '2026-12-31',
+    });
+  });
+
+  it('`quarter` en febrero → Q1 (con año bisiesto resuelto por el calendario)', () => {
+    const february = new Date(2028, 1, 10); // 2028 es bisiesto
+    expect(budgetPeriodPresetRange('quarter', february)).toEqual({
+      from: '2028-01-01',
+      to: '2028-03-31',
+    });
+  });
+
+  it('`semester` es el semestre CALENDARIO de `now` (noviembre → H2)', () => {
+    expect(budgetPeriodPresetRange('semester', NOW)).toEqual({
+      from: '2026-07-01',
+      to: '2026-12-31',
+    });
+  });
+
+  it('`semester` en marzo → H1', () => {
+    const march = new Date(2026, 2, 15);
+    expect(budgetPeriodPresetRange('semester', march)).toEqual({
+      from: '2026-01-01',
+      to: '2026-06-30',
+    });
+  });
+
+  it('todo preset devuelve un rango coherente (`to >= from`) y válido para budgetPeriodRange', () => {
+    const presets = ['thisMonth', 'nextMonth', 'quarter', 'semester'] as const;
+    for (const preset of presets) {
+      const range = budgetPeriodPresetRange(preset, NOW);
+      expect(range.to >= range.from).toBe(true);
+      // El rango del preset es aceptado por `budgetPeriodRange` sin fallback.
+      expect(budgetPeriodRange(range.from, range.to, NOW)).toEqual(range);
+    }
+  });
+});
+
+describe('extractCalendarDate (Ola 3 · F7)', () => {
+  it('extrae la fecha de calendario de `YYYY-MM-DD` y de ISO con hora', () => {
+    expect(extractCalendarDate('2026-11-15')).toBe('2026-11-15');
+    expect(extractCalendarDate('2026-11-15T04:00:00.000Z')).toBe('2026-11-15');
+    expect(extractCalendarDate(' 2026-11-15 ')).toBe('2026-11-15');
+  });
+
+  it('devuelve `null` para fechas que no existen o valores no fecha', () => {
+    expect(extractCalendarDate('2026-02-30')).toBeNull();
+    expect(extractCalendarDate('2026-13-01')).toBeNull();
+    expect(extractCalendarDate('basura')).toBeNull();
+    expect(extractCalendarDate('')).toBeNull();
+    expect(extractCalendarDate(null)).toBeNull();
+    expect(extractCalendarDate(undefined)).toBeNull();
   });
 });

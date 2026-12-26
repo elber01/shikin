@@ -9,7 +9,7 @@
 - **Skills:** `destructive_undo`
 - **Rutas:** `src/app/api/undo/route.ts`, `src/app/api/undo/import-batch-receipt/route.ts`, `src/app/api/transactions/[id]/route.ts` (DELETE), `src/app/api/accounts/[id]/route.ts` (DELETE), `src/app/api/categories/[id]/route.ts` (DELETE), `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts` (DELETE)
 - **Servicio:** `src/lib/services/undo-service.ts`, `src/lib/services/undo-receipt.ts`
-- **Última actualización:** `2026-12-01`
+- **Última actualización:** `2026-12-26` (Ola 3 · F2: `BudgetItemUndoSnapshot` gana `currency` — ver §2)
 
 ## 1. Objetivo
 
@@ -58,13 +58,24 @@ Los snapshots están **DERIVADOS** de los DTOs (`src/types/db.ts`) con
 | `TransactionUndoSnapshot` | `id, type, amount, currency, fromAccountId, toAccountId, categoryId, description, occurredOn, tags, importSource, createdAt, updatedAt` |
 | `AccountUndoSnapshot` | `id, name, accountType, subType, currency, currentBalance, institution, lastFour` |
 | `CategoryUndoSnapshot` | `id, name, nameEs, nameEn, icon, color, direction, isSystem, sortOrder` |
-| `BudgetItemUndoSnapshot` | `id, budgetId, categoryId, plannedAmount, alertThresholdPct` |
+| `BudgetItemUndoSnapshot` | `id, budgetId, categoryId, plannedAmount, currency, alertThresholdPct` |
 | `ImportBatchUndoSnapshot` | `{ batchId, transactions: [{ id, updatedAt, tags, importSource: 'csv'\|'bank' }] }` |
 
 Derivar el snapshot del DTO garantiza que **el hash del recibo no cambia**
 (los mismos nombres de campo ⇒ el mismo `stableStringify` ⇒ la misma firma)
 y que el snapshot queda atado al schema: si el schema cambia, el snapshot
 cambia con él.
+
+⚠️ **Excepción documentada (Ola 3 · F2, 26-dic-2026):**
+`BudgetItemUndoSnapshot` ganó `currency` ⇒ el hash del recibo de partida
+**cambia de shape**. Los recibos de partida emitidos antes de ese deploy
+(5 campos) ya no verifiquen contra el snapshot parseado (6 campos — el
+parser aplica el fallback canónico `'USD'` a un `currency` ausente) y fallan
+con `invalid_undo_payload` **sin ninguna escritura**. Aceptable por diseño:
+la ventana de undo es de **10 segundos** (`UNDO_WINDOW_MS`), así que solo se
+pierden restauraciones en vuelo justo en el instante del deploy. Los
+demás kinds (`transaction`, `account`, `category`, `import_batch`) conservan
+su shape intacto.
 
 ### `POST /api/undo/import-batch-receipt`
 

@@ -65,6 +65,9 @@ export interface FakeBudgetItemRow {
   budgetId: string;
   categoryId: string;
   plannedAmount: number;
+  // Ola 3 · F2: moneda del planificado (el restore la escribe desde el
+  // snapshot; el snapshot la garantiza vía `parseBudgetItemSnapshot`).
+  currency: string;
   alertThresholdPct: number;
 }
 

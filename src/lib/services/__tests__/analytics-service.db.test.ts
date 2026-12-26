@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { db } from '@/lib/db';
 import {
   getBudgetProgressForUser,
@@ -18,7 +18,20 @@ import {
  *   `currency` es la moneda MÁS FRECUENTE (estadística, no conversión),
  * - el progreso de presupuesto usa el periodo PROPIO del presupuesto,
  * - TODO lo que se lee está SCOPEADO por `userId`.
+ *
+ * Ola 3 · F2 — `convertPlanned` (opt-in): el wire v1 sigue devolviendo
+ * `planned` TAL CUAL; la conversión sólo se prueba con el flag encendido. El
+ * lector de tasas FX es un stub controlado (cero red real y cero interferencia
+ * con la BD temporal compartida — `transactions-service.db.test.ts` hace
+ * `deleteMany({})` sobre `FxRateSnapshot`).
  */
+const fxStub = vi.hoisted(() => ({
+  latestRates: null as Record<string, number> | null,
+}));
+
+vi.mock('@/lib/services/fx-service', () => ({
+  getLatestCachedRates: async () => fxStub.latestRates,
+}));
 
 const USER_C = 'user-an-c';
 const USER_D = 'user-an-d';
@@ -447,5 +460,233 @@ describe('analytics-service — patrimonio, resumen y presupuesto', () => {
   it('sin presupuesto la lista de partidas está vacía (sin inventar datos)', async () => {
     const result = await getBudgetProgressForUser(USER_D, { kind: 'month', month: '2026-11' }, 'USD');
     expect(result.items).toEqual([]);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Ola 3 · F2 — progreso multi-moneda (`convertPlanned` opt-in) y F7 —
+  // periodo multi-mes del presupuesto.
+  // ───────────────────────────────────────────────────────────────────────────
+
+  describe('presupuestos multi-moneda y multi-mes (Ola 3 · F2/F7)', () => {
+    const USER_F = 'user-an-f';
+    const ACC_F = 'acc-an-f';
+    const CAT_F = 'cat-an-f';
+    const BUDGET_F = 'budget-an-f';
+    const ITEM_F_DOP = 'budget-an-f-item-dop';
+
+    const USER_G = 'user-an-g';
+    const ACC_G = 'acc-an-g';
+    const CAT_G = 'cat-an-g';
+    const BUDGET_G = 'budget-an-g';
+    const ITEM_G = 'budget-an-g-item';
+
+    /** Tasas de prueba: 1 USD = 62 DOP (mapa completo, como exige el parser). */
+    const RATES_62: Record<string, number> = {
+      USD: 1,
+      DOP: 62,
+      EUR: 0.9,
+      USDT: 1,
+      BTC: 0.00001,
+    };
+
+    beforeAll(async () => {
+      // Usuario F: presupuesto con una partida planificada en DOP.
+      await db.user.create({
+        data: {
+          id: USER_F,
+          email: 'an-f@example.invalid',
+          name: 'AN F',
+          passwordHash: 'not-a-real-hash',
+          baseCurrency: 'USD',
+          preferredLang: 'es',
+        },
+      });
+      await db.account.create({
+        data: { id: ACC_F, userId: USER_F, name: 'Cuenta F', accountType: 'asset', currency: 'USD', currentBalance: 0 },
+      });
+      await db.category.create({
+        data: { id: CAT_F, userId: USER_F, name: 'F Food', nameEs: 'Comida F', direction: 'expense' },
+      });
+      await db.budget.create({
+        data: {
+          id: BUDGET_F,
+          userId: USER_F,
+          name: 'Presupuesto F',
+          period: 'monthly',
+          startDate: new Date(2026, 10, 1, 12, 0, 0),
+          endDate: new Date(2026, 10, 30, 12, 0, 0),
+          items: {
+            create: {
+              id: ITEM_F_DOP,
+              categoryId: CAT_F,
+              plannedAmount: 6200,
+              currency: 'DOP',
+              alertThresholdPct: 80,
+            },
+          },
+        },
+      });
+      // Gasto de noviembre en USD (doble entrada: real → x_<categoryId>).
+      await db.transaction.create({
+        data: {
+          id: 'tx-an-f-nov',
+          userId: USER_F,
+          type: 'expense',
+          amount: 62,
+          currency: 'USD',
+          fromAccountId: ACC_F,
+          toAccountId: `x_${CAT_F}`,
+          categoryId: CAT_F,
+          description: 'Comida F de noviembre',
+          occurredOn: new Date(2026, 10, 15, 12, 0, 0),
+        },
+      });
+
+      // Usuario G: presupuesto MULTI-MES (octubre → diciembre) con gasto en
+      // los tres meses (F7: el scope `budget_period` mide TODO el rango).
+      await db.user.create({
+        data: {
+          id: USER_G,
+          email: 'an-g@example.invalid',
+          name: 'AN G',
+          passwordHash: 'not-a-real-hash',
+          baseCurrency: 'USD',
+          preferredLang: 'es',
+        },
+      });
+      await db.account.create({
+        data: { id: ACC_G, userId: USER_G, name: 'Cuenta G', accountType: 'asset', currency: 'USD', currentBalance: 0 },
+      });
+      await db.category.create({
+        data: { id: CAT_G, userId: USER_G, name: 'G Food', nameEs: 'Comida G', direction: 'expense' },
+      });
+      await db.budget.create({
+        data: {
+          id: BUDGET_G,
+          userId: USER_G,
+          name: 'Presupuesto G (trimestre)',
+          period: 'quarterly',
+          startDate: new Date(2026, 9, 1, 12, 0, 0),
+          endDate: new Date(2026, 11, 31, 12, 0, 0),
+          items: {
+            create: {
+              id: ITEM_G,
+              categoryId: CAT_G,
+              plannedAmount: 300,
+              currency: 'USD',
+              alertThresholdPct: 80,
+            },
+          },
+        },
+      });
+      await db.transaction.createMany({
+        data: [
+          {
+            id: 'tx-an-g-oct',
+            userId: USER_G,
+            type: 'expense',
+            amount: 100,
+            currency: 'USD',
+            fromAccountId: ACC_G,
+            toAccountId: `x_${CAT_G}`,
+            categoryId: CAT_G,
+            occurredOn: new Date(2026, 9, 10, 12, 0, 0),
+          },
+          {
+            id: 'tx-an-g-nov',
+            userId: USER_G,
+            type: 'expense',
+            amount: 100,
+            currency: 'USD',
+            fromAccountId: ACC_G,
+            toAccountId: `x_${CAT_G}`,
+            categoryId: CAT_G,
+            occurredOn: new Date(2026, 10, 10, 12, 0, 0),
+          },
+          {
+            id: 'tx-an-g-dic',
+            userId: USER_G,
+            type: 'expense',
+            amount: 100,
+            currency: 'USD',
+            fromAccountId: ACC_G,
+            toAccountId: `x_${CAT_G}`,
+            categoryId: CAT_G,
+            occurredOn: new Date(2026, 11, 10, 12, 0, 0),
+          },
+        ],
+      });
+    });
+
+    afterAll(async () => {
+      await db.user.deleteMany({ where: { id: { in: [USER_F, USER_G] } } });
+    });
+
+    beforeEach(() => {
+      fxStub.latestRates = null;
+    });
+
+    it('POR DEFECTO `planned` se devuelve TAL CUAL (wire v1 congelado)', async () => {
+      // Aunque haya tasas vivas disponibles, sin opt-in no se convierte.
+      fxStub.latestRates = RATES_62;
+
+      const result = await getBudgetProgressForUser(
+        USER_F,
+        { kind: 'month', month: '2026-11' },
+        'USD'
+      );
+
+      expect(result.items).toHaveLength(1);
+      expect(result.items[0].planned).toBe(6200); // DOP crudo, sin convertir
+      expect(result.items[0].spent).toBe(62);
+    });
+
+    it('con `convertPlanned: true` el planned se convierte de item.currency a baseCurrency', async () => {
+      fxStub.latestRates = RATES_62; // 1 USD = 62 DOP
+
+      const result = await getBudgetProgressForUser(
+        USER_F,
+        { kind: 'month', month: '2026-11' },
+        'USD',
+        { convertPlanned: true }
+      );
+
+      // 6200 DOP / 62 = 100 USD ⇒ magnitudes homogéneas con `spent`.
+      expect(result.items[0].planned).toBe(100);
+      expect(result.items[0].spent).toBe(62);
+      expect(result.items[0].remaining).toBe(38);
+      expect(result.items[0].pct).toBe(62);
+    });
+
+    it('sin caché FX el planned convertido degrada a las tasas estáticas FX_RATES', async () => {
+      fxStub.latestRates = null; // sin snapshot ⇒ fallback estático (DOP: 60.5)
+
+      const result = await getBudgetProgressForUser(
+        USER_F,
+        { kind: 'month', month: '2026-11' },
+        'USD',
+        { convertPlanned: true }
+      );
+
+      expect(result.items[0].planned).toBeCloseTo(6200 / 60.5, 6);
+    });
+
+    it('el scope `budget_period` de un presupuesto MULTI-MES mide el gasto de TODO el rango (F7)', async () => {
+      const result = await getBudgetProgressForUser(
+        USER_G,
+        { kind: 'budget_period', now: new Date(2026, 11, 15) },
+        'USD'
+      );
+
+      expect(result.period).toEqual({
+        from: '2026-10-01',
+        to: '2026-12-31',
+        scope: 'budget_period',
+      });
+      // 100 (oct) + 100 (nov) + 100 (dic) = 300 ⇒ el rango completo, no un mes.
+      expect(result.items[0].spent).toBe(300);
+      expect(result.items[0].planned).toBe(300);
+      expect(result.items[0].pct).toBe(100);
+    });
   });
 });

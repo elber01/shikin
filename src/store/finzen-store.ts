@@ -172,6 +172,8 @@ interface FinZenState {
     categoryId: string;
     plannedAmount: number;
     alertThresholdPct?: number;
+    /** Ola 3 · F2: moneda del planificado (def del servidor: `USD`). */
+    currency?: CurrencyCode;
   }) => Promise<void>;
   updateBudgetItem: (
     budgetId: string,
@@ -179,6 +181,18 @@ interface FinZenState {
     patch: BudgetItemPatch
   ) => Promise<void>;
   deleteBudgetItem: (id: string) => Promise<UndoDeletion<BudgetItemUndoSnapshot>>;
+  /** Ola 3 · F7: crea un presupuesto (con periodo opcional). */
+  createBudget: (input: {
+    name?: string;
+    period?: string;
+    startDate?: string;
+    endDate?: string;
+  }) => Promise<Budget>;
+  /** Ola 3 · F7: edita nombre/periodo de un presupuesto existente. */
+  updateBudget: (
+    budgetId: string,
+    patch: { name?: string; startDate?: string; endDate?: string }
+  ) => Promise<void>;
   addCategory: (cat: CategoryInput) => Promise<Category>;
   updateCategory: (id: string, patch: CategoryPatch) => Promise<void>;
   deleteCategory: (id: string) => Promise<UndoDeletion<CategoryUndoSnapshot>>;
@@ -673,6 +687,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
             categoryId: item.categoryId,
             plannedAmount: Number(item.plannedAmount),
             alertThresholdPct: item.alertThresholdPct,
+            // Ola 3 · F2: moneda del planificado (JSON.stringify omite `undefined`
+            // ⇒ el servidor aplica el default `USD`).
+            currency: item.currency,
           }),
         }
       );
@@ -724,6 +741,28 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
             ),
           }
         : null,
+    }));
+  },
+
+  // Ola 3 · F7 — el presupuesto pasa a tener edición propia (nombre +
+  // periodo multi-mes). La respuesta del servidor es la fila con sus items
+  // (mismo shape que `POST /api/budgets`).
+  createBudget: async (input) => {
+    const budget = await apiFetch<Budget>('/api/budgets', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    set({ budget });
+    return budget;
+  },
+
+  updateBudget: async (budgetId, patch) => {
+    const updated = await apiFetch<Budget>(`/api/budgets/${budgetId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    set((s) => ({
+      budget: s.budget && s.budget.id === budgetId ? updated : s.budget,
     }));
   },
 

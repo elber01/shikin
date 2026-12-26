@@ -147,6 +147,10 @@ function parseBudgetItemSnapshot(value: unknown): BudgetItemUndoSnapshot | null 
     budgetId: value.budgetId,
     categoryId: value.categoryId,
     plannedAmount: value.plannedAmount,
+    // Ola 3 · F2: moneda de la partida. Ausente (snapshot previo al deploy)
+    // o inválida ⇒ fallback canónico 'USD' (el default del schema). Los
+    // recibos del shape viejo fallan por hash — documentado en undo.md.
+    currency: isCurrencyCode(value.currency) ? value.currency : 'USD',
     alertThresholdPct: value.alertThresholdPct,
   };
 }
@@ -484,6 +488,7 @@ async function restoreBudgetItem(
       existing.budgetId === snapshot.budgetId &&
       existing.categoryId === snapshot.categoryId &&
       existing.plannedAmount === snapshot.plannedAmount &&
+      existing.currency === snapshot.currency &&
       existing.alertThresholdPct === snapshot.alertThresholdPct;
 
     if (sameContent) {
@@ -533,6 +538,9 @@ async function restoreBudgetItem(
       budgetId: snapshot.budgetId,
       categoryId: snapshot.categoryId,
       plannedAmount: snapshot.plannedAmount,
+      // Ola 3 · F2: `parseBudgetItemSnapshot` garantiza `CurrencyCode`
+      // (fallback canónico 'USD') ⇒ la escritura nunca ve un valor inválido.
+      currency: snapshot.currency,
       alertThresholdPct: snapshot.alertThresholdPct,
     },
   });

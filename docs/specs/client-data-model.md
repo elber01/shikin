@@ -55,7 +55,7 @@ las **columnas aditivas** de la Ola 3 (tabla siguiente).
 | `AccountDto` | `Prisma.AccountGetPayload<{}>` + `Jsonify` | `currency → CurrencyCode` |
 | `CategoryDto` | `Prisma.CategoryGetPayload<{}>` + `Jsonify` | — |
 | `TransactionDto` | `Prisma.TransactionGetPayload<{ include: { category: true } }>` + `Jsonify` | `type → TransactionType`, `currency → CurrencyCode`, `category?` **opcional**, `userId?` **opcional** |
-| `BudgetItemDto` | `BudgetRow['items'][number]` + `Jsonify` | `createdAt?` **opcional**, `category?` **opcional y nullable** |
+| `BudgetItemDto` | `BudgetRow['items'][number]` + `Jsonify` | `currency → CurrencyCode` (**Ola 3 · F2**), `createdAt?` **opcional**, `category?` **opcional y nullable** |
 | `BudgetDto` | `Prisma.BudgetGetPayload<{ include: { items: { include: { category: true } } } }>` + `Jsonify` | `items: BudgetItemDto[]` |
 
 **Ola 3 · Fase 0 (columnas aditivas — derivación automática, 26-dic-2026):**
@@ -66,7 +66,7 @@ el schema ganó tres columnas que los DTOs **heredan sin tocar este fichero**
 |---|---|---|
 | `Transaction.fxRateUsd` (`Float?`) | `TransactionDto.fxRateUsd: number \| null` | `null` si ausente/inválida (fila previa a la Ola 3 o USD) — no descarta la fila |
 | `Account.openingBalance` (`Float @default(0)`) | `AccountDto.openingBalance: number` | ausente/inválida ⇒ `0` (default del schema) — no descarta la fila |
-| `BudgetItem.currency` (`String @default("USD")`) | `BudgetItemDto.currency: string` | inválida/ausente ⇒ `'USD'` (fallback canónico, misma política que `AccountDto`/`TransactionDto`) |
+| `BudgetItem.currency` (`String @default("USD")`) | `BudgetItemDto.currency: CurrencyCode` (**estrechado — Ola 3 · F2**, misma política que `AccountDto`/`TransactionDto`) | inválida/ausente ⇒ `'USD'` (fallback canónico en `normalizeBudgetItem`; el servicio valida con `isCurrencyCode` antes de escribir) |
 
 La normalización los cubre (`src/lib/finzen/dto-normalize.ts` — `optNumber`
 nuevo para `fxRateUsd`); la fila optimista del store lleva `fxRateUsd: null`

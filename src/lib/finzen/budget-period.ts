@@ -28,8 +28,12 @@ export interface BudgetPeriodRange {
  * Se usa la parte de calendario del valor guardado (los presupuestos se
  * guardan como `YYYY-MM-DD` o como ISO con hora): el periodo de un
  * presupuesto es un rango de DÍAS, no un instante.
+ *
+ * Exportada (Ola 3 · F7): la valida el servicio de presupuestos antes de
+ * escribir un periodo — una fecha que no existe en el calendario
+ * (`2026-02-30`) devuelve `null`.
  */
-function calendarDate(value: string | null | undefined): string | null {
+export function extractCalendarDate(value: string | null | undefined): string | null {
   if (!value) return null;
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
   if (!match) return null;
@@ -52,8 +56,8 @@ export function budgetPeriodRange(
   endDate: string | null | undefined,
   now: Date
 ): BudgetPeriodRange {
-  const from = calendarDate(startDate);
-  const to = calendarDate(endDate);
+  const from = extractCalendarDate(startDate);
+  const to = extractCalendarDate(endDate);
 
   // Rango completo: el presupuesto abarca varios meses (o uno).
   if (from && to && to >= from) return { from, to };
@@ -68,4 +72,61 @@ export function budgetPeriodRange(
   const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const month = monthKeyRange(monthKey);
   return month ?? { from: toLocalDateString(now), to: toLocalDateString(now) };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Presets de periodo (Ola 3 · F7 — spec `docs/specs/budgets.md` §6 regla 10)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Presets de periodo del diálogo de presupuestos (excl. `custom`: se escribe). */
+export type BudgetPeriodPreset = 'thisMonth' | 'nextMonth' | 'quarter' | 'semester';
+
+/** Clave `YYYY-MM` de un mes (`monthIndex` 0-based). */
+function monthKeyOf(year: number, monthIndex: number): string {
+  return `${year}-${String(monthIndex + 1).padStart(2, '0')}`;
+}
+
+/** Rango del mes natural (`monthIndex` 0-based); la clave siempre es válida. */
+function naturalMonthRange(year: number, monthIndex: number): BudgetPeriodRange {
+  const key = monthKeyOf(year, monthIndex);
+  // `monthKeyRange` sólo falla con una clave mal formada (imposible aquí);
+  // el fallback hace la función TOTAL sin lanzar.
+  return monthKeyRange(key) ?? { from: `${key}-01`, to: `${key}-01` };
+}
+
+/**
+ * Rango (inclusivo) de un preset de periodo, relativo a `now`:
+ *
+ * - `thisMonth` → el mes natural de `now`.
+ * - `nextMonth` → el mes siguiente (cruza año sin problema).
+ * - `quarter` → el trimestre CALENDARIO de `now` (Ene–Mar, Abr–Jun,
+ *   Jul–Sep, Oct–Dic).
+ * - `semester` → el semestre CALENDARIO de `now` (Ene–Jun, Jul–Dic).
+ *
+ * Módulo PURO (mismo fichero que `budgetPeriodRange`): lo consumen el
+ * diálogo de la UI y sus tests. El rango resultante SIEMPRE cumple
+ * `to >= from` y cae dentro de meses naturales reales (incl. bisiestos:
+ * `monthKeyRange` resuelve 29-feb).
+ */
+export function budgetPeriodPresetRange(
+  preset: BudgetPeriodPreset,
+  now: Date
+): BudgetPeriodRange {
+  const year = now.getFullYear();
+  const month = now.getMonth(); // 0-based
+
+  if (preset === 'thisMonth') return naturalMonthRange(year, month);
+  if (preset === 'nextMonth') {
+    const next = new Date(year, month + 1, 1);
+    return naturalMonthRange(next.getFullYear(), next.getMonth());
+  }
+
+  const firstMonth =
+    preset === 'quarter' ? Math.floor(month / 3) * 3 : Math.floor(month / 6) * 6;
+  const lastMonth = firstMonth + (preset === 'quarter' ? 2 : 5);
+
+  return {
+    from: naturalMonthRange(year, firstMonth).from,
+    to: naturalMonthRange(year, lastMonth).to,
+  };
 }

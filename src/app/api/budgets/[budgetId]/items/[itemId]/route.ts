@@ -5,7 +5,7 @@ import {
   updateBudgetItemForUser,
 } from '@/lib/services/budgets-service';
 
-// PATCH /api/budgets/[budgetId]/items/[itemId] — update plannedAmount and/or alertThresholdPct
+// PATCH /api/budgets/[budgetId]/items/[itemId] — update plannedAmount, alertThresholdPct and/or currency
 export async function PATCH(
   req: Request,
   { params }: { params: Promise<{ budgetId: string; itemId: string }> }
@@ -19,13 +19,15 @@ export async function PATCH(
 
   // 1. Parse body (transporte)
   const body = await req.json();
-  const { plannedAmount, alertThresholdPct } = body ?? {};
+  const { plannedAmount, alertThresholdPct, currency } = body ?? {};
 
-  // 2. Servicio (ownership + validación de `plannedAmount`).
-  //    `plannedAmount` inválido → 422 invalid_amount (antes escribía `NaN`).
+  // 2. Servicio (ownership + validación de `plannedAmount` y `currency`).
+  //    `plannedAmount` inválido → 422 invalid_amount (antes escribía `NaN`);
+  //    `currency` fuera del enum → 422 invalid_currency (Ola 3 · F2).
   const result = await updateBudgetItemForUser(userId, budgetId, itemId, {
     plannedAmount,
     alertThresholdPct,
+    currency,
   });
 
   if (!result.ok) {

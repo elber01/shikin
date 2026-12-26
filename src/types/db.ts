@@ -115,11 +115,17 @@ export type BudgetItemRow = BudgetRow['items'][number];
  *   `createdAt` (esa ruta no se cambia en esta fase).
  * - `category` es **opcional y nullable** por la misma razón (el service lo
  *   declara nullable); el resto de campos vienen del servidor.
+ * - `currency` se **estrencha a `CurrencyCode`** (misma política que
+ *   `AccountDto`/`TransactionDto`: `currency` es un enum cerrado del dominio;
+ *   Ola 3 · F2). La frontera lo garantiza: `normalizeBudgetItem` aplica el
+ *   fallback canónico `'USD'` y el servicio valida con `isCurrencyCode` antes
+ *   de escribir.
  */
 export type BudgetItemDto = Omit<
   Jsonify<BudgetItemRow>,
-  'createdAt' | 'category'
+  'createdAt' | 'category' | 'currency'
 > & {
+  currency: CurrencyCode;
   createdAt?: string;
   category?: CategoryDto | null;
 };
@@ -172,5 +178,5 @@ export type CategoryPatch = CategoryInput;
 
 /** Edición parcial de una partida de presupuesto (ausente = no tocar). */
 export type BudgetItemPatch = Partial<
-  Pick<BudgetItemDto, 'plannedAmount' | 'alertThresholdPct'>
+  Pick<BudgetItemDto, 'plannedAmount' | 'alertThresholdPct' | 'currency'>
 >;

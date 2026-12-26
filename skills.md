@@ -85,8 +85,8 @@
 - **Descripción:** Progreso por categoría contra el presupuesto (gastado vs planificado) en un periodo.
 - **Ubicación Backend:** `src/app/api/v1/budget-progress/route.ts` + `getBudgetProgressForUser()` en `src/lib/services/analytics-service.ts`.
 - **Entrada:** `{ userId: string, month?: "YYYY-MM" }` — **sin** `month`: el periodo es el **propio del presupuesto** (`startDate`…`endDate`, `budgetPeriodRange`); **con** `month` válido: el mes natural; `month` inválido → `400 invalid_month`.
-- **Salida:** `{ success, currency, period: { from, to, scope }, count, budgetProgress: [{ category, categoryEs, icon, planned, spent, remaining, pct, threshold }] }` — `spent` convertido a `baseCurrency`; `planned` se devuelve **tal cual** (el modelo `BudgetItem` no tiene moneda).
-- **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`). `planned` y `spent` son magnitudes **heterogéneas** (el modelo no tiene moneda): es un límite conocido documentado en la spec. **Ola 3 (spec-first 26-dic-2026, schema listo, código pendiente):** `BudgetItem.currency` da moneda propia al planificado (`SDD.md` §4.4) — pero el wire v1 **no cambia**: `planned` se sigue devolviendo tal cual (contrato congelado; la columna no se proyecta al wire v1). La alineación `spent`→moneda de la partida y el progreso multi-moneda llegan con la implementación (`docs/specs/budgets.md` §6 regla 9 + `docs/specs/fx-rates.md`); el límite de heterogeneidad **sigue vigente en v1** hasta una decisión de contrato aparte.
+- **Salida:** `{ success, currency, period: { from, to, scope }, count, budgetProgress: [{ category, categoryEs, icon, planned, spent, remaining, pct, threshold }] }` — `spent` convertido a `baseCurrency`; `planned` se devuelve **tal cual** (contrato v1 congelado; `BudgetItem.currency` existe desde la Ola 3 pero **no** se proyecta al wire v1).
+- **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`). En el wire v1, `planned` y `spent` siguen siendo magnitudes **heterogéneas** hasta una decisión de contrato aparte (límite documentado en la spec). **Ola 3 · F2 (implementada 26-dic-2026):** `BudgetItem.currency` da moneda propia al planificado (`SDD.md` §4.4). El wire v1 **no cambia** (`planned` se sigue devolviendo tal cual — contrato congelado). La conversión a magnitudes homogéneas vive **fuera** de v1: el servicio interno `getBudgetProgressForUser()` tiene opt-in `options.convertPlanned` (convierte `planned` de `item.currency` a `baseCurrency` con las tasas de la caché FX; default `false` ⇒ comportamiento byte-idéntico) y la UI interna convierte en cliente con las tasas vivas del store (`docs/specs/budgets.md` §6 regla 9 + `docs/specs/fx-rates.md`).
 - **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** 🚀 expuesta como tool MCP (tool: `budget_progress`).
 - **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` · `scripts/e2e-phase1-services.js` · paridad con la UI (`budgets-view.tsx` usa el mismo `budgetPeriodRange`). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
@@ -207,34 +207,34 @@
 ### `add_budget_item`
 - **Descripción:** Añade una partida (categoría + monto planificado + umbral de alerta) a un presupuesto **existente**.
 - **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/route.ts` + `addBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
-- **Entrada:** `{ categoryId: string, plannedAmount: number, alertThresholdPct?: number (def 80, clamp 1..100) }`
-- **Salida:** `201 { id, budgetId, categoryId, plannedAmount, alertThresholdPct, category: {…} }`
-- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. **Incremento B (implementado 16-dic-2026):** «de sistema» es estricto — solo `userId: null` **Y** `isSystem: true` (una `isSystem: true` privada de otro usuario **no** autoriza); y `POST /api/budgets` valida su lote de items igual que aquí (`422 invalid_category`, lote sin escrituras) — `docs/specs/security-hardening.md`. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar. Ruta **interna** (sesión NextAuth), no v1 pública. **Ola 3 (spec-first 26-dic-2026, pendiente de implementación):** la partida gana moneda propia (`currency`, def `USD`) — columna del schema desde la Fase 0 (`SDD.md` §4.4); el servicio la aceptará con el guard canónico (`422 invalid_currency` **propuesto**, aún no emitido — ver `docs/specs/budgets.md` §2/§6 regla 9). El wire v1 no se toca.
-- **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto inexistente o de otro usuario) · `422 invalid_category` (categoría inexistente o de otro usuario) · `422 invalid_amount` (no finito o < 0).
+- **Entrada:** `{ categoryId: string, plannedAmount: number, alertThresholdPct?: number (def 80, clamp 1..100), currency?: "USD"|"DOP"|"EUR"|"USDT"|"BTC" (def "USD" — enum cerrado, guard canónico `isCurrencyCode`) }`
+- **Salida:** `201 { id, budgetId, categoryId, plannedAmount, currency, alertThresholdPct, category: {…} }`
+- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. **Incremento B (implementado 16-dic-2026):** «de sistema» es estricto — solo `userId: null` **Y** `isSystem: true` (una `isSystem: true` privada de otro usuario **no** autoriza); y `POST /api/budgets` valida su lote de items igual que aquí (`422 invalid_category`, lote sin escrituras) — `docs/specs/security-hardening.md`. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar. Ruta **interna** (sesión NextAuth), no v1 pública. **Ola 3 · F2 (implementada 26-dic-2026):** la partida tiene moneda propia (`currency`, def `USD` — columna del schema desde la Fase 0, `SDD.md` §4.4); el servicio la valida con el guard canónico (`422 invalid_currency`, 0 escrituras) y la proyecta en el wire interno. El wire v1 **no** se toca (contrato congelado).
+- **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto inexistente o de otro usuario) · `422 invalid_category` (categoría inexistente o de otro usuario) · `422 invalid_amount` (no finito o < 0) · `422 invalid_currency` (moneda fuera del enum cerrado).
 - **Estado MCP:** 🔧 extraer (servicio ya separado; falta exponerla como tool).
-- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` · manual en la UI (Presupuestos → añadir partida a un presupuesto existente → recargar → persiste).
+- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (moneda válida persistida; moneda inválida → `invalid_currency`, 0 escrituras) · manual en la UI (Presupuestos → añadir partida a un presupuesto existente → recargar → persiste).
 - **Spec:** `docs/specs/budgets.md`
 
 ### `update_budget_item`
 - **Descripción:** Edita el monto planificado y/o el umbral de alerta de una partida existente.
 - **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts` + `updateBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
-- **Entrada:** `{ plannedAmount?: number, alertThresholdPct?: number (1..100) }` — ausente = no tocar.
-- **Salida:** `200 { …partida… }`
-- **Notas:** el presupuesto y la partida deben pertenecer al usuario (ownership primero); `plannedAmount` se valida (finito y ≥ 0) para **no escribir `NaN`**; el umbral se acota a 1..100. Ruta **interna** (sesión NextAuth). **Ola 3 (spec-first, pendiente):** edición de la moneda de la partida (`currency?` — propuesto, con guard canónico; `docs/specs/budgets.md` §6 regla 9). El wire v1 no se toca.
-- **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto o partida inexistente o ajena) · `422 invalid_amount` (no finito o < 0).
+- **Entrada:** `{ plannedAmount?: number, alertThresholdPct?: number (1..100), currency?: "USD"|"DOP"|"EUR"|"USDT"|"BTC" }` — ausente = no tocar.
+- **Salida:** `200 { …partida (incluye `currency`)… }`
+- **Notas:** el presupuesto y la partida deben pertenecer al usuario (ownership primero); `plannedAmount` se valida (finito y ≥ 0) para **no escribir `NaN`**; el umbral se acota a 1..100. Ruta **interna** (sesión NextAuth). **Ola 3 · F2 (implementada 26-dic-2026):** edición de la moneda de la partida (`currency?` — enum cerrado con guard canónico; `docs/specs/budgets.md` §6 regla 9). El wire v1 no se toca.
+- **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto o partida inexistente o ajena) · `422 invalid_amount` (no finito o < 0) · `422 invalid_currency` (moneda fuera del enum cerrado).
 - **Estado MCP:** 🔧 extraer (servicio ya separado: `updateBudgetItemForUser()`; falta exponerla como tool).
-- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (ownership → `not_found`; `plannedAmount` inválido → `invalid_amount`, 0 escrituras).
+- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (ownership → `not_found`; `plannedAmount` inválido → `invalid_amount`, 0 escrituras; `currency` inválida → `invalid_currency`, 0 escrituras).
 - **Spec:** `docs/specs/budgets.md`
 
 ### `delete_budget_item`
 - **Descripción:** Elimina una partida de un presupuesto propio y devuelve el snapshot que permite restaurarla con su ID original.
 - **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts` + `deleteBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
 - **Entrada:** `{ userId, budgetId, itemId }` (los ids viajan en la URL).
-- **Salida:** `200 { success: true, deleted: {…}, undoReceipt: "…" }`
-- **Notas:** la partida se borra; las transacciones de la categoría **no** se tocan (la categoría es un eje de clasificación, no un asiento). El DELETE **emite recibo HMAC de undo** (ver `docs/specs/undo.md`). Ruta **interna** (sesión NextAuth).
+- **Salida:** `200 { success: true, deleted: {…snapshot…}, undoReceipt: "…" }` — el snapshot incluye `currency` desde la Ola 3 · F2.
+- **Notas:** la partida se borra; las transacciones de la categoría **no** se tocan (la categoría es un eje de clasificación, no un asiento). El DELETE **emite recibo HMAC de undo** (ver `docs/specs/undo.md`). Ruta **interna** (sesión NextAuth). **Ola 3 · F2:** `BudgetItemUndoSnapshot` ganó `currency` ⇒ el hash del recibo cambia de shape (los recibos de partida en vuelo desde un deploy anterior fallan — ventana de 10 s; documentado en `docs/specs/undo.md`).
 - **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto o partida inexistente o ajena).
 - **Estado MCP:** 🔧 extraer (servicio ya separado: `deleteBudgetItemForUser()`; falta exponerla como tool).
-- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` · manual en la UI + harness.
+- **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (el snapshot incluye `currency`) · `src/lib/services/__tests__/undo-service.test.ts` (restore con `currency`; 0 escrituras en caminos de error) · manual en la UI + harness.
 - **Spec:** `docs/specs/budgets.md` · `docs/specs/undo.md`
 
 ### `recurring_transactions`

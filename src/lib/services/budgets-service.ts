@@ -9,6 +9,9 @@
 
 import { db } from '@/lib/db';
 import type { BudgetItem, Prisma } from '@prisma/client';
+import { isCurrencyCode } from '@/lib/finzen/domain';
+import { extractCalendarDate } from '@/lib/finzen/budget-period';
+import { toLocalDateString } from '@/lib/finzen/date-utils';
 import type { BudgetItemUndoSnapshot } from '@/lib/finzen/undo';
 import { isCategoryAvailableToUser } from '@/lib/services/reference-ownership-core';
 import {
@@ -17,7 +20,13 @@ import {
 } from '@/lib/services/reference-ownership';
 import { issueUndoReceipt } from '@/lib/services/undo-receipt';
 
-export type BudgetItemErrorCode = 'not_found' | 'invalid_category' | 'invalid_amount';
+export type BudgetItemErrorCode =
+  | 'not_found'
+  | 'invalid_category'
+  | 'invalid_amount'
+  // Ola 3 · F2: `currency` de la partida fuera del enum cerrado
+  // (`docs/specs/budgets.md` §4 — el lock v1 no aplica: código interno).
+  | 'invalid_currency';
 
 export interface BudgetItemCategory {
   id: string;
@@ -37,6 +46,8 @@ export interface BudgetItemPublic {
   budgetId: string;
   categoryId: string;
   plannedAmount: number;
+  /** Ola 3 · F2: moneda del planificado (enum cerrado; def `USD`). */
+  currency: string;
   alertThresholdPct: number;
   category: BudgetItemCategory | null;
 }
@@ -58,6 +69,11 @@ export interface AddBudgetItemInput {
   categoryId: string;
   plannedAmount: number;
   alertThresholdPct?: number;
+  /**
+   * Ola 3 · F2: moneda del planificado (enum cerrado `USD|DOP|EUR|USDT|BTC`).
+   * Ausente ⇒ default del schema (`USD`). Inválida ⇒ `invalid_currency`.
+   */
+  currency?: string;
 }
 
 export interface CreateBudgetInput {
@@ -74,12 +90,19 @@ export type BudgetWithItems = Prisma.BudgetGetPayload<{
 
 export type CreateBudgetResult =
   | { ok: true; budget: BudgetWithItems }
-  | { ok: false; code: 'invalid_category'; message: string };
+  | {
+      ok: false;
+      code: 'invalid_category' | 'invalid_currency' | 'invalid_period';
+      message: string;
+    };
 
 /**
  * Crea un presupuesto y sus partidas preservando el contrato interno.
- * Todas las categorías se validan antes de la única escritura: una referencia
- * inexistente o no disponible para el usuario aborta el lote completo.
+ * Todas las categorías y monedas se validan antes de la única escritura: una
+ * referencia inexistente, no disponible para el usuario o una moneda fuera del
+ * enum cierra el lote completo (`0 escrituras`, misma disciplina que
+ * `docs/specs/security-hardening.md`). El periodo (Ola 3 · F7) se valida igual
+ * antes de escribir: fechas reales y `endDate >= startDate`.
  */
 export async function createBudgetForUser(
   userId: string,
@@ -106,15 +129,50 @@ export async function createBudgetForUser(
         message: 'Category not found or not available for this user',
       };
     }
+
+    // Ola 3 · F2: moneda del planificado — enum cerrado con el guard
+    // canónico; inválida aborta el lote ANTES de cualquier escritura.
+    if (items.some((item) => item.currency !== undefined && !isCurrencyCode(item.currency))) {
+      return {
+        ok: false,
+        code: 'invalid_currency',
+        message: 'currency must be one of USD, DOP, EUR, USDT, BTC',
+      };
+    }
   }
 
+  // Periodo (Ola 3 · F7): sin fechas ⇒ mes natural actual (comportamiento de
+  // hoy, intacto). Con AL MENOS un extremo ⇒ se exigen AMBOS, fechas reales
+  // (`YYYY-MM-DD` o ISO con hora) y `endDate >= startDate`: nunca se inventa
+  // la mitad que falta ni se guarda un rango incoherente.
   const now = new Date();
-  const start = input.startDate
-    ? new Date(input.startDate)
-    : new Date(now.getFullYear(), now.getMonth(), 1);
-  const end = input.endDate
-    ? new Date(input.endDate)
-    : new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  const startInput = input.startDate;
+  const endInput = input.endDate;
+  let start: Date;
+  let end: Date;
+  if (startInput === undefined && endInput === undefined) {
+    start = new Date(now.getFullYear(), now.getMonth(), 1);
+    end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+  } else {
+    if (startInput === undefined || endInput === undefined) {
+      return {
+        ok: false,
+        code: 'invalid_period',
+        message: 'startDate and endDate must be provided together',
+      };
+    }
+    const startCal = extractCalendarDate(startInput);
+    const endCal = extractCalendarDate(endInput);
+    if (startCal === null || endCal === null || endCal < startCal) {
+      return {
+        ok: false,
+        code: 'invalid_period',
+        message: 'Budget period must be valid dates with endDate >= startDate',
+      };
+    }
+    start = new Date(startInput);
+    end = new Date(endInput);
+  }
 
   // El nombre automático conserva el idioma preferido del usuario.
   const user = await db.user.findUnique({
@@ -137,6 +195,8 @@ export async function createBudgetForUser(
             create: items.map((item) => ({
               categoryId: item.categoryId,
               plannedAmount: Number(item.plannedAmount),
+              // Ola 3 · F2: `undefined` ⇒ default del schema (`USD`).
+              currency: item.currency,
               alertThresholdPct: item.alertThresholdPct || 80,
             })),
           }
@@ -189,6 +249,17 @@ export async function addBudgetItemForUser(
     };
   }
 
+  // 3b. Currency (Ola 3 · F2) — enum cerrado con el guard canónico
+  // (`isCurrencyCode`); inválida ⇒ 422 y 0 escrituras. Ausente ⇒ default del
+  // schema (`USD`).
+  if (item.currency !== undefined && !isCurrencyCode(item.currency)) {
+    return {
+      ok: false,
+      code: 'invalid_currency',
+      message: 'currency must be one of USD, DOP, EUR, USDT, BTC',
+    };
+  }
+
   // 4. Threshold — clamped to 1..100 (default 80, same as the PATCH route).
   const threshold = Math.min(
     100,
@@ -200,6 +271,8 @@ export async function addBudgetItemForUser(
       budgetId: budget.id,
       categoryId: category.id,
       plannedAmount,
+      // `undefined` ⇒ default del schema (`USD`).
+      currency: item.currency,
       alertThresholdPct: threshold,
     },
     include: { category: true },
@@ -212,6 +285,7 @@ export async function addBudgetItemForUser(
       budgetId: created.budgetId,
       categoryId: created.categoryId,
       plannedAmount: created.plannedAmount,
+      currency: created.currency,
       alertThresholdPct: created.alertThresholdPct,
       category: {
         id: created.category.id,
@@ -253,6 +327,8 @@ export async function listBudgetsForUser(userId: string) {
 export interface UpdateBudgetItemInput {
   plannedAmount?: number;
   alertThresholdPct?: number;
+  /** Ola 3 · F2: moneda del planificado (enum cerrado; inválida ⇒ `invalid_currency`). */
+  currency?: string;
 }
 
 export type UpdateBudgetItemResult =
@@ -296,7 +372,11 @@ export async function updateBudgetItemForUser(
     };
   }
 
-  const data: { plannedAmount?: number; alertThresholdPct?: number } = {};
+  const data: {
+    plannedAmount?: number;
+    alertThresholdPct?: number;
+    currency?: string;
+  } = {};
 
   if (input.plannedAmount !== undefined) {
     const plannedAmount = Number(input.plannedAmount);
@@ -309,6 +389,20 @@ export async function updateBudgetItemForUser(
       };
     }
     data.plannedAmount = plannedAmount;
+  }
+
+  // Ola 3 · F2: moneda del planificado — enum cerrado con el guard canónico;
+  // inválida ⇒ 422 y 0 escrituras.
+  if (input.currency !== undefined) {
+    if (!isCurrencyCode(input.currency)) {
+      return {
+        ok: false,
+        code: 'invalid_currency',
+        message: 'currency must be one of USD, DOP, EUR, USDT, BTC',
+        resource: 'item',
+      };
+    }
+    data.currency = input.currency;
   }
 
   if (input.alertThresholdPct !== undefined) {
@@ -365,6 +459,13 @@ export async function deleteBudgetItemForUser(
     budgetId: item.budgetId,
     categoryId: item.categoryId,
     plannedAmount: item.plannedAmount,
+    // Ola 3 · F2: el snapshot gana `currency` ⇒ el hash del recibo HMAC
+    // cambia de shape (recibos de partida en vuelo desde un deploy anterior
+    // fallan — ventana de 10 s; documentado en `docs/specs/undo.md`).
+    // El snapshot exige `CurrencyCode`: la fila siempre trae una moneda
+    // válida (el servicio valida al escribir; el default del schema es
+    // `USD`), pero el guard mantiene el tipo honesto sin casts.
+    currency: isCurrencyCode(item.currency) ? item.currency : 'USD',
     alertThresholdPct: item.alertThresholdPct,
   };
 
@@ -373,4 +474,95 @@ export async function deleteBudgetItemForUser(
   await db.budgetItem.delete({ where: { id: item.id } });
 
   return { ok: true, deleted, undoReceipt };
+}
+
+/** Opciones de la actualización de un presupuesto (Ola 3 · F7). */
+export interface UpdateBudgetInput {
+  name?: string;
+  startDate?: string;
+  endDate?: string;
+}
+
+export type UpdateBudgetResult =
+  | { ok: true; budget: BudgetWithItems }
+  | { ok: false; code: 'not_found' | 'invalid_period'; message: string };
+
+/**
+ * Actualiza el nombre y/o el periodo de un presupuesto propio (Ola 3 · F7).
+ *
+ * El periodo se RESUELVE contra la fila (lo indicado manda; lo ausente se
+ * conserva) y se valida el rango final: fechas reales y `endDate >=
+ * startDate` ⇒ `invalid_period` (422) con 0 escrituras. Un patch vacío es un
+ * no-op que devuelve la fila intacta.
+ */
+export async function updateBudgetForUser(
+  userId: string,
+  budgetId: string,
+  input: UpdateBudgetInput
+): Promise<UpdateBudgetResult> {
+  const existing = await db.budget.findFirst({
+    where: { id: budgetId, userId },
+    select: { id: true, startDate: true, endDate: true },
+  });
+  if (!existing) {
+    return {
+      ok: false,
+      code: 'not_found',
+      message: 'Budget not found or not owned by your user',
+    };
+  }
+
+  // Periodo resuelto: lo indicado en el patch manda; el resto viene de la fila.
+  const startCal =
+    input.startDate !== undefined
+      ? extractCalendarDate(input.startDate)
+      : toLocalDateString(existing.startDate);
+  const endCal =
+    input.endDate !== undefined
+      ? extractCalendarDate(input.endDate)
+      : toLocalDateString(existing.endDate);
+  if (startCal === null || endCal === null || endCal < startCal) {
+    return {
+      ok: false,
+      code: 'invalid_period',
+      message: 'Budget period must be valid dates with endDate >= startDate',
+    };
+  }
+
+  const data: { name?: string; startDate?: Date; endDate?: Date } = {};
+
+  // Nombre: sólo se toca si llega una cadena no vacía (un vacío es un no-op,
+  // no se inventa un nombre por defecto en la edición).
+  if (typeof input.name === 'string' && input.name.trim().length > 0) {
+    data.name = input.name.trim();
+  }
+  if (input.startDate !== undefined) {
+    data.startDate = new Date(input.startDate);
+  }
+  if (input.endDate !== undefined) {
+    data.endDate = new Date(input.endDate);
+  }
+
+  if (Object.keys(data).length === 0) {
+    // Patch vacío ⇒ no-op: se devuelve la fila sin escribir.
+    const unchanged = await db.budget.findFirst({
+      where: { id: existing.id },
+      include: { items: { include: { category: true } } },
+    });
+    return unchanged
+      ? { ok: true, budget: unchanged }
+      : {
+          ok: false,
+          code: 'not_found',
+          message: 'Budget not found or not owned by your user',
+        };
+  }
+
+  const budget = await db.budget.update({
+    where: { id: existing.id },
+    data,
+    include: { items: { include: { category: true } } },
+  });
+
+  return { ok: true, budget };
 }

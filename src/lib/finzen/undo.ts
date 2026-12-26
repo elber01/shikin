@@ -22,6 +22,12 @@ export const UNDO_MAX_BATCH = 500;
  *   valores ⇒ mismo `stableStringify` ⇒ misma firma), y
  * - el snapshot queda atado al DTO: si el schema cambia, el snapshot cambia
  *   con él (nunca se desincroniza).
+ *
+ * ⚠️ **Excepción documentada (Ola 3 · F2):** `BudgetItemUndoSnapshot` ganó
+ * `currency` ⇒ el hash del recibo de partida CAMBIA de shape. Los recibos de
+ * partida emitidos antes de ese deploy fallan con `invalid_undo_payload` al
+ * verificarse (la ventana de undo es de 10 s — aceptable; documentado en
+ * `docs/specs/undo.md`).
  */
 export type TransactionUndoSnapshot = Pick<
   TransactionDto,
@@ -67,7 +73,7 @@ export type CategoryUndoSnapshot = Pick<
 
 export type BudgetItemUndoSnapshot = Pick<
   BudgetItemDto,
-  'id' | 'budgetId' | 'categoryId' | 'plannedAmount' | 'alertThresholdPct'
+  'id' | 'budgetId' | 'categoryId' | 'plannedAmount' | 'currency' | 'alertThresholdPct'
 >;
 
 /** Fila mínima de un lote importado (para poder revertirla). */

@@ -32,6 +32,9 @@ export async function POST(
     plannedAmount: Number(body.plannedAmount),
     alertThresholdPct:
       body.alertThresholdPct !== undefined ? Number(body.alertThresholdPct) : undefined,
+    // Ola 3 · F2: moneda del planificado (la valida el servicio con el guard
+    // canónico; inválida ⇒ 422 invalid_currency y 0 escrituras).
+    currency: typeof body.currency === 'string' ? body.currency : undefined,
   });
 
   if (!result.ok) {

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { UNDO_MAX_BATCH, type TransactionUndoSnapshot } from '@/lib/finzen/undo';
+import {
+  UNDO_MAX_BATCH,
+  type BudgetItemUndoSnapshot,
+  type TransactionUndoSnapshot,
+} from '@/lib/finzen/undo';
 
 /**
  * P0 — `undo-service` (restauración de eliminaciones).
@@ -446,5 +450,165 @@ describe('undo-service — importación masiva (todo o nada)', () => {
     expect(result.success).toBe(false);
     if (!result.success) expect(result.error).toBe('undo_batch_too_large');
     expect(fakeDb.writeCount).toBe(0);
+  });
+});
+
+describe('undo-service — partidas de presupuesto (Ola 3 · F2: snapshot con `currency`)', () => {
+  const BUDGET = 'budget-undo-1';
+  const ITEM = 'item-undo-1';
+
+  function budgetItemSnapshot(
+    overrides: Partial<BudgetItemUndoSnapshot> = {}
+  ): BudgetItemUndoSnapshot {
+    return {
+      id: ITEM,
+      budgetId: BUDGET,
+      categoryId: CATEGORY,
+      plannedAmount: 5000,
+      currency: 'DOP',
+      alertThresholdPct: 80,
+      ...overrides,
+    };
+  }
+
+  /** Snapshot + recibo válidos (la firma es la prueba de propiedad). */
+  function signedBudgetItem(snapshot: BudgetItemUndoSnapshot) {
+    return {
+      kind: 'budget_item' as const,
+      snapshot,
+      receipt: issueUndoReceipt(USER, 'budget_item', snapshot.id, snapshot),
+    };
+  }
+
+  function seedBudget() {
+    fakeDb.budgets.set(BUDGET, { id: BUDGET, userId: USER, period: 'monthly' });
+  }
+
+  it('restaura una partida preservando id, campos de negocio y `currency`', async () => {
+    seedBudget();
+    const snapshot = budgetItemSnapshot();
+
+    const result = await undoForUser(USER, signedBudgetItem(snapshot));
+
+    expect(result.success).toBe(true);
+    if (result.success && result.kind === 'budget_item') {
+      expect(result.outcome).toBe('restored');
+      expect(result.restoredId).toBe(ITEM);
+    }
+    expect(fakeDb.writeCount).toBe(1);
+    expect(fakeDb.budgetItems.get(ITEM)).toMatchObject({
+      id: ITEM,
+      budgetId: BUDGET,
+      categoryId: CATEGORY,
+      plannedAmount: 5000,
+      currency: 'DOP',
+      alertThresholdPct: 80,
+    });
+  });
+
+  it('un recibo que no casesa con el snapshot → invalid_undo_payload y 0 escrituras', async () => {
+    seedBudget();
+    const snapshot = budgetItemSnapshot();
+    // Recibo firmado para OTRO id: la prueba de propiedad falla.
+    const wrongReceipt = issueUndoReceipt(USER, 'budget_item', 'otro-id', snapshot);
+
+    const result = await undoForUser(USER, {
+      kind: 'budget_item',
+      snapshot,
+      receipt: wrongReceipt,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBe('invalid_undo_payload');
+    expect(fakeDb.writeCount).toBe(0);
+    expect(fakeDb.budgetItems.size).toBe(0);
+  });
+
+  it('un snapshot sin recibo (fabricado) → invalid_undo_payload y 0 escrituras', async () => {
+    seedBudget();
+    const snapshot = budgetItemSnapshot();
+
+    const result = await undoForUser(USER, {
+      kind: 'budget_item',
+      snapshot,
+      receipt: 'recibo-fabricado.sin-firma',
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBe('invalid_undo_payload');
+    expect(fakeDb.writeCount).toBe(0);
+  });
+
+  it('el presupuesto ya no existe → undo_dependency_missing y 0 escrituras', async () => {
+    // Sin seedear el presupuesto: la dependencia faltante aborta la escritura.
+    const snapshot = budgetItemSnapshot();
+
+    const result = await undoForUser(USER, signedBudgetItem(snapshot));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBe('undo_dependency_missing');
+      expect(result.dependency).toBe(BUDGET);
+    }
+    expect(fakeDb.writeCount).toBe(0);
+    expect(fakeDb.budgetItems.size).toBe(0);
+  });
+
+  it('la categoría ya no está disponible → undo_dependency_missing y 0 escrituras', async () => {
+    seedBudget();
+    const snapshot = budgetItemSnapshot({ categoryId: 'cat-eliminada' });
+
+    const result = await undoForUser(USER, signedBudgetItem(snapshot));
+
+    expect(result.success).toBe(false);
+    if (!result.success) {
+      expect(result.error).toBe('undo_dependency_missing');
+      expect(result.dependency).toBe('cat-eliminada');
+    }
+    expect(fakeDb.writeCount).toBe(0);
+    expect(fakeDb.budgetItems.size).toBe(0);
+  });
+
+  it('restaurar dos veces la misma partida → already_restored (idempotente)', async () => {
+    seedBudget();
+    const command = signedBudgetItem(budgetItemSnapshot());
+
+    const first = await undoForUser(USER, command);
+    const second = await undoForUser(USER, command);
+
+    expect(first.success).toBe(true);
+    expect(second.success).toBe(true);
+    if (second.success && second.kind === 'budget_item') {
+      expect(second.outcome).toBe('already_restored');
+    }
+    // Una única escritura: la restauración idempotente no duplica filas.
+    expect(fakeDb.writeCount).toBe(1);
+  });
+
+  it('un snapshot del shape VIEJO (sin `currency`) con su recibo viejo → invalid_undo_payload y 0 escrituras', async () => {
+    // Ola 3 · F2 cambió el shape del snapshot de partida ⇒ el hash del
+    // recibo viejo no casesa con el snapshot parseado (currency:'USD' por
+    // defecto). Documentado en `docs/specs/undo.md`: los recibos en vuelo
+    // desde un deploy anterior fallan (ventana de 10 s aceptable).
+    seedBudget();
+    const legacySnapshot = {
+      id: ITEM,
+      budgetId: BUDGET,
+      categoryId: CATEGORY,
+      plannedAmount: 100,
+      alertThresholdPct: 80,
+    };
+    const legacyReceipt = issueUndoReceipt(USER, 'budget_item', ITEM, legacySnapshot);
+
+    const result = await undoForUser(USER, {
+      kind: 'budget_item',
+      snapshot: legacySnapshot,
+      receipt: legacyReceipt,
+    });
+
+    expect(result.success).toBe(false);
+    if (!result.success) expect(result.error).toBe('invalid_undo_payload');
+    expect(fakeDb.writeCount).toBe(0);
+    expect(fakeDb.budgetItems.size).toBe(0);
   });
 });

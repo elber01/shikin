@@ -51,7 +51,7 @@ las extrae a servicios y les aplica la regla de propiedad de referencias; su
 | `src/lib/services/accounts-service.ts` | `createAccountForUser`, `updateAccountForUser`, `deleteAccountForUser`, `listAccountsForUser` |
 | `src/lib/services/analytics-service.ts` | `getNetWorthForUser`, `getV1MonthlySummaryForUser`, `getMonthlySummaryForUser`, `getBudgetProgressForUser` |
 | `src/lib/services/alerts-service.ts` | `getAlertsForUser` |
-| `src/lib/services/budgets-service.ts` | `addBudgetItemForUser`, `updateBudgetItemForUser`, `deleteBudgetItemForUser`, `listBudgetsForUser` |
+| `src/lib/services/budgets-service.ts` | `createBudgetForUser`, `updateBudgetForUser` (Ola 3 · F7), `addBudgetItemForUser`, `updateBudgetItemForUser`, `deleteBudgetItemForUser`, `listBudgetsForUser` |
 | `src/lib/services/categories-service.ts` | `listCategoriesForUser`, `createCategoryForUser`, `updateCategoryForUser`, `deleteCategoryForUser` |
 | `src/lib/services/restore-service.ts` | `restoreForUser` (importación masiva idempotente) |
 | `src/lib/services/undo-service.ts` | restore idempotente + undo de lote importado |
