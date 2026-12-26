@@ -10,6 +10,106 @@
 
 ---
 
+## OLA 3 — FASE 1: FX EN VIVO — 26-dic-2026
+
+**Task ID:** Ola 3 · Fase 1  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1243/1243 tests)
+
+### Resumen
+
+Implementación completa de tasas de cambio en tiempo real con caché en BD (TTL 12h), fallback estático, y stamp `fxRateUsd` en el executor compartido. La escritura **nunca fetchea** (lee caché en BD). Contrato v1 **INTACTO** ✅.
+
+### Lo que se implementó
+
+#### 1. Servicio FX (`src/lib/services/`)
+- **`fx-providers.ts`** (módulo puro): parsers totales de ER API (`DOP`/`EUR`) y CoinGecko (`BTC`), fetch con timeout 5 s (AbortController) que nunca lanza, `buildRatesFromProviders` (USD/USDT fijados a 1, BTC = 1/btcUsd)
+- **`fx-service.ts`**: caché en BD con TTL 12 h sobre `fetchedAt`; snapshot vigente ⇒ sin fetch; vencido ⇒ fetch + upsert; fallo ⇒ último snapshot `stale`; sin dato ⇒ `FX_RATES` estáticos. `getRateForCurrency()` (lectura de BD **pura**, nunca fetchea, **nunca lanza**)
+
+#### 2. Endpoint interno (`src/app/api/fx/rates/route.ts`)
+- `GET` (sesión vía `getSessionUserId`, que encapsula `ensureDb`)
+- Adaptador delgado; best-effort (sin 5xx por proveedor caído)
+- Respuesta: `{ rates, fetchedAt, source, stale }`
+
+#### 3. Helper de conversión (`src/lib/finzen/currency.ts`)
+- **Aditivo**: `convertAmountWithRates(amount, from, to, rates)` nueva
+- `convertAmount` gana parámetro opcional `rates? = FX_RATES` y delega (firma intacta para los ~28 consumidores)
+- `FX_RATES` queda como **fallback estático**
+
+#### 4. Integración con finance (`src/lib/finzen/finance.ts`)
+- **Aditivo**: `rates? = FX_RATES` en `computeNetWorth`, `computeTotalAssets`, `computeTotalLiabilities`, `computeTotalEquity`, `computeMonthlyFlows`, `computePreviousMonthlyFlow` (toda la familia que convierte)
+
+#### 5. Executor stamp (`src/lib/services/transactions-service.ts`)
+- Stamp `fxRateUsd` en `recordTransactionForUser` (executor compartido v1/Telegram/MCP)
+- `cur !== 'USD' && isCurrencyCode(cur) ? await getRateForCurrency(cur) : null`
+- **La escritura nunca fetchea** (lee caché en BD; sin dato ⇒ `null`)
+
+#### 6. DTO normalize + Store + UI
+- `dto-normalize.ts`: `normalizeFxRates(raw)` + `FxRatesDto` (exige mapa completo de 5 monedas + procedencia)
+- `finzen-store.ts`: estado `fxRates` + `fxMeta { fetchedAt, source, stale }`; `loadData` fetchea `/api/fx/rates` con `.catch(() => null)` (**nunca bloquea**); demo/exitDemo/resetStore ⇒ estáticas
+- `settings-view.tsx`: tarjeta `FxRatesCard` (las 5 tasas con `tabular-nums` + precisión fija, badge de fuente con `aria-label` i18n, "Actualizadas: {fecha}", aviso `role="status"` si `stale`, nota de aproximación si `static`)
+
+#### 7. Tests (+33 nuevos)
+- `fx-providers.test.ts` (11 tests): parsers válidos/inválidos/campos faltantes ⇒ `null`
+- `fx-service.db.test.ts` (11 tests): TTL, stale-while-error, fallback estático, upsert idempotente, `getRateForCurrency` **nunca fetcha ni lanza**
+- `currency.test.ts` (+3 tests): `convertAmountWithRates` coincide con `convertAmount` cuando rates = FX_RATES
+- `dto-normalize.test.ts` (+4 tests): `normalizeFxRates`
+- `transactions-service.db.test.ts` (+4 tests): stamp DOP con caché; sin caché ⇒ `null` y escritura ok; USD ⇒ `null`; **shape v1 no expone `fxRateUsd`**; fetch spy = 0 llamadas
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0
+  - lint: 0 errores (1 warning preexistente en `global-error.tsx`)
+  - typecheck: `tsc --noEmit` limpio
+  - test: **1243/1243** (85 ficheros) — era 1210, **+33 tests nuevos**
+  - build: Next 16 standalone OK; ruta `ƒ /api/fx/rates` registrada
+
+### Contrato v1 — INTACTO ✅
+
+- **No se tocó** ningún fichero de `src/app/api/v1/**`
+- El executor stamps la columna nullable `fxRateUsd` en la fila, pero el **shape público** (`ApiTransactionShape`) y los **códigos de error** no cambian — hay un test que lo afirma
+- La ruta FX es **interna** (fuera de `/api/v1/**`), coherente con la Nota Ola 3 de `docs/specs/api-v1.md`
+
+### Invariantes de la spec cumplidos
+
+- ✅ **La escritura nunca fetchea**: `getRateForCurrency` es lectura de BD pura (test con fetch spy = 0 llamadas)
+- ✅ **Caché en BD, no en memoria**: `FxRateSnapshot` es la autoridad (upsert por `date` unique)
+- ✅ **Procedencia visible**: toda tasa declara `source`; el fallback `static` se muestra como texto + badge, nunca como precio de mercado
+- ✅ **Best-effort**: un proveedor caído degrada `source`/`stale`, jamás 5xx
+- ✅ **Aditividad**: `convertAmount`/`finance.ts` conservan comportamiento byte-idéntico sin `rates`
+
+### Hallazgo importante: hueco de stamp
+
+**El stamp solo se aplicó en `recordTransactionForUser`** (executor compartido: v1, Telegram, MCP). Pero:
+- El alta desde la UI (`POST /api/transactions`) usa **`createInternalTransactionForUser`** — **no** stampé
+- El legacy crudo usa **`recordRawTransactionForUser`** — **no** stampé
+
+**Efecto:** las transacciones creadas por el usuario en la app quedan con `fxRateUsd: null` (estado válido; los reportes las valúan con tasa vigente y las marcan aproximadas).
+
+**Recomendación:** despacho de seguimiento para stampar también esas dos rutas si se quiere "cada transacción nueva". Lo dejé acotado al plan porque el consumo histórico de `fxRateUsd` (regla tasa-guardada-vs-actual) aún no se cablea en esta fase.
+
+### Docs actualizados
+
+- `MEMORY.md` — Estado actual con Fase 1 completada
+- `docs/specs/fx-rates.md` — Estado `borrador` → `implementada`; rutas alineadas (`src/app/api/fx/rates/route.ts`)
+- `skills.md` — `get_fx_rates` actualizado: ubicación, entrada/salida reales, Estado MCP `🌐` → `✅ lista`
+- `worklog.md` — Esta entrada
+
+### Pendiente del dueño (coordinación)
+
+Ninguno — la Fase 1 no requiere migración adicional (la tabla `FxRateSnapshot` ya existe desde Fase 0).
+
+### Próximas fases
+
+- **Fase 2:** F2 + F7 presupuestos (1.5–2 días)
+- **Fase 3:** F3 reconciliación (1–1.5 días)
+- **Fase 4:** F4 paginación (1–1.5 días)
+- **Fase 5:** F6 gráfica patrimonio (1 día)
+- **Fase 6:** F5 recurrentes (2–2.5 días)
+- **Fase 7:** Integración + E2E (1–1.5 días)
+
+---
+
 ## OLA 3 — FASE 0: SPECS + SCHEMA + MIGRACIÓN — 26-dic-2026
 
 **Task ID:** Ola 3 · Fase 0  

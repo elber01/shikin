@@ -296,13 +296,13 @@
 
 ### `get_fx_rates`
 - **Descripción:** Obtiene las tasas de cambio vigentes entre `USD|DOP|EUR|USDT|BTC` (unidades por 1 USD) desde la caché en BD, con renovación desde el proveedor externo solo si la caché del día no existe.
-- **Ubicación Backend:** *(propuesto — Ola 3, pendiente de implementación)*: el servicio nace en `src/lib/services/` (fx-service.ts + fx-providers.ts) y la lectura HTTP en `src/app/api/` (directorio fx-rates); la persistencia vive en el schema (`prisma/schema.prisma`, Fase 0 — tabla de tasas FX, SDD.md §4.4).
-- **Entrada:** *(propuesta)* `{ userId: string, date?: "YYYY-MM-DD" }` (default = hoy UTC; formato inválido ⇒ `400 invalid_date`).
-- **Salida:** *(propuesta)* `{ date, rates: Record<CurrencyCode, number>, source: "er_api"|"coingecko"|"static", fetchedAt, cached }` — best-effort: un proveedor caído degrada `source` (último snapshot ⇒ `static`), nunca responde 5xx.
-- **Notas:** spec-first (Fase 0 Ola 3): schema (`FxRateSnapshot`) + migración listos, código pendiente — **ningún contrato existe todavía**. Cuando se implemente: caché **en BD, nunca en memoria** (serverless: las lambdas no la comparten); 1 snapshot por fecha UTC; la **escritura de transacciones nunca fetchea** (lee caché o deja `Transaction.fxRateUsd` null); proveedores por server env (sin secretos en código); lectura interna de sesión — **sin superficie v1** (Nota Ola 3 de `docs/specs/api-v1.md`). Estado MCP `🌐 requiere fuente externa`: necesita proveedor externo con caché (la implementación llega en los pasos siguientes de la Ola 3).
-- **Errores:** *(propuestos — el servicio aún no existe; códigos completos en la spec §4)*: `401 unauthorized` · `400 invalid_date`. Sin `fx_unavailable` — la lectura es best-effort por diseño.
-- **Estado MCP:** 🌐 requiere fuente externa (tasas en vivo vía proveedores + caché en BD — la implementación llega con la Ola 3; hoy la conversión usa `FX_RATES` estáticas, ver `convert_currency`).
-- **Verificación:** *(propuesta — spec §8)*: política de caché con `fetch` inyectado (cero red real en tests), parseo de proveedores con payloads de ejemplo, upsert idempotente por fecha (BD temporal). La migración de Fase 0 (sección `fx`) se verifica con `scripts/migrate-ola3.ts` (dry-run/apply/verify/rollback).
+- **Ubicación Backend:** `src/lib/services/fx-service.ts` (servicio con caché en BD) + `src/lib/services/fx-providers.ts` (parsers + fetch con timeout) + `src/app/api/fx/rates/route.ts` (endpoint interno); la persistencia vive en `prisma/schema.prisma` (tabla `FxRateSnapshot`, Fase 0 — SDD.md §4.4).
+- **Entrada:** `{ userId: string }` (sesión interna vía `getSessionUserId`).
+- **Salida:** `{ rates: Record<CurrencyCode, number>, fetchedAt: string, source: "er_api"|"coingecko"|"static", stale: boolean }` — best-effort: un proveedor caído degrada `source`/`stale`, nunca responde 5xx.
+- **Notas:** **Ola 3 · Fase 1 implementada** (26-dic-2026): caché **en BD, nunca en memoria** (serverless: las lambdas no la comparten); 1 snapshot por fecha UTC (TTL 12h); la **escritura de transacciones nunca fetchea** (lee caché o deja `Transaction.fxRateUsd` null); proveedores ER API (fiat) + CoinGecko (BTC) sin API key; lectura interna de sesión — **sin superficie v1** (Nota Ola 3 de `docs/specs/api-v1.md`). Estado MCP `✅ lista`: servicio de servidor reutilizable con tasas en vivo.
+- **Errores:** `401 unauthorized` (sin sesión). Sin `fx_unavailable` — la lectura es best-effort por diseño.
+- **Estado MCP:** ✅ lista (tasas en vivo vía proveedores + caché en BD — implementado en Ola 3 · Fase 1).
+- **Verificación:** `src/lib/services/__tests__/fx-providers.test.ts` (parsers) + `fx-service.db.test.ts` (TTL, stale, fallback, fetch spy) + `transactions-service.db.test.ts` (stamp `fxRateUsd`, shape v1 intacto). `bun run verify` EXIT 0 (1243/1243 tests).
 - **Spec:** `docs/specs/fx-rates.md`
 
 ### `convert_currency`

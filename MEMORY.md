@@ -87,6 +87,18 @@
 
 ## 4. Estado actual (26-dic-2026)
 
+**✅ OLA 3 — FASE 1 COMPLETADA: FX EN VIVO (26-dic-2026):**
+- **Servicio FX:** `src/lib/services/fx-service.ts` (caché en BD, TTL 12h, fallback estático) + `fx-providers.ts` (ER API fiat + CoinGecko BTC, timeout 5s, nunca lanza)
+- **Endpoint interno:** `GET /api/fx/rates` (sesión) → `{ rates, fetchedAt, source, stale }`
+- **Helper conversión:** `convertAmountWithRates(amount, from, to, rates)` en `currency.ts` (aditivo, firma intacta)
+- **Executor stamp:** `recordTransactionForUser` stamp `fxRateUsd` (la escritura **nunca fetchea** — lee caché en BD)
+- **Finance aditivo:** `rates?` opcional en `computeNetWorth`, `computeMonthlyFlows`, etc. (default `FX_RATES`)
+- **Store:** estado `fxRates` + `fxMeta`; `loadData` fetchea `/api/fx/rates` con `.catch(() => null)` (nunca bloquea)
+- **UI:** tarjeta `FxRatesCard` en `settings-view.tsx` (tasas + fecha + badge de fuente + aviso stale)
+- **Tests:** +33 nuevos (1243/1243 total) — parsers, TTL, stale-while-error, fallback, stamp executor, shape v1 intacto
+- **Verificación:** `bun run verify` EXIT 0 (1243/1243 tests, 85 ficheros) · contrato v1 **INTACTO** ✅
+- **Hallazgo:** stamp solo en `recordTransactionForUser` (executor compartido); rutas UI (`createInternalTransactionForUser`) y legacy (`recordRawTransactionForUser`) **no** stampé — transacciones de UI quedan con `fxRateUsd: null` (válido; reportes las valúan con tasa vigente y las marcan aproximadas). **Recomendación:** despacho de seguimiento para stampar esas dos rutas si se quiere "cada transacción nueva".
+
 **✅ OLA 3 — FASE 0 COMPLETADA AL 100% (26-dic-2026):**
 - **Specs nuevas (5):** `fx-rates.md`, `reconciliation.md`, `pagination.md`, `recurring.md`, `net-worth-chart.md`
 - **Specs actualizadas (3):** `budgets.md` (moneda + multi-mes), `client-data-model.md` (paginado), `api-v1.md` (Nota Ola 3: v1 no se toca)

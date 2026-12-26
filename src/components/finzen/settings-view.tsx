@@ -30,16 +30,23 @@ import {
   Loader2,
   Eye,
   EyeOff,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useFinZenStore, type UserPreferences } from '@/store/finzen-store';
 import { translations, type TranslationKey } from '@/lib/finzen/i18n';
 import { REGISTER_PASSWORD_MIN_LENGTH } from '@/lib/auth/schemas';
-import { CURRENCIES, type CurrencyCode, type Locale } from '@/lib/finzen/currency';
+import {
+  CURRENCIES,
+  CURRENCY_CODES,
+  formatDate,
+  type CurrencyCode,
+  type Locale,
+} from '@/lib/finzen/currency';
 import {
   downloadTransactions,
 } from '@/lib/finzen/export';
-import { localeFlag, localizedPair } from '@/lib/finzen/localize';
+import { intlLocale, localeFlag, localizedPair } from '@/lib/finzen/localize';
 import { cn } from '@/lib/utils';
 import { CategoriesManager } from '@/components/finzen/categories-manager';
 import { ApiKeyManager } from '@/components/finzen/api-key-manager';
@@ -97,6 +104,92 @@ function extractErrorCode(data: unknown): string | null {
   if (typeof data !== 'object' || data === null || !('error' in data)) return null;
   const code: unknown = data.error;
   return typeof code === 'string' ? code : null;
+}
+
+// ── Ola 3 — tarjeta de tasas FX (spec `docs/specs/fx-rates.md` §7) ──
+// Nombres de proveedor (marcas, idénticas en es/en) para el aria-label.
+const FX_SOURCE_NAMES: Record<string, string> = {
+  er_api: 'ExchangeRate API',
+  coingecko: 'CoinGecko',
+};
+
+/**
+ * Formatea una tasa FX (NO es dinero: precisión fija + `tabular-nums`, nunca
+ * un `toFixed` suelto). Los decimales salen de `CURRENCIES` (BTC=8, resto=2).
+ */
+function formatFxRate(rate: number, code: CurrencyCode, locale: Locale): string {
+  return new Intl.NumberFormat(intlLocale(locale), {
+    minimumFractionDigits: CURRENCIES[code].decimals,
+    maximumFractionDigits: CURRENCIES[code].decimals,
+  }).format(rate);
+}
+
+/**
+ * Tasas de cambio con procedencia honesta: fuente (`source`), fecha de
+ * actualización y aviso degradado cuando el dato es estático o viejo. Si no
+ * hay tasa, no se pinta una cifra inventada (AGENTS.md §5/§7).
+ */
+function FxRatesCard() {
+  const { locale, fxRates, fxMeta } = useFinZenStore();
+  const t = translations[locale];
+  const isStatic = fxMeta.source === 'static';
+  const providerName = FX_SOURCE_NAMES[fxMeta.source] ?? fxMeta.source;
+
+  return (
+    <Card className="p-5">
+      <div className="flex items-center gap-2 mb-1">
+        <ArrowLeftRight className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+        <h2 className="text-base font-semibold">{t['fx.title']}</h2>
+      </div>
+      <p className="text-xs text-muted-foreground mb-3">{t['fx.ratesPerUsd']}</p>
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3 *:min-w-0">
+        {CURRENCY_CODES.map((code) => (
+          <div key={code} className="rounded-lg bg-surface-2 px-3 py-2">
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              {code}
+            </div>
+            <div className="text-sm font-medium tabular-nums break-words">
+              {formatFxRate(fxRates[code], code, locale)}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-xs">
+        <span
+          className={cn(
+            'px-2 py-0.5 rounded-full font-medium',
+            isStatic
+              ? 'bg-surface-2 text-muted-foreground'
+              : 'bg-primary/10 text-primary'
+          )}
+          aria-label={
+            isStatic
+              ? t['fx.sourceAriaStatic']
+              : t['fx.sourceAriaLive'].replace('{source}', providerName)
+          }
+        >
+          {isStatic ? t['fx.sourceStatic'] : t['fx.sourceLive']}
+        </span>
+        {fxMeta.fetchedAt ? (
+          <span className="text-muted-foreground">
+            {t['fx.lastUpdated'].replace('{date}', formatDate(fxMeta.fetchedAt, locale))}
+          </span>
+        ) : null}
+      </div>
+
+      {isStatic ? (
+        <p className="mt-2 text-xs text-muted-foreground">{t['fx.approximate']}</p>
+      ) : null}
+
+      {fxMeta.stale ? (
+        <p role="status" className="mt-2 text-xs text-muted-foreground">
+          {t['fx.stale']}
+        </p>
+      ) : null}
+    </Card>
+  );
 }
 
 export function SettingsView() {
@@ -630,6 +723,9 @@ export function SettingsView() {
           )}
         </div>
       </Card>
+
+      {/* Ola 3 — tasas de cambio (procedencia honesta: fuente + fecha + aviso) */}
+      <FxRatesCard />
 
       {/* Category Management */}
       <CategoriesManager />

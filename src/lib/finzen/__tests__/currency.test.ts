@@ -3,6 +3,7 @@ import {
   CURRENCIES,
   FX_RATES,
   convertAmount,
+  convertAmountWithRates,
   formatMoney,
 } from '@/lib/finzen/currency';
 
@@ -35,6 +36,38 @@ describe('convertAmount', () => {
 
   it('USD y USDT tienen la misma tasa (paridad 1:1)', () => {
     expect(convertAmount(10, 'USDT', 'USD')).toBeCloseTo(10, 10);
+  });
+
+  it('Ola 3: `convertAmount` con `rates = FX_RATES` coincide con `convertAmountWithRates`', () => {
+    // Aditividad: con las tasas estáticas inyectadas, el resultado es
+    // byte-idéntico al de `convertAmount` sin el parámetro (fallback).
+    expect(convertAmount(250, 'USD', 'DOP', FX_RATES)).toBe(
+      convertAmountWithRates(250, 'USD', 'DOP', FX_RATES)
+    );
+    expect(convertAmount(250, 'USD', 'DOP', FX_RATES)).toBe(
+      convertAmount(250, 'USD', 'DOP')
+    );
+    expect(convertAmount(100, 'EUR', 'DOP', FX_RATES)).toBeCloseTo(
+      convertAmountWithRates(100, 'EUR', 'DOP', FX_RATES),
+      10
+    );
+  });
+
+  it('Ola 3: `convertAmountWithRates` usa el mapa inyectado (tasas vivas)', () => {
+    const liveRates = { USD: 1, DOP: 62.35, EUR: 0.92, USDT: 1, BTC: 0.00001 };
+    // 1 USD → 62.35 DOP con la tasa viva (no la estática 60.5).
+    expect(convertAmountWithRates(1, 'USD', 'DOP', liveRates)).toBeCloseTo(62.35, 10);
+    // Cruce vía USD: 100 DOP → EUR = 100 / 62.35 * 0.92.
+    expect(convertAmountWithRates(100, 'DOP', 'EUR', liveRates)).toBeCloseTo(
+      (100 / 62.35) * 0.92,
+      10
+    );
+    // Identidad conserva el monto exacto (no depende del mapa).
+    expect(convertAmountWithRates(42.5, 'DOP', 'DOP', liveRates)).toBe(42.5);
+  });
+
+  it('Ola 3: `convertAmount` sin `rates` conserva el fallback estático (firma intacta)', () => {
+    expect(convertAmount(1, 'USD', 'DOP')).toBeCloseTo(FX_RATES.DOP, 10);
   });
 });
 

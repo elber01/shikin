@@ -18,6 +18,7 @@ import {
   validateTransactionReferencesForUser,
 } from '@/lib/services/reference-ownership';
 import { issueUndoReceipt } from '@/lib/services/undo-receipt';
+import { getRateForCurrency } from '@/lib/services/fx-service';
 import type { TransactionRow } from '@/types/db';
 
 export type DeleteTransactionErrorCode = 'not_found' | 'invalid_transaction';
@@ -831,6 +832,17 @@ export async function recordTransactionForUser(
   const fromAccountId = direction === 'expense' ? acc.id : virtualAccountId;
   const toAccountId = direction === 'expense' ? virtualAccountId : acc.id;
 
+  // Ola 3 (spec `docs/specs/fx-rates.md` §3/§6): tasa FX guardada al escribir
+  // el asiento. Las filas USD NO guardan tasa (la referencia es 1:1); el resto
+  // lee la tasa vigente de la caché en BD. **La escritura NUNCA fetchea** (cero
+  // red dentro de un registro): `getRateForCurrency` es una lectura de BD que
+  // nunca lanza — sin dato ⇒ `fxRateUsd: null` y la fila se escribe igual.
+  // Additivo: el contrato v1 (shape + códigos) no cambia (columna nullable).
+  const fxRateUsd =
+    cur !== 'USD' && isCurrencyCode(cur)
+      ? await getRateForCurrency(cur)
+      : null;
+
   const tx = await client.transaction.create({
     data: {
       userId,
@@ -844,6 +856,7 @@ export async function recordTransactionForUser(
       occurredOn,
       tags: options.metadata?.tags ?? 'api_v1',
       importSource: options.metadata?.importSource ?? 'api_v1',
+      fxRateUsd,
     },
     include: { category: true },
   });

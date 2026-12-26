@@ -6,6 +6,7 @@ import {
   normalizeBudgets,
   normalizeCategories,
   normalizeCategory,
+  normalizeFxRates,
   normalizeTransaction,
   normalizeTransactions,
 } from '@/lib/finzen/dto-normalize';
@@ -232,5 +233,49 @@ describe('dto-normalize — presupuestos', () => {
     const result = normalizeBudgets([BUDGET, {}]);
     expect(result.items).toHaveLength(1);
     expect(result.discarded).toBe(1);
+  });
+});
+
+describe('dto-normalize — tasas FX (Ola 3)', () => {
+  const FX_PAYLOAD = {
+    date: '2026-12-26',
+    rates: { USD: 1, DOP: 62.35, EUR: 0.92, USDT: 1, BTC: 0.0000092 },
+    fetchedAt: '2026-12-26T00:00:00.000Z',
+    source: 'er_api',
+    stale: false,
+    cached: true,
+  };
+
+  it('normaliza un payload FX válido (mapa completo + procedencia)', () => {
+    const result = normalizeFxRates(FX_PAYLOAD);
+    expect(result).not.toBeNull();
+    expect(result!.date).toBe('2026-12-26');
+    expect(result!.rates.DOP).toBe(62.35);
+    expect(result!.source).toBe('er_api');
+    expect(result!.stale).toBe(false);
+    expect(result!.cached).toBe(true);
+  });
+
+  it('rechaza un payload que no es un objeto', () => {
+    expect(normalizeFxRates(null)).toBeNull();
+    expect(normalizeFxRates('nope')).toBeNull();
+    expect(normalizeFxRates([])).toBeNull();
+  });
+
+  it('rechaza un payload sin campos de procedencia', () => {
+    expect(normalizeFxRates({ ...FX_PAYLOAD, date: undefined })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, fetchedAt: 123 })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, source: undefined })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, stale: 'no' })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, cached: undefined })).toBeNull();
+  });
+
+  it('EXIGE el mapa completo: una moneda faltante o inválida ⇒ null', () => {
+    const { DOP: _ignored, ...ratesWithoutDop } = FX_PAYLOAD.rates;
+    expect(normalizeFxRates({ ...FX_PAYLOAD, rates: ratesWithoutDop })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, rates: { ...FX_PAYLOAD.rates, BTC: -1 } })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, rates: { ...FX_PAYLOAD.rates, EUR: 'mucho' } })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, rates: 'nope' })).toBeNull();
+    expect(normalizeFxRates({ ...FX_PAYLOAD, rates: undefined })).toBeNull();
   });
 });

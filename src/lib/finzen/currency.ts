@@ -31,14 +31,35 @@ export const FX_RATES: Record<CurrencyCode, number> = {
   BTC: 0.0000145, // 1 USD ≈ 0.0000145 BTC
 };
 
+/**
+ * Conversión con un mapa de tasas INYECTADO (Ola 3 — spec
+ * `docs/specs/fx-rates.md`). Las tasas son unidades por 1 USD; los cruces se
+ * derivan vía USD. Función pura (la usan el servidor y el cliente).
+ */
+export function convertAmountWithRates(
+  amount: number,
+  from: CurrencyCode,
+  to: CurrencyCode,
+  rates: Record<CurrencyCode, number>
+): number {
+  if (from === to) return amount;
+  const usd = amount / rates[from];
+  return usd * rates[to];
+}
+
+/**
+ * Conversión de montos. `rates` es **opcional y aditivo** (Ola 3): ausente ⇒
+ * fallback a `FX_RATES` (comportamiento de hoy, byte-idéntico para los ~28
+ * consumidores actuales); presente ⇒ tasas vivas inyectadas. `formatMoney` no
+ * cambia (sólo formatea; no convierte).
+ */
 export function convertAmount(
   amount: number,
   from: CurrencyCode,
-  to: CurrencyCode
+  to: CurrencyCode,
+  rates: Record<CurrencyCode, number> = FX_RATES
 ): number {
-  if (from === to) return amount;
-  const usd = amount / FX_RATES[from];
-  return usd * FX_RATES[to];
+  return convertAmountWithRates(amount, from, to, rates);
 }
 
 export function formatMoney(

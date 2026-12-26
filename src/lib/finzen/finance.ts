@@ -1,5 +1,5 @@
 import type { CurrencyCode } from './currency';
-import { convertAmount } from './currency';
+import { convertAmount, FX_RATES } from './currency';
 
 /**
  * Compute net worth from a list of accounts.
@@ -9,14 +9,21 @@ import { convertAmount } from './currency';
  *
  * @param accounts Array of accounts with accountType, currentBalance, currency
  * @param baseCurrency The base currency to convert to
+ * @param rates Tasas por 1 USD (Ola 3, aditivo): ausente ⇒ `FX_RATES` estáticas
  * @returns Net worth in base currency
  */
 export function computeNetWorth(
   accounts: { accountType: string; currentBalance: number; currency: string }[],
-  baseCurrency: CurrencyCode
+  baseCurrency: CurrencyCode,
+  rates: Record<CurrencyCode, number> = FX_RATES
 ): number {
   return accounts.reduce((sum, a) => {
-    const converted = convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency);
+    const converted = convertAmount(
+      a.currentBalance,
+      a.currency as CurrencyCode,
+      baseCurrency,
+      rates
+    );
     switch (a.accountType) {
       case 'asset':
       case 'investment':
@@ -38,11 +45,12 @@ export function computeNetWorth(
  */
 export function computeTotalAssets(
   accounts: { accountType: string; currentBalance: number; currency: string }[],
-  baseCurrency: CurrencyCode
+  baseCurrency: CurrencyCode,
+  rates: Record<CurrencyCode, number> = FX_RATES
 ): number {
   return accounts
     .filter(a => a.accountType === 'asset' || a.accountType === 'investment')
-    .reduce((sum, a) => sum + convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency), 0);
+    .reduce((sum, a) => sum + convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency, rates), 0);
 }
 
 /**
@@ -51,11 +59,12 @@ export function computeTotalAssets(
  */
 export function computeTotalLiabilities(
   accounts: { accountType: string; currentBalance: number; currency: string }[],
-  baseCurrency: CurrencyCode
+  baseCurrency: CurrencyCode,
+  rates: Record<CurrencyCode, number> = FX_RATES
 ): number {
   return accounts
     .filter(a => a.accountType === 'liability')
-    .reduce((sum, a) => sum + Math.abs(convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency)), 0);
+    .reduce((sum, a) => sum + Math.abs(convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency, rates)), 0);
 }
 
 /**
@@ -66,11 +75,12 @@ export function computeTotalLiabilities(
  */
 export function computeTotalEquity(
   accounts: { accountType: string; currentBalance: number; currency: string }[],
-  baseCurrency: CurrencyCode
+  baseCurrency: CurrencyCode,
+  rates: Record<CurrencyCode, number> = FX_RATES
 ): number {
   return accounts
     .filter(a => a.accountType === 'equity')
-    .reduce((sum, a) => sum + convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency), 0);
+    .reduce((sum, a) => sum + convertAmount(a.currentBalance, a.currency as CurrencyCode, baseCurrency, rates), 0);
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -106,7 +116,8 @@ export function computeMonthlyFlows(
   baseCurrency: CurrencyCode,
   months: number,
   endYear: number,
-  endMonth: number
+  endMonth: number,
+  rates: Record<CurrencyCode, number> = FX_RATES
 ): MonthlyFlow[] {
   const buckets = new Map<string, MonthlyFlow>();
   const flows: MonthlyFlow[] = [];
@@ -123,7 +134,7 @@ export function computeMonthlyFlows(
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
     const flow = buckets.get(key);
     if (!flow) continue; // fuera de la ventana
-    const v = convertAmount(tx.amount, tx.currency as CurrencyCode, baseCurrency);
+    const v = convertAmount(tx.amount, tx.currency as CurrencyCode, baseCurrency, rates);
     if (tx.type === 'income') flow.income += v;
     else flow.expenses += v;
   }
@@ -139,9 +150,10 @@ export function computePreviousMonthlyFlow(
   transactions: FlowTx[],
   baseCurrency: CurrencyCode,
   viewYear: number,
-  viewMonth: number
+  viewMonth: number,
+  rates: Record<CurrencyCode, number> = FX_RATES
 ): MonthlyFlow {
-  return computeMonthlyFlows(transactions, baseCurrency, 1, viewYear, viewMonth - 1)[0];
+  return computeMonthlyFlows(transactions, baseCurrency, 1, viewYear, viewMonth - 1, rates)[0];
 }
 
 /**

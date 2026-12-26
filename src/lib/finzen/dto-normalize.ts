@@ -27,7 +27,8 @@
  * Verificación: `src/lib/finzen/__tests__/dto-normalize.test.ts`.
  */
 
-import { isCurrencyCode, isTransactionType } from './domain';
+import { CURRENCY_CODES, isCurrencyCode, isTransactionType } from './domain';
+import type { CurrencyCode } from './domain';
 import type {
   AccountDto,
   BudgetDto,
@@ -350,4 +351,61 @@ export function normalizeBudgets(raw: unknown): NormalizeResult<BudgetDto> {
     else discarded++;
   }
   return { items, discarded };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TASAS FX (Ola 3 — `GET /api/fx/rates`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Payload de tasas FX ya normalizado (lo que consume el store). */
+export interface FxRatesDto {
+  /** Fecha UTC del snapshot (`YYYY-MM-DD`). */
+  date: string;
+  /** Unidades de cada moneda por 1 USD (mapa completo). */
+  rates: Record<CurrencyCode, number>;
+  /** Momento en que se obtuvo/produjo el dato (ISO). */
+  fetchedAt: string;
+  /** Procedencia del dato ('er_api' | 'coingecko' | 'static' — string abierto). */
+  source: string;
+  /** Degradado: snapshot viejo o fallback estático. */
+  stale: boolean;
+  /** Servido desde la caché en BD sin fetchar. */
+  cached: boolean;
+}
+
+/**
+ * Normaliza el payload de `GET /api/fx/rates`. EXIGE el mapa completo (las 5
+ * monedas con número finito positivo) y los campos de procedencia: un payload
+ * incompleto/corrupto ⇒ `null` (el store conserva las tasas estáticas
+ * `FX_RATES` en vez de inyectar un mapa roto — nunca se fabrican datos).
+ */
+export function normalizeFxRates(raw: unknown): FxRatesDto | null {
+  if (!isRecord(raw)) return null;
+
+  const date = reqString(raw.date);
+  const fetchedAt = reqString(raw.fetchedAt);
+  const source = reqString(raw.source);
+  const stale = reqBoolean(raw.stale);
+  const cached = reqBoolean(raw.cached);
+  if (
+    date === null ||
+    fetchedAt === null ||
+    source === null ||
+    stale === null ||
+    cached === null
+  ) {
+    return null;
+  }
+
+  if (!isRecord(raw.rates)) return null;
+  const rates = {} as Record<CurrencyCode, number>;
+  for (const code of CURRENCY_CODES) {
+    const value = raw.rates[code];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      return null;
+    }
+    rates[code] = value;
+  }
+
+  return { date, rates, fetchedAt, source, stale, cached };
 }

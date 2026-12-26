@@ -1,4 +1,13 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
 import { db } from '@/lib/db';
 import {
   deleteApiTransactionForUser,
@@ -492,5 +501,112 @@ describe('transactions-service — v1 y legacy contra la BD temporal', () => {
     expect(result.code).toBe('invalid_amount');
     expect(await countTx(USER_A)).toBe(beforeTx);
     expect(await db.category.count({ where: { userId: USER_A } })).toBe(beforeCats);
+  });
+
+  // ───────────────────────────────────────────────────────────────────────────
+  // Ola 3 — stamp `fxRateUsd` en el executor compartido (spec
+  // `docs/specs/fx-rates.md` §3/§6): la escritura LEE la caché en BD y NUNCA
+  // fetchea; sin dato ⇒ `null` y la fila se escribe igual; el shape v1
+  // (CONGELADO) no expone la columna.
+  // ───────────────────────────────────────────────────────────────────────────
+
+  describe('Ola 3: fxRateUsd en el executor', () => {
+    const FX_DATE = '2026-12-26';
+    const FX_RATES_JSON = JSON.stringify({
+      USD: 1,
+      DOP: 61.75,
+      EUR: 0.91,
+      USDT: 1,
+      BTC: 0.00001,
+    });
+
+    beforeEach(async () => {
+      await db.fxRateSnapshot.deleteMany({});
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    afterAll(async () => {
+      await db.fxRateSnapshot.deleteMany({});
+    });
+
+    it('stampa fxRateUsd con la tasa de la caché (DOP) y la escritura sigue ok', async () => {
+      await db.fxRateSnapshot.create({
+        data: { date: FX_DATE, rates: FX_RATES_JSON, source: 'er_api', fetchedAt: new Date() },
+      });
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const result = await recordExpenseForUser(USER_A, {
+        amount: 250,
+        currency: 'DOP',
+        category: 'Comida',
+        date: '2026-12-26',
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error('se esperaba un alta válida');
+      const row = await db.transaction.findUnique({ where: { id: result.id } });
+      expect(row).not.toBeNull();
+      expect(row!.fxRateUsd).toBe(61.75);
+      // La escritura NUNCA fetchea (cero red dentro del registro).
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('sin caché ⇒ fxRateUsd: null y la escritura SIGUE ok (honestidad antes que precisión)', async () => {
+      const fetchSpy = vi.fn();
+      vi.stubGlobal('fetch', fetchSpy);
+
+      const result = await recordExpenseForUser(USER_A, {
+        amount: 100,
+        currency: 'DOP',
+        category: 'Comida',
+        date: '2026-12-25',
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error('se esperaba un alta válida');
+      const row = await db.transaction.findUnique({ where: { id: result.id } });
+      expect(row!.fxRateUsd).toBeNull();
+      expect(fetchSpy).not.toHaveBeenCalled();
+    });
+
+    it('fila USD ⇒ fxRateUsd: null (la referencia es 1:1, no se guarda)', async () => {
+      await db.fxRateSnapshot.create({
+        data: { date: FX_DATE, rates: FX_RATES_JSON, source: 'er_api', fetchedAt: new Date() },
+      });
+
+      const result = await recordExpenseForUser(USER_A, {
+        amount: 50,
+        currency: 'USD',
+        category: 'Comida',
+        date: '2026-12-24',
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error('se esperaba un alta válida');
+      const row = await db.transaction.findUnique({ where: { id: result.id } });
+      expect(row!.currency).toBe('USD');
+      expect(row!.fxRateUsd).toBeNull();
+    });
+
+    it('el shape v1 (CONGELADO) NO expone fxRateUsd — contrato intacto', async () => {
+      await db.fxRateSnapshot.create({
+        data: { date: FX_DATE, rates: FX_RATES_JSON, source: 'er_api', fetchedAt: new Date() },
+      });
+
+      const result = await recordExpenseForUser(USER_A, {
+        amount: 75,
+        currency: 'DOP',
+        category: 'Comida',
+        date: '2026-12-23',
+      });
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error('se esperaba un alta válida');
+      expect(result.transaction).not.toHaveProperty('fxRateUsd');
+    });
   });
 });

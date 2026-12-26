@@ -6,15 +6,10 @@
 > Índice: `SDD.md` §8.8 · Catálogo: `skills.md` §3 (`get_fx_rates`,
 > `convert_currency`).
 
-- **Estado:** `borrador` (Ola 3 · Paso 0 spec-first — el schema y la
-  migración están listos; el código llega en los pasos siguientes)
+- **Estado:** `implementada` (Ola 3 · Fase 1 — código completado y verificado)
 - **Skills:** `get_fx_rates`, `convert_currency`
-- **Rutas:** lectura HTTP interna (propuesta, ola 3) en `src/app/api/`
-  (directorio `fx-rates/`). **Sin ruta v1** — la Ola 3 no toca el contrato
-  público (ver la Nota Ola 3 de `docs/specs/api-v1.md` §1).
-- **Servicio:** conversión pura en `src/lib/finzen/currency.ts` (existe;
-  `FX_RATES` queda como fallback estático) + `src/lib/services/`
-  (`fx-service.ts` y `fx-providers.ts` — **propuestos**, aún no existen)
+- **Rutas:** lectura HTTP interna en `src/app/api/fx/rates/route.ts`. **Sin ruta v1** — la Ola 3 no toca el contrato público (ver la Nota Ola 3 de `docs/specs/api-v1.md` §1).
+- **Servicio:** conversión pura en `src/lib/finzen/currency.ts` (`FX_RATES` como fallback estático + `convertAmountWithRates` aditivo) + `src/lib/services/fx-service.ts` y `fx-providers.ts` (implementados)
 - **Modelos:** `FxRateSnapshot` + `Transaction.fxRateUsd` en
   `prisma/schema.prisma` (Fase 0 Ola 3 — implementados; SDD.md §4.4)
 - **Migración:** `scripts/migrate-ola3.ts` (sección `fx`; preparada, NO

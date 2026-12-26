@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 import { toast } from 'sonner';
-import type { Locale } from '@/lib/finzen/currency';
+import { FX_RATES, type Locale } from '@/lib/finzen/currency';
 import { isCurrencyCode, type CurrencyCode } from '@/lib/finzen/domain';
 import { buildDemoFixtures } from '@/lib/finzen/demo-fixtures';
 import { translations } from '@/lib/finzen/i18n';
@@ -10,6 +10,7 @@ import {
   normalizeAccounts,
   normalizeBudgets,
   normalizeCategories,
+  normalizeFxRates,
   normalizeTransactions,
 } from '@/lib/finzen/dto-normalize';
 import type { ViewKey } from '@/lib/finzen/views';
@@ -88,6 +89,18 @@ export interface PendingUndo {
   status: 'ready' | 'restoring';
 }
 
+/**
+ * Metadatos de procedencia de las tasas FX (Ola 3 — spec
+ * `docs/specs/fx-rates.md` §6 regla 5): toda tasa servida declara su fuente.
+ * `fetchedAt: null` = todavía no se ha obtenido ningún dato (el fallback
+ * estático `FX_RATES` no tiene fecha de actualización real — no se inventa).
+ */
+export interface FxMeta {
+  fetchedAt: string | null;
+  source: string;
+  stale: boolean;
+}
+
 type NormalizedTransactionPatch = Omit<TransactionPatch, 'tags'> & { tags?: string };
 
 interface FinZenState {
@@ -123,6 +136,12 @@ interface FinZenState {
   accounts: Account[];
   categories: Category[];
   budget: Budget | null;
+
+  // Ola 3 — tasas FX (caché en BD vía `/api/fx/rates`; fallback estático
+  // `FX_RATES`). `loadData` las fetchea de forma tolerante: un fallo NUNCA
+  // bloquea la carga (se conservan las tasas previas / estáticas).
+  fxRates: Record<CurrencyCode, number>;
+  fxMeta: FxMeta;
 
   // Actions
   setLocale: (l: Locale) => void;
@@ -318,6 +337,11 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   categories: [],
   budget: null,
 
+  // Ola 3 — tasas FX: arrancan con el fallback estático (sin fecha de
+  // actualización real: `fetchedAt: null`, no se inventa).
+  fxRates: { ...FX_RATES },
+  fxMeta: { fetchedAt: null, source: 'static', stale: true },
+
   // UI Actions
   setLocale: (l) => set({ locale: l }),
   setBaseCurrency: (c) => set({ baseCurrency: c }),
@@ -345,6 +369,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: fixtures.accounts,
       categories: fixtures.categories,
       budget: fixtures.budget,
+      // Ola 3: la demo NUNCA fetchea tasas — siempre estáticas (sin fecha).
+      fxRates: { ...FX_RATES },
+      fxMeta: { fetchedAt: null, source: 'static', stale: true },
       loading: false,
       hasLoaded: true,
       loadError: null,
@@ -362,6 +389,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: [],
       categories: [],
       budget: null,
+      fxRates: { ...FX_RATES },
+      fxMeta: { fetchedAt: null, source: 'static', stale: true },
       loading: true,
       hasLoaded: false,
       loadError: null,
@@ -380,6 +409,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         accounts: fixtures.accounts,
         categories: fixtures.categories,
         budget: fixtures.budget,
+        // Ola 3: la demo nunca fetchea tasas FX — estáticas (sin fecha).
+        fxRates: { ...FX_RATES },
+        fxMeta: { fetchedAt: null, source: 'static', stale: true },
         loading: false,
         hasLoaded: true,
         loadError: null,
@@ -394,19 +426,24 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       // los guards canónicos (`src/lib/finzen/domain.ts`) en vez de castear a
       // ciegas. Una `currency` inválida en BD cae a 'USD' (nunca `undefined`
       // ⇒ nunca `NaN` en `formatMoney`).
-      const [rawAccounts, rawTransactions, rawCategories, rawBudgets, me] =
+      const [rawAccounts, rawTransactions, rawCategories, rawBudgets, me, rawFx] =
         await Promise.all([
           apiFetch<unknown>('/api/accounts'),
           apiFetch<unknown>('/api/transactions'),
           apiFetch<unknown>('/api/categories'),
           apiFetch<unknown>('/api/budgets'),
           apiFetch<MeResponse>('/api/me'),
+          // Ola 3 — tasas FX: best-effort. Un fallo (red, 4xx/5xx) NUNCA
+          // bloquea `loadData`: se degradan a `null` y el estado conserva las
+          // tasas previas / el fallback estático `FX_RATES`.
+          apiFetch<unknown>('/api/fx/rates').catch(() => null),
         ]);
 
       const accounts = normalizeAccounts(rawAccounts);
       const transactions = normalizeTransactions(rawTransactions);
       const categories = normalizeCategories(rawCategories);
       const budgets = normalizeBudgets(rawBudgets);
+      const fx = normalizeFxRates(rawFx);
 
       // Log SANEADO: solo el número de filas descartadas (sin datos personales).
       //
@@ -434,6 +471,18 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         locale: isLocale(me.preferredLang) ? me.preferredLang : 'es',
         baseCurrency: isCurrencyCode(me.baseCurrency) ? me.baseCurrency : 'USD',
         themePref: isTheme(me.theme) ? me.theme : 'system',
+        // Ola 3 — tasas FX: solo se actualizan si el payload se normalizó;
+        // si no, se conservan las previas (o el fallback estático).
+        ...(fx
+          ? {
+              fxRates: fx.rates,
+              fxMeta: {
+                fetchedAt: fx.fetchedAt,
+                source: fx.source,
+                stale: fx.stale,
+              },
+            }
+          : {}),
         loading: false,
         hasLoaded: true,
         loadError: null,
@@ -744,6 +793,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: [],
       categories: [],
       budget: null,
+      fxRates: { ...FX_RATES },
+      fxMeta: { fetchedAt: null, source: 'static', stale: true },
       activeView: 'dashboard',
       addSheetOpen: false,
       editingTransactionId: null,

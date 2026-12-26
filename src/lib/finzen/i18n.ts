@@ -831,6 +831,18 @@ const es = {
   'common.prevMonth': 'Mes anterior',
   'common.nextMonth': 'Mes siguiente',
   'budgets.paceLabel': 'Ritmo del mes ({pct}%)',
+  'fx.title': 'Tasas de cambio',
+  'fx.ratesPerUsd': 'Tasas por 1 USD',
+  'fx.lastUpdated': 'Actualizadas: {date}',
+  'fx.sourceLive': 'En vivo',
+  'fx.sourceStatic': 'Estáticas',
+  'fx.sourceAriaLive': 'Tasas de {source}, proveedor externo en vivo',
+  'fx.sourceAriaStatic':
+    'Tasas estáticas del repositorio — aproximación congelada',
+  'fx.approximate':
+    'Aproximación — no son precios de mercado en tiempo real.',
+  'fx.stale':
+    'No pudimos actualizar las tasas. Mostramos la última versión disponible.',
 } satisfies Record<string, string>;
 
 export type TranslationKey = keyof typeof es;
@@ -1654,6 +1666,18 @@ const en: Record<TranslationKey, string> = {
   'common.prevMonth': 'Previous month',
   'common.nextMonth': 'Next month',
   'budgets.paceLabel': 'Month pace ({pct}%)',
+  'fx.title': 'Exchange rates',
+  'fx.ratesPerUsd': 'Rates per 1 USD',
+  'fx.lastUpdated': 'Updated: {date}',
+  'fx.sourceLive': 'Live',
+  'fx.sourceStatic': 'Static',
+  'fx.sourceAriaLive': 'Rates from {source}, live external provider',
+  'fx.sourceAriaStatic':
+    'Static repository rates — frozen approximation',
+  'fx.approximate':
+    'Approximation — not real-time market prices.',
+  'fx.stale':
+    "We couldn't refresh the rates. Showing the latest available version.",
 };
 
 export const translations: Record<Locale, Record<TranslationKey, string>> = {
