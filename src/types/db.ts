@@ -161,7 +161,15 @@ export type AccountInput = Pick<AccountDto, 'name'> &
   Partial<
     Pick<
       AccountDto,
-      'accountType' | 'subType' | 'currency' | 'currentBalance' | 'institution' | 'lastFour'
+      | 'accountType'
+      | 'subType'
+      | 'currency'
+      | 'currentBalance'
+      // Ola 3 · F3: saldo de apertura del ledger — SOLO la superficie interna
+      // lo acepta (el PATCH v1 NO cambia; spec docs/specs/reconciliation.md).
+      | 'openingBalance'
+      | 'institution'
+      | 'lastFour'
     >
   >;
 

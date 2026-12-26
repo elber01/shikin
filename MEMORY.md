@@ -85,7 +85,19 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (27-dic-2026)
+## 4. Estado actual (28-dic-2026)
+
+**✅ OLA 3 — FASE 3 COMPLETADA: RECONCILIACIÓN (28-dic-2026):**
+- **Módulo puro:** `src/lib/finzen/reconcile.ts` (doble entrada: expense→out en from real, income→in en to real, transfer/adjustment ±; `x_*` ignoradas; filas corruptas fuera del ledger; conversión inyectada)
+- **Servicio:** `src/lib/services/reconciliation-service.ts` — `getReconciliationForUser(userId)` con scope userId (Incremento B); conversión con solo caché FX en BD (nunca fetchea) + fallback `FX_RATES`
+- **Endpoint interno:** `GET /api/reconciliation` (sesión) → 200 `Cache-Control: no-store` · 401 snake_case
+- **Servicio de cuentas:** `updateAccountForUser` acepta `openingBalance` solo desde superficie interna (`surface: 'internal'|'v1'`, default `'v1'` ⇒ **byte-idéntico para v1**); guard puro exportado `parseOpeningBalance`
+- **UI (`accounts-view.tsx`):** sección Conciliación (tabla cuenta/saldo actual/derivado/delta con `tabular-nums` + `formatMoney`, badge `role="status"` Conciliada/Desviada, botón "Fijar saldo derivado" con `AlertDialog` de confirmación ⇒ PATCH `currentBalance = derivedBalance`, campo Saldo de apertura en el formulario)
+- **i18n:** 24 claves `recon.*` (es+en)
+- **Tests:** +23 nuevos (1312/1312 total) — `reconcile.test.ts` (12: 5 casos del plan + virtuales/corruptas/delta), `reconciliation.db.test.ts` (5: dataset conocido, cross-tenant, 401), `accounts-opening-balance.db.test.ts` (6: PATCH interna aplica, v1 ignora, 0 escrituras)
+- **Verificación:** `bun run verify` EXIT 0 (1312/1312 tests, 88 ficheros) · contrato v1 **INTACTO** ✅
+- **Patch v1 NO cambia:** probado por test (el campo no cambia en BD y la respuesta no gana la clave)
+- **`skills.md`:** entrada `update_account` actualizada (Entrada/Notas/Errores con `invalid_amount` — exigida por R10)
 
 **✅ OLA 3 — FASE 2 COMPLETADA: PRESUPUESTOS (MONEDA + MULTI-MES) (27-dic-2026):**
 - **F2 — Moneda en BudgetItem:** `budgets-service.ts` (`invalid_currency`, `currency` en `BudgetItemPublic`), `analytics-service.ts` (conversión `planned`→`baseCurrency` con tasas F1), `dto-normalize.ts` (`normalizeBudgetItem` con `currency`), `undo.ts` + `undo-service.ts` (snapshot incluye `currency` — hash HMAC cambia, documentado), `budgets-view.tsx` (selector de moneda + `formatMoney`), MCP aditivo (input opcional `currency`)

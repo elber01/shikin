@@ -10,6 +10,91 @@
 
 ---
 
+## OLA 3 — FASE 3: RECONCILIACIÓN — 28-dic-2026
+
+**Task ID:** Ola 3 · Fase 3  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1312/1312 tests)
+
+### Resumen
+
+Implementación de saldos reconciliables derivados del ledger. El dueño puede comparar `currentBalance` (ajuste directo) contra el saldo derivado (`openingBalance` + movimientos) y alinearlos con una acción explícita. **Nunca** recálculo silencioso.
+
+### Lo que se implementó
+
+#### 1. Módulo puro (`src/lib/finzen/reconcile.ts`)
+- `LedgerMovement` — tipo para movimientos del ledger
+- `isVirtualAccountId` — detecta `x_<categoryId>`
+- `ledgerSideForAccount` — doble entrada: expense→out en from real, income→in en to real, transfer/adjustment ±; `x_*` ignoradas; auto-transferencia netea 0
+- `toLedgerMovement` — fila corrupta ⇒ fuera del ledger (misma política honesta que `normalizeTransaction`)
+- `ledgerMovementsForAccount` — movimientos de una cuenta específica
+- `computeDerivedBalance(opening, movements, currency, convert)` — saldo derivado con conversión **inyectada**
+- `computeReconciliationDelta` — delta con redondeo a decimales de la moneda + normalización de `−0`
+- `lastMovementAt` — fecha del último movimiento
+
+#### 2. Servicio de reconciliación (`src/lib/services/reconciliation-service.ts`)
+- `getReconciliationForUser(userId)` → `{ generatedAt, accounts: [...] }`
+- Scope `userId` en todas las lecturas (Incremento B)
+- Excluye virtuales `income`/`expense` e ids `x_`
+- Conversión con **solo caché FX en BD** (`getLatestCachedRates`, nunca fetchea) + fallback `FX_RATES`
+- Sin historial ⇒ `derivedBalance === openingBalance` (nada inventado)
+
+#### 3. Endpoint interno (`src/app/api/reconciliation/route.ts`)
+- `GET` con `getSessionUserId()` (patrón `onboarding-status`; `ensureDb` incluido en el helper de sesión)
+- 401 `{ success:false, error:'unauthorized' }` snake_case
+- 200 con `Cache-Control: no-store`
+
+#### 4. Servicio de cuentas (`src/lib/services/accounts-service.ts`)
+- Código nuevo `invalid_amount` (ya existía en el vocabulario: budgets)
+- Guard puro exportado `parseOpeningBalance` (una implementación, dos consumidores)
+- `checkEditableFields(patch, { allowOpeningBalance })`
+- `updateAccountForUser(userId, id, patch, { surface?: 'internal'|'v1' })` con default `'v1'` ⇒ **byte-idéntico para v1**
+
+#### 5. Ruta interna (`src/app/api/accounts/[id]/route.ts`)
+- PATCH interna acepta `openingBalance` vía el guard del servicio
+- Inválido ⇒ 422 `invalid_amount`, cero escrituras
+
+#### 6. UI (`src/components/finzen/accounts-view.tsx`)
+- Sección **Conciliación**: Skeleton de carga, error honesto con reintento (`role="alert"`)
+- Filas cuenta / saldo actual / derivado / delta (`tabular-nums` + `formatMoney` + `break-words`, signo y color semántico)
+- Badge `role="status"` (Conciliada verde-soft / Desviada warning-soft — **nunca alerta roja**, spec §6.3)
+- Botón «Fijar saldo derivado» con `AlertDialog` de confirmación localizado y `aria-label` i18n con el dato real
+- PATCH `currentBalance = derivedBalance` + actualización optimista
+- Campo **Saldo de apertura** en el formulario (solo edición, con hint)
+- En demo deriva en cliente con el módulo puro (cero red)
+
+#### 7. i18n (`src/lib/finzen/i18n.ts`)
+- 24 claves `recon.*` en **es+en** (placeholders idénticos ⇒ paridad verde)
+
+#### 8. skills.md
+- Entrada `update_account` actualizada (Entrada/Notas/Errores con `invalid_amount` — exigida por el test anti-drift R10)
+
+### Tests (+23 nuevos)
+
+- `reconcile.test.ts` (12 tests): 5 casos del plan + virtuales ignoradas, filas corruptas, delta/redondeo, `lastMovementAt`
+- `reconciliation.db.test.ts` (5 tests): dataset conocido (derived/delta/movementCount/lastTransactionAt exactos), exclusión de virtuales, scope cross-tenant (servicio + ruta), 401 sin sesión, `no-store`
+- `accounts-opening-balance.db.test.ts` (6 tests): PATCH interna aplica `openingBalance`, no finito ⇒ 422 `invalid_amount` y 0 escrituras, sin el campo no se toca, servicio con `surface:'internal'` sí / default (v1) ignora, PATCH v1 NO cambia
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0 (lint 0 errores, typecheck OK, **1312/1312 tests**, build OK)
+
+### Contrato v1: INTACTO ✅
+
+- **Cero ficheros** bajo `src/app/api/v1/**` modificados
+- El PATCH v1 **ignora** `openingBalance`: probado por test
+- `v1-contract.test.ts` (lock de 9 códigos) y `v1-endpoints.db.test.ts` en verde
+- `currentBalance` sigue siendo **ajuste directo**: la reconciliación **informa**; alinear es una escritura explícita del dueño (nunca recálculo silencioso)
+
+### Desviaciones del plan (justificadas)
+
+1. PATCH interna no delega en `updateAccountForUser` (habría roto la edición de la UI)
+2. Normalización de `−0` en `computeReconciliationDelta` (residuo binario)
+3. `lastMovementAt` extraído al módulo puro (compartido por servicio y demo)
+4. UI consume el endpoint del servidor (el ledger se deriva de TODOS los asientos; el store solo trae ~1000)
+
+---
+
 ## OLA 3 — FASE 2: PRESUPUESTOS (MONEDA + MULTI-MES) — 27-dic-2026
 
 **Task ID:** Ola 3 · Fase 2  

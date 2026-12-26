@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getSessionUserId } from '@/lib/auth/session';
 import { db } from '@/lib/db';
-import { deleteAccountForUser } from '@/lib/services/accounts-service';
+import { deleteAccountForUser, parseOpeningBalance } from '@/lib/services/accounts-service';
 
 export async function PATCH(
   req: Request,
@@ -14,7 +14,7 @@ export async function PATCH(
 
   const { id } = await params;
   const body = await req.json();
-  const { name, subType, accountType, currency, currentBalance, institution } = body;
+  const { name, subType, accountType, currency, currentBalance, institution, openingBalance } = body;
 
   const existing = await db.account.findFirst({
     where: { id, userId },
@@ -22,6 +22,26 @@ export async function PATCH(
 
   if (!existing) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
+
+  // Ola 3 · F3: `openingBalance` (saldo de apertura del ledger) SOLO se
+  // acepta desde la superficie interna — el PATCH v1 NO cambia (contrato
+  // congelado). El guard vive en el servicio (`parseOpeningBalance`,
+  // `docs/specs/reconciliation.md` §4): no finito ⇒ 422 `invalid_amount` y
+  // cero escrituras. Es una escritura directa, nunca un recálculo.
+  let openingBalanceValue = existing.openingBalance;
+  if (openingBalance !== undefined) {
+    const parsed = parseOpeningBalance(openingBalance);
+    if (parsed === null) {
+      return NextResponse.json(
+        {
+          error: 'openingBalance must be a finite number (0 and negatives are valid)',
+          code: 'invalid_amount',
+        },
+        { status: 422 }
+      );
+    }
+    openingBalanceValue = parsed;
   }
 
   const updated = await db.account.update({
@@ -32,6 +52,7 @@ export async function PATCH(
       subType: subType ?? existing.subType,
       currency: currency ?? existing.currency,
       currentBalance: currentBalance !== undefined ? Number(currentBalance) : existing.currentBalance,
+      openingBalance: openingBalanceValue,
       institution: institution ?? existing.institution,
     },
   });

@@ -64,6 +64,8 @@ export type AccountErrorCode =
   | 'invalid_sub_type'
   | 'invalid_currency'
   | 'invalid_balance'
+  /** Ola 3 · F3: `openingBalance` no finito (spec `docs/specs/reconciliation.md` §4). */
+  | 'invalid_amount'
   | 'invalid_institution'
   | 'invalid_last_four'
   | 'field_not_editable'
@@ -113,6 +115,8 @@ interface FieldChecks {
   presentCount: number;
   name?: string;
   currentBalance?: number;
+  /** Ola 3 · F3 — solo superficie interna (`allowOpeningBalance`). */
+  openingBalance?: number;
   institution?: string | null;
   lastFour?: string | null;
   subType?: string | null;
@@ -120,11 +124,37 @@ interface FieldChecks {
 }
 
 /**
+ * Guard puro de `openingBalance` (Ola 3 · F3 — spec
+ * `docs/specs/reconciliation.md` §2/§4): debe ser un número finito, con
+ * cualquier signo (0 y negativos válidos — el mismo criterio que
+ * `currentBalance`). Devuelve `null` cuando el valor no es utilizable.
+ *
+ * Lo comparten `updateAccountForUser` (superficie interna) y la ruta interna
+ * `PATCH /api/accounts/[id]`: una sola implementación del guard.
+ */
+export function parseOpeningBalance(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'string' && value.trim() !== '') {
+    const n = Number(value);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
+}
+
+/**
  * Validate the editable fields of a patch. Only fields present
  * (!== undefined) are checked; `presentCount` lets the caller decide
  * idempotency (empty patch → no-op).
+ *
+ * `allowOpeningBalance` (Ola 3 · F3): `openingBalance` SOLO se acepta desde
+ * la superficie interna — el PATCH v1 NO cambia (contrato congelado; un
+ * `openingBalance` enviado por v1 se ignora como cualquier campo
+ * desconocido, exactamente como hoy).
  */
-function checkEditableFields(patch: Record<string, unknown>): FieldChecks {
+function checkEditableFields(
+  patch: Record<string, unknown>,
+  opts: { allowOpeningBalance?: boolean } = {}
+): FieldChecks {
   const out: FieldChecks = { presentCount: 0 };
 
   if (patch.name !== undefined) {
@@ -147,6 +177,19 @@ function checkEditableFields(patch: Record<string, unknown>): FieldChecks {
       return out;
     }
     out.currentBalance = n;
+  }
+
+  if (opts.allowOpeningBalance && patch.openingBalance !== undefined) {
+    out.presentCount++;
+    const opening = parseOpeningBalance(patch.openingBalance);
+    if (opening === null) {
+      out.error = {
+        code: 'invalid_amount',
+        message: 'openingBalance must be a finite number (0 and negatives are valid)',
+      };
+      return out;
+    }
+    out.openingBalance = opening;
   }
 
   if (patch.institution !== undefined) {
@@ -380,10 +423,25 @@ export async function createAccountForUser(
 // B) UPDATE (PATCH)
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * Superficie llamadora de `updateAccountForUser` (Ola 3 · F3).
+ * - `'v1'` (default): el PATCH público NO cambia — `openingBalance` se
+ *   ignora (contrato v1 congelado; spec `docs/specs/reconciliation.md` §2,
+ *   Q-OLA3-REC-3).
+ * - `'internal'`: la superficie interna (sesión) acepta `openingBalance`
+ *   (finito, cualquier signo) para fijar el saldo de apertura del ledger.
+ */
+export type AccountMutationSurface = 'internal' | 'v1';
+
+export interface UpdateAccountOptions {
+  surface?: AccountMutationSurface;
+}
+
 export async function updateAccountForUser(
   userId: string,
   id: string,
-  patch: unknown
+  patch: unknown,
+  options: UpdateAccountOptions = {}
 ): Promise<AccountMutationResult> {
   // 1. Ownership
   const existing = await db.account.findFirst({ where: { id, userId } });
@@ -392,6 +450,7 @@ export async function updateAccountForUser(
   }
 
   const body = isRecord(patch) ? patch : {};
+  const allowOpeningBalance = options.surface === 'internal';
 
   // 2. Immutable fields — changing them would rewrite net worth semantics
   if (body.accountType !== undefined) {
@@ -410,7 +469,7 @@ export async function updateAccountForUser(
   }
 
   // 3. Editable fields (only those present)
-  const fields = checkEditableFields(body);
+  const fields = checkEditableFields(body, { allowOpeningBalance });
   if (fields.error) {
     return { ok: false, code: fields.error.code, message: fields.error.message };
   }
@@ -420,12 +479,15 @@ export async function updateAccountForUser(
     return { ok: true, account: toPublic(existing) };
   }
 
-  // 5. Apply — currentBalance is a DIRECT adjustment, never recomputed
+  // 5. Apply — currentBalance is a DIRECT adjustment, never recomputed.
+  //    `openingBalance` (solo superficie interna) fija el punto de partida
+  //    del ledger: también es una escritura directa, nunca un recálculo.
   const updated = await db.account.update({
     where: { id: existing.id },
     data: {
       ...(fields.name !== undefined ? { name: fields.name } : {}),
       ...(fields.currentBalance !== undefined ? { currentBalance: fields.currentBalance } : {}),
+      ...(fields.openingBalance !== undefined ? { openingBalance: fields.openingBalance } : {}),
       ...(fields.institution !== undefined ? { institution: fields.institution } : {}),
       ...(fields.lastFour !== undefined ? { lastFour: fields.lastFour } : {}),
       ...(fields.subType !== undefined ? { subType: fields.subType } : {}),

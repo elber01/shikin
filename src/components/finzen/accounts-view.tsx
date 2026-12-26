@@ -1,15 +1,36 @@
 'use client';
 
-import { useId, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { Wallet, CreditCard, Banknote, Bitcoin, Coins, PiggyBank, Plus, Building2, Pencil, Trash2 } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Wallet, CreditCard, Banknote, Bitcoin, Coins, PiggyBank, Plus, Building2, Pencil, Trash2, Scale } from 'lucide-react';
 import { ApiError, useFinZenStore } from '@/store/finzen-store';
 import { translations } from '@/lib/finzen/i18n';
-import { CURRENCIES, formatMoney, convertAmount, type CurrencyCode } from '@/lib/finzen/currency';
+import { CURRENCIES, formatMoney, convertAmount, formatDate, type CurrencyCode } from '@/lib/finzen/currency';
+import { isCurrencyCode } from '@/lib/finzen/domain';
+import {
+  computeDerivedBalance,
+  computeReconciliationDelta,
+  isVirtualAccountId,
+  lastMovementAt,
+  ledgerMovementsForAccount,
+  type ConvertAmountFn,
+} from '@/lib/finzen/reconcile';
 import { computeNetWorth, computeTotalAssets, computeTotalLiabilities } from '@/lib/finzen/finance';
 import { localizedPair } from '@/lib/finzen/localize';
 import { EMPTY_TRANSACTION_FILTERS } from '@/lib/finzen/transaction-filters';
@@ -44,8 +65,66 @@ const SUB_TYPES = Object.keys(SUB_TYPE_META);
  */
 const CURRENCY_ICON_BG = 'color-mix(in oklab, currentColor 8%, transparent)';
 
+// ─────────────────────────────────────────────────────────────────────────────
+// Conciliación (Ola 3 · F3 — spec `docs/specs/reconciliation.md`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Fila de la proyección reconciliada (`GET /api/reconciliation`). */
+interface ReconEntry {
+  accountId: string;
+  name: string;
+  currency: CurrencyCode;
+  currentBalance: number;
+  derivedBalance: number;
+  delta: number;
+  lastTransactionAt: string | null;
+  movementCount: number;
+}
+
+/**
+ * Normaliza el payload de `/api/reconciliation` SIN castear a ciegas (misma
+ * política que `dto-normalize`): una fila con campos ausentes o mal tipados
+ * se descarta — nunca se renderiza con `undefined`.
+ */
+function parseReconAccounts(raw: unknown): ReconEntry[] {
+  if (typeof raw !== 'object' || raw === null) return [];
+  const accounts = (raw as { accounts?: unknown }).accounts;
+  if (!Array.isArray(accounts)) return [];
+  const out: ReconEntry[] = [];
+  for (const entry of accounts) {
+    if (typeof entry !== 'object' || entry === null) continue;
+    const e = entry as Record<string, unknown>;
+    if (typeof e.accountId !== 'string' || typeof e.name !== 'string') continue;
+    if (
+      typeof e.currentBalance !== 'number' ||
+      !Number.isFinite(e.currentBalance) ||
+      typeof e.derivedBalance !== 'number' ||
+      !Number.isFinite(e.derivedBalance) ||
+      typeof e.delta !== 'number' ||
+      !Number.isFinite(e.delta)
+    ) {
+      continue;
+    }
+    if (!isCurrencyCode(e.currency)) continue;
+    out.push({
+      accountId: e.accountId,
+      name: e.name,
+      currency: e.currency,
+      currentBalance: e.currentBalance,
+      derivedBalance: e.derivedBalance,
+      delta: e.delta,
+      lastTransactionAt: typeof e.lastTransactionAt === 'string' ? e.lastTransactionAt : null,
+      movementCount:
+        typeof e.movementCount === 'number' && Number.isFinite(e.movementCount)
+          ? e.movementCount
+          : 0,
+    });
+  }
+  return out;
+}
+
 export function AccountsView() {
-  const { accounts, locale, baseCurrency, transactions, addAccount, updateAccount, deleteAccount } = useFinZenStore();
+  const { accounts, locale, baseCurrency, transactions, fxRates, demoMode, hasLoaded, addAccount, updateAccount, deleteAccount } = useFinZenStore();
   const t = translations[locale];
   const { offerUndo } = useUndo();
   const navigate = useViewNavigation();
@@ -54,6 +133,7 @@ export function AccountsView() {
   const subTypeSelectId = useId();
   const currencySelectId = useId();
   const balanceInputId = useId();
+  const openingBalanceInputId = useId();
   const institutionInputId = useId();
   const [createOpen, setCreateOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -62,28 +142,131 @@ export function AccountsView() {
   const [accountType, setAccountType] = useState('asset');
   const [currency, setCurrency] = useState<CurrencyCode>(baseCurrency as CurrencyCode);
   const [balance, setBalance] = useState('');
+  const [openingBalance, setOpeningBalance] = useState('');
   const [institution, setInstitution] = useState('');
 
-  function resetForm() { setName(''); setSubType('checking'); setAccountType('asset'); setCurrency(baseCurrency as CurrencyCode); setBalance(''); setInstitution(''); }
+  // Conciliación (F3): la proyección del SERVIDOR es la verdad (el ledger se
+  // deriva de TODOS los asientos, no solo de los ~1000 que trae el store).
+  const [reconAccounts, setReconAccounts] = useState<ReconEntry[] | null>(null);
+  const [reconLoading, setReconLoading] = useState(true);
+  const [reconFailed, setReconFailed] = useState(false);
+  const [aligningId, setAligningId] = useState<string | null>(null);
+
+  function resetForm() { setName(''); setSubType('checking'); setAccountType('asset'); setCurrency(baseCurrency as CurrencyCode); setBalance(''); setOpeningBalance(''); setInstitution(''); }
   function openCreate() { resetForm(); setEditingId(null); setCreateOpen(true); }
   function openEdit(id: string) {
     const a = accounts.find(x => x.id === id); if (!a) return;
     setEditingId(id); setName(a.name); setSubType(a.subType || 'checking');
     setAccountType(a.accountType || 'asset');
     setCurrency(a.currency as CurrencyCode); setBalance(String(a.currentBalance));
+    setOpeningBalance(String(a.openingBalance ?? 0));
     setInstitution(a.institution || ''); setCreateOpen(true);
   }
   function closeDialog() { setCreateOpen(false); setEditingId(null); setTimeout(resetForm, 200); }
 
+  const loadReconciliation = useCallback(async () => {
+    setReconLoading(true);
+    setReconFailed(false);
+    // Demo (fixtures en cliente, cero red): la proyección se DERIVA en
+    // cliente con el módulo puro — mismas reglas de doble entrada, datos de
+    // los fixtures (no inventados).
+    if (demoMode) {
+      const convert: ConvertAmountFn = (amount, from, to) => convertAmount(amount, from, to, fxRates);
+      const entries = accounts
+        .filter((a) => a.accountType !== 'income' && a.accountType !== 'expense' && !isVirtualAccountId(a.id))
+        .map((a) => {
+          const movements = ledgerMovementsForAccount(transactions, a.id);
+          const derivedBalance = computeDerivedBalance(a.openingBalance, movements, a.currency, convert);
+          return {
+            accountId: a.id,
+            name: a.name,
+            currency: a.currency,
+            currentBalance: a.currentBalance,
+            derivedBalance,
+            delta: computeReconciliationDelta(a.currentBalance, derivedBalance, a.currency),
+            lastTransactionAt: lastMovementAt(movements),
+            movementCount: movements.length,
+          } satisfies ReconEntry;
+        });
+      setReconAccounts(entries);
+      setReconLoading(false);
+      return;
+    }
+    // Con sesión, la proyección del SERVIDOR es la verdad: el ledger se
+    // deriva de TODOS los asientos (el store solo trae los últimos ~1000).
+    try {
+      const res = await fetch('/api/reconciliation', { cache: 'no-store' });
+      if (!res.ok) {
+        setReconFailed(true);
+        setReconAccounts(null);
+      } else {
+        const data: unknown = await res.json();
+        setReconAccounts(parseReconAccounts(data));
+      }
+    } catch {
+      setReconFailed(true);
+      setReconAccounts(null);
+    } finally {
+      setReconLoading(false);
+    }
+  }, [demoMode, accounts, transactions, fxRates]);
+
+  // Ola 3 · F3 — carga (y re-deriva tras cambios de cuentas/asientos). La
+  // proyección solo se calcula con una carga completa exitosa (`hasLoaded`).
+  useEffect(() => {
+    if (!hasLoaded) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- carga inicial de datos remotos (mismo patrón que api-key-manager)
+    void loadReconciliation();
+  }, [hasLoaded, loadReconciliation]);
+
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     if (!name.trim()) { toast.error(t['common.nameRequired']); return; }
-    const payload = { name: name.trim(), subType, accountType, currency, currentBalance: Number(balance.replace(',', '.')) || 0, institution: institution.trim() || undefined };
+    const base = { name: name.trim(), subType, accountType, currency, currentBalance: Number(balance.replace(',', '.')) || 0, institution: institution.trim() || undefined };
+    // `openingBalance` solo se edita en cuentas existentes (el alta nace con
+    // su saldo actual como punto de partida).
+    const payload = editingId
+      ? { ...base, openingBalance: Number(openingBalance.replace(',', '.')) || 0 }
+      : base;
     try {
-      if (editingId) { await updateAccount(editingId, payload); toast.success(t['accounts.updated']); }
+      if (editingId) {
+        await updateAccount(editingId, payload);
+        toast.success(t['accounts.updated']);
+        // La proyección depende de openingBalance/currentBalance: se
+        // re-deriva en el servidor tras cada guardado (honestidad > cacheo).
+        void loadReconciliation();
+      }
       else { await addAccount(payload); toast.success(t['accounts.created']); }
       closeDialog();
     } catch (err) { toast.error(String(err).replace('Error: ', '')); }
+  }
+
+  /**
+   * «Fijar saldo derivado» (F3): alinea el saldo manual con el ledger con
+   * una escritura EXPLÍCITA (`currentBalance = derivedBalance`) — nunca un
+   * recálculo silencioso (spec §6 regla 4). La fila local se actualiza de
+   * forma optimista; el store ya refleja la respuesta del servidor.
+   */
+  async function handleAlign(entry: ReconEntry) {
+    setAligningId(entry.accountId);
+    try {
+      await updateAccount(entry.accountId, { currentBalance: entry.derivedBalance });
+      setReconAccounts((prev) =>
+        prev
+          ? prev.map((e) =>
+              e.accountId === entry.accountId
+                ? { ...e, currentBalance: e.derivedBalance, delta: 0 }
+                : e
+            )
+          : prev
+      );
+      toast.success(t['recon.updated']);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      toast.error(t['recon.updateFailed'].replace('{message}', msg));
+    } finally {
+      setAligningId(null);
+    }
   }
 
   async function handleDelete(id: string) {
@@ -174,6 +357,25 @@ export function AccountsView() {
             <Input id={institutionInputId} value={institution} onChange={e => setInstitution(e.target.value)} placeholder={t['common.optional']} className="h-11" />
           </div>
         </div>
+        {/* Ola 3 · F3: el saldo de apertura del ledger solo se edita en cuentas
+            existentes (el alta nace con su saldo como punto de partida). */}
+        {editingId && (
+          <div className="space-y-2">
+            <Label htmlFor={openingBalanceInputId} className="text-xs text-muted-foreground">
+              {t['recon.openingBalance']}
+            </Label>
+            <Input
+              id={openingBalanceInputId}
+              type="text"
+              inputMode="decimal"
+              value={openingBalance}
+              onChange={e => setOpeningBalance(e.target.value.replace(/[^\d.,-]/g, ''))}
+              placeholder="0.00"
+              className="h-11 font-mono text-right"
+            />
+            <p className="text-xs text-muted-foreground">{t['recon.openingHint']}</p>
+          </div>
+        )}
       </>
     );
   }
@@ -304,6 +506,123 @@ export function AccountsView() {
             );
           })}
         </div>
+      )}
+      {/* Ola 3 · F3 — Conciliación (spec `docs/specs/reconciliation.md`): el
+          delta es INFORMACIÓN (nunca alerta roja, spec §6 regla 3) y alinear
+          es una escritura explícita del dueño — nunca un recálculo
+          silencioso. El patrimonio sigue usando el saldo manual. */}
+      {accounts.length > 0 && (
+        <Card className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-lg bg-surface-2 flex items-center justify-center shrink-0">
+              <Scale className="w-4 h-4 text-muted-foreground" />
+            </div>
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold">{t['recon.title']}</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">{t['recon.hint']}</p>
+            </div>
+          </div>
+          <div className="mt-4">
+            {reconLoading ? (
+              <div className="space-y-3" aria-hidden="true">
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+                <Skeleton className="h-12 w-full" />
+              </div>
+            ) : reconFailed ? (
+              <div role="alert" className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg bg-warning-soft text-warning px-3 py-3">
+                <span className="text-xs">{t['recon.error']}</span>
+                <Button variant="outline" size="sm" className="h-11 min-h-11" onClick={() => { void loadReconciliation(); }}>
+                  {t['recon.retry']}
+                </Button>
+              </div>
+            ) : (
+              <div className="divide-y divide-border">
+                {(reconAccounts ?? []).map(entry => {
+                  const aligned = entry.delta === 0;
+                  const deltaText = entry.delta > 0
+                    ? `+${formatMoney(entry.delta, entry.currency, locale)}`
+                    : formatMoney(entry.delta, entry.currency, locale);
+                  const deltaColor = entry.delta > 0 ? 'text-income' : entry.delta < 0 ? 'text-expense' : 'text-muted-foreground';
+                  const useLedgerAria = t['recon.useLedgerAria']
+                    .replace('{account}', entry.name)
+                    .replace('{amount}', formatMoney(entry.derivedBalance, entry.currency, locale))
+                    .replace('{delta}', deltaText);
+                  const bodyText = t['recon.useLedgerBody']
+                    .replace('{name}', entry.name)
+                    .replace('{current}', formatMoney(entry.currentBalance, entry.currency, locale))
+                    .replace('{derived}', formatMoney(entry.derivedBalance, entry.currency, locale));
+                  return (
+                    <div key={entry.accountId} className="py-3 flex flex-col lg:flex-row lg:items-center gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-medium truncate">{entry.name}</div>
+                        <div className="text-xs text-muted-foreground mt-0.5">
+                          {entry.lastTransactionAt
+                            ? t['recon.lastMovement'].replace('{date}', formatDate(entry.lastTransactionAt, locale))
+                            : t['recon.noMovements']}
+                          {' · '}
+                          {t['recon.movements'].replace('{n}', String(entry.movementCount))}
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-3 gap-3 sm:gap-6 lg:flex lg:items-center">
+                        <div className="min-w-0 text-right">
+                          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t['recon.currentBalance']}</div>
+                          <div className="text-sm font-semibold tabular-nums break-words">{formatMoney(entry.currentBalance, entry.currency, locale)}</div>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t['recon.derivedBalance']}</div>
+                          <div className="text-sm font-semibold tabular-nums break-words">{formatMoney(entry.derivedBalance, entry.currency, locale)}</div>
+                        </div>
+                        <div className="min-w-0 text-right">
+                          <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{t['recon.delta']}</div>
+                          <div className={cn('text-sm font-semibold tabular-nums break-words', deltaColor)}>{deltaText}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0 lg:justify-end">
+                        <span
+                          role="status"
+                          className={cn(
+                            'text-xs px-2 py-1 rounded-md whitespace-nowrap',
+                            aligned ? 'bg-income-soft text-income' : 'bg-warning-soft text-warning'
+                          )}
+                        >
+                          {aligned ? t['recon.aligned'] : t['recon.deviated']}
+                        </span>
+                        {!aligned && (
+                          <AlertDialog>
+                            <AlertDialogTrigger asChild>
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                className="h-11 min-h-11 px-3 text-xs"
+                                aria-label={useLedgerAria}
+                                disabled={aligningId === entry.accountId}
+                              >
+                                {t['recon.useLedger']}
+                              </Button>
+                            </AlertDialogTrigger>
+                            <AlertDialogContent>
+                              <AlertDialogHeader>
+                                <AlertDialogTitle>{t['recon.useLedgerTitle']}</AlertDialogTitle>
+                                <AlertDialogDescription>{bodyText}</AlertDialogDescription>
+                              </AlertDialogHeader>
+                              <AlertDialogFooter>
+                                <AlertDialogCancel>{t['common.cancel']}</AlertDialogCancel>
+                                <AlertDialogAction onClick={() => { void handleAlign(entry); }}>
+                                  {t['recon.useLedger']}
+                                </AlertDialogAction>
+                              </AlertDialogFooter>
+                            </AlertDialogContent>
+                          </AlertDialog>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </Card>
       )}
     </div>
   );
