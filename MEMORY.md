@@ -85,7 +85,15 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (26-dic-2026)
+## 4. Estado actual (27-dic-2026)
+
+**✅ OLA 3 — FASE 2 COMPLETADA: PRESUPUESTOS (MONEDA + MULTI-MES) (27-dic-2026):**
+- **F2 — Moneda en BudgetItem:** `budgets-service.ts` (`invalid_currency`, `currency` en `BudgetItemPublic`), `analytics-service.ts` (conversión `planned`→`baseCurrency` con tasas F1), `dto-normalize.ts` (`normalizeBudgetItem` con `currency`), `undo.ts` + `undo-service.ts` (snapshot incluye `currency` — hash HMAC cambia, documentado), `budgets-view.tsx` (selector de moneda + `formatMoney`), MCP aditivo (input opcional `currency`)
+- **F7 — Presupuestos multi-mes:** `budgets-view.tsx` (diálogo con `startDate`/`endDate` + presets), `budgets-service.ts` (validación fechas ⇒ `invalid_period`), tarjeta muestra rango del periodo vía `budgetPeriodRange`
+- **i18n:** claves es/en para `budgets.currency`, `budgets.errorInvalidCurrency`, `budgets.periodFrom/To`, `budgets.presetThisMonth/NextMonth/Quarter/Semester/Custom`
+- **Tests:** +46 nuevos (1289/1289 total) — `invalid_currency` con 0 escrituras, undo restaura currency, fechas inválidas ⇒ `invalid_period`, rango multi-mes con scope `budget_period`
+- **Verificación:** `bun run verify` EXIT 0 (1289/1289 tests, 85 ficheros) · contrato v1 **INTACTO** ✅
+- **Commit + push:** `e5c2ba7` → `origin/main` (27-dic-2026)
 
 **✅ OLA 3 — FASE 1 COMPLETADA: FX EN VIVO (26-dic-2026):**
 - **Servicio FX:** `src/lib/services/fx-service.ts` (caché en BD, TTL 12h, fallback estático) + `fx-providers.ts` (ER API fiat + CoinGecko BTC, timeout 5s, nunca lanza)

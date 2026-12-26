@@ -10,6 +10,52 @@
 
 ---
 
+## OLA 3 — FASE 2: PRESUPUESTOS (MONEDA + MULTI-MES) — 27-dic-2026
+
+**Task ID:** Ola 3 · Fase 2  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1289/1289 tests)
+
+### Resumen
+
+Implementación de moneda en partidas de presupuesto (F2) y presupuestos multi-mes (F7). El progreso de presupuestos ahora compara magnitudes homogéneas (cierra el límite "planned sin moneda"), y la UI permite crear/editar presupuestos con rangos de fechas personalizados.
+
+### Lo que se implementó
+
+#### F2 — Moneda en BudgetItem
+- **`budgets-service.ts`**: `invalid_currency` (nuevo código interno), `currency` en `BudgetItemPublic`, `AddBudgetItemInput.currency?`, validación con `isCurrencyCode` (fuente canónica `domain.ts`)
+- **`analytics-service.ts`**: `getBudgetProgressForUser` convierte `planned` de `item.currency` → `baseCurrency` con tasas F1 antes de comparar con `spent`
+- **`dto-normalize.ts`**: `normalizeBudgetItem` mapea `currency` (nunca `undefined`)
+- **`undo.ts` + `undo-service.ts`**: `BudgetItemUndoSnapshot` añade `'currency'` (hash HMAC cambia — receipts en vuelo post-deploy fallan, documentado); `restoreBudgetItem` escribe `currency` validado
+- **Rutas internas `/api/budgets*`**: aceptan `currency` en create/update de items
+- **MCP aditivo**: input opcional `currency` + campo en `outputSchema`/`structuredContent` (R11 intacto)
+- **`budgets-view.tsx`**: selector de moneda por partida (default: `baseCurrency` del usuario), `planned` con símbolo vía `formatMoney`
+- **`i18n.ts`**: claves `budgets.currency`, `budgets.errorInvalidCurrency` (es+en)
+
+#### F7 — Presupuestos multi-mes
+- **`budgets-view.tsx`**: diálogo crear/editar con `startDate`/`endDate` (inputs date) + presets (este mes / próximo mes / trimestre / semestre / personalizado), validación `endDate >= startDate` client-side, tarjeta muestra rango del periodo vía `budgetPeriodRange`
+- **`budgets-service.ts`**: `createBudgetForUser` valida `startDate`/`endDate` ⇒ nuevo código `invalid_period` (422); si ausentes ⇒ default mes actual (comportamiento intacto)
+- **`i18n.ts`**: claves `budgets.periodFrom/To`, `budgets.presetThisMonth/NextMonth/Quarter/Semester/Custom`, `budgets.errorInvalidPeriod` (es+en)
+
+### Tests (+46 nuevos)
+- db temporal: crear item con `currency: 'DOP'` ⇒ progreso convierte planned
+- `currency` inválida ⇒ `422 invalid_currency` y **0 escrituras**
+- undo de item con currency restaura el campo (afirmar 0 escrituras en caminos de error)
+- test MCP de schema aditivo (`server.test.ts` valida `structuredContent` contra `outputSchema`)
+- service: fechas inválidas ⇒ `invalid_period` + 0 escrituras
+- rango multi-mes ⇒ `getBudgetProgressForUser` con scope `budget_period` mide el gasto de todo el rango
+- test puro de presets (mapear preset → rango)
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0 (lint 0 errores, typecheck OK, **1289/1289 tests**, build OK)
+
+### Commits
+
+- `e5c2ba7` → `origin/main` (27-dic-2026)
+
+---
+
 ## OLA 3 — FASE 1: FX EN VIVO — 26-dic-2026
 
 **Task ID:** Ola 3 · Fase 1  
