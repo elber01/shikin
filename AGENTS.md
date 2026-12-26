@@ -496,6 +496,37 @@ build) es la barrera de calidad mínima.
   (convención 16), código visible **una sola vez**, revocación con
   confirmación, i18n es/en y targets/a11y de §5.
 
+### FX en vivo (Ola 3 — Fase 0 spec-first; specs: `docs/specs/fx-rates.md`, `docs/specs/reconciliation.md`, `docs/specs/pagination.md`, `docs/specs/recurring.md`, `docs/specs/net-worth-chart.md`)
+
+- **Tasa guardada vs tasa actual (invariante):** cada `Transaction` guarda
+  su `fxRateUsd` (unidades de su `currency` por 1 USD) **al escribirse**.
+  Reportes y resúmenes de periodos pasados se valúan con la tasa guardada;
+  solo las valuaciones **corrientes** (patrimonio neto, presupuestos,
+  alertas) usan la tasa vigente. Una fila con `fxRateUsd: null` en un
+  reporte histórico se valúa con la tasa vigente y se marca aproximada —
+  nunca se inventa una tasa histórica.
+- **La escritura NUNCA fetchea:** registrar una transacción jamás hace una
+  llamada de red a un proveedor FX — lee la caché en BD; sin dato, la fila
+  queda con `fxRateUsd: null` (honestidad antes que precisión; latencia y
+  disponibilidad de una escritura no dependen de terceros).
+- **Caché en BD, no en memoria:** las tasas viven en `FxRateSnapshot`
+  (1 fila por fecha UTC, `date` unique). Las lambdas serverless **no
+  comparten memoria** — un caché por lambda sería inútil (misma lección que
+  el rate limit compartido 11-A0). Renovación best-effort: proveedor ⇒
+  último snapshot ⇒ `FX_RATES` estáticas; la procedencia siempre es visible
+  (`source`), y un proveedor caído **nunca** produce un 5xx en la lectura.
+- **Schema + migración (Fase 0, 26-dic-2026):** `Transaction.fxRateUsd`,
+  `BudgetItem.currency`, `Account.openingBalance` + tablas `FxRateSnapshot`/
+  `RecurringRule`/`RecurringRun` están en `prisma/schema.prisma` (SDD.md
+  §4.4); la migración es `scripts/migrate-ola3.ts` (dry-run/apply/verify/
+  rollback + `--allow-production`; **pendiente de ejecución del dueño contra
+  Turso**). Tras tocar el schema: `bun run db:generate` + regenerar
+  `db/schema.sql` (el DDL versionado que usan los tests) + actualizar las
+  listas de claves de `db-types.db.test.ts` (R8/R9).
+- **v1 congelada:** la Ola 3 **no toca** el contrato público (Nota Ola 3 de
+  `docs/specs/api-v1.md` §1) — las columnas nuevas no se proyectan al wire
+  v1 (los shapes v1 son proyecciones curadas).
+
 ### React Compiler (importante)
 El ESLint usa React Compiler. Los `useMemo` cuyas dependencias derivan de
 `new Date()` (impuro) no se pueden preservar y generan el error
@@ -596,6 +627,12 @@ db/                         # SQLite local de dev + schema.sql
 vitest.config.mts           # config de tests (Node, alias @/, sin jsdom)
 tests/                      # setup/global-setup de Vitest (BD temporal para P3) + tests del catálogo
 docs/specs/                 # specs por feature (Fase 2) — plantilla en _template.md
+# ── Ola 3 (PROPUESTOS — schema listo desde la Fase 0; el código llega en los pasos siguientes) ──
+src/lib/services/           # + fx-service.ts / fx-providers.ts (FX en vivo) + recurring-service.ts (recurrentes) — aún NO existen
+src/lib/finzen/             # + recurring.ts (motor puro de recurrencias) — aún NO existe
+src/app/api/fx-rates/       # lectura de tasas FX (ruta interna; sin ruta v1) — aún NO existe
+src/app/api/recurring/      # CRUD interno de reglas recurrentes — aún NO existe
+scripts/migrate-ola3.ts     # migración Ola 3 (dry-run/apply/verify/rollback + --allow-production) — existe desde la Fase 0, NO ejecutada contra Turso
 ```
 
 ### Añadir una vista nueva

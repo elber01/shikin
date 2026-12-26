@@ -60,6 +60,8 @@ function buildAccounts(): AccountDto[] {
       subType: 'checking',
       currency: 'DOP',
       currentBalance: 87500,
+      // Ola 3 (schema): saldo de apertura del ledger — la demo no lo usa aún.
+      openingBalance: 0,
       institution: null,
       lastFour: null,
       createdAt: FIXED_STAMP,
@@ -73,6 +75,7 @@ function buildAccounts(): AccountDto[] {
       subType: 'savings',
       currency: 'USD',
       currentBalance: 2400,
+      openingBalance: 0,
       institution: null,
       lastFour: null,
       createdAt: FIXED_STAMP,
@@ -188,6 +191,8 @@ function buildTransactions(now: Date): TransactionDto[] {
       tags: 'demo',
       importSource: 'demo',
       fitid: null,
+      // Ola 3 (schema): tasa FX guardada — la demo no fetchea tasas (null).
+      fxRateUsd: null,
       createdAt: occurredOn,
       updatedAt: occurredOn,
     };
@@ -209,6 +214,9 @@ function buildBudget(now: Date): BudgetDto {
     budgetId: BUDGET_ID,
     categoryId,
     plannedAmount,
+    // Ola 3 (schema): moneda del planificado — la demo presupuesta en DOP
+    // (moneda de la cuenta principal y del gasto que trackea).
+    currency: 'DOP',
     alertThresholdPct: 80,
   });
   return {

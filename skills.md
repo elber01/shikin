@@ -13,6 +13,7 @@
 > - 🔄 **migrar a servidor** — hoy solo funciona en el navegador.
 > - 🌐 **requiere fuente externa** — necesita un proveedor externo con caché.
 > - 🧪 **piloto interno** — capacidad del Incremento C (Telegram): sesión interna del dueño + webhook propio del bot; **no** es tool MCP y queda **fuera** de la biyección R11. Implementado y revisado el 20-dic-2026; la migración real y el bot con credenciales reales siguen pendientes del dueño.
+> - ⏳ **diseñada (spec-first)** — la spec y la entrada del catálogo existen **antes** del código (orden de alta de la convención 13: spec → catálogo → código → tests). **No** es tool MCP (queda **fuera de la biyección R11**) y **no** exige fila en el orquestador (no es estado lista ni expuesta). Pasa a `✅ lista` o `🚀 expuesta` en el mismo cambio que implementa la capacidad — nunca antes (una capacidad que aún no existe no se declara disponible).
 >
 > **Catálogo vivo (Fase 2 — convención 13 de `SDD.md` §5):** este catálogo es la
 > **fuente de verdad de los contratos Entrada/Salida** de cada skill, y es
@@ -74,7 +75,7 @@
 - **Ubicación Backend:** `src/app/api/v1/expenses/route.ts` · `src/app/api/v1/incomes/route.ts` + `listTransactionsForUser()` en `src/lib/services/transactions-service.ts` (+ legacy `GET /api/agent/transactions`, **deprecada** en Fase 0; sus filtros legacy no existen en v1).
 - **Entrada:** `{ limit?: number (def 50, máx 200), month?: "YYYY-MM" }` — el legacy añade `type`, `categoryId`, `fromDate`, `toDate`, `search`.
 - **Salida:** `{ success, count, expenses|incomes: [{ id, amount, currency, category, description, date, account }] }`
-- **Notas:** un solo servicio sirve a v1 y legacy ⇒ el contrato v1 queda congelado y el legacy conserva su shape histórico. El filtrado equivalente en la UI (`src/lib/finzen/transaction-filters.ts`) vive aparte (10-U4) y usa la **URL** como fuente de verdad. **Ola 2 (spec-first 22-dic-2026, pendiente de implementación):** `GET /api/v1/expenses` y `GET /api/v1/incomes` pasarán a exigir permiso `read` ⇒ una key write-only recibirá `403 forbidden` (código ya existente; el lock de 9 códigos no cambia). Spec: `docs/specs/auth-hardening.md`.
+- **Notas:** un solo servicio sirve a v1 y legacy ⇒ el contrato v1 queda congelado y el legacy conserva su shape histórico. El filtrado equivalente en la UI (`src/lib/finzen/transaction-filters.ts`) vive aparte (10-U4) y usa la **URL** como fuente de verdad. **Ola 2 (spec-first 22-dic-2026, pendiente de implementación):** `GET /api/v1/expenses` y `GET /api/v1/incomes` pasarán a exigir permiso `read` ⇒ una key write-only recibirá `403 forbidden` (código ya existente; el lock de 9 códigos no cambia). Spec: `docs/specs/auth-hardening.md`. **Ola 3 (spec-first 26-dic-2026, pendiente):** paginación real (cursor opaco + acumulación en el store) para historiales >1,000 movimientos — hoy `loadData` trunca en silencio a 1,000 filas; la paginación vive en la ruta **interna** + store (`docs/specs/pagination.md`), el contrato v1 **no se toca** (`limit ≤ 200` sin cursor — Q-OLA3-PAG-1). Además, la ruta interna devuelve la columna `fxRateUsd` (Ola 3 · Fase 0 — DTO derivado; el shape v1 no cambia: es una proyección curada).
 - **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** 🚀 expuesta como tool MCP (tool: `list_transactions`).
 - **Verificación:** E2E curl fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts` · `src/lib/finzen/__tests__/transaction-filters.test.ts` (el filtrado equivalente en la UI, 10-U4). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
@@ -85,7 +86,7 @@
 - **Ubicación Backend:** `src/app/api/v1/budget-progress/route.ts` + `getBudgetProgressForUser()` en `src/lib/services/analytics-service.ts`.
 - **Entrada:** `{ userId: string, month?: "YYYY-MM" }` — **sin** `month`: el periodo es el **propio del presupuesto** (`startDate`…`endDate`, `budgetPeriodRange`); **con** `month` válido: el mes natural; `month` inválido → `400 invalid_month`.
 - **Salida:** `{ success, currency, period: { from, to, scope }, count, budgetProgress: [{ category, categoryEs, icon, planned, spent, remaining, pct, threshold }] }` — `spent` convertido a `baseCurrency`; `planned` se devuelve **tal cual** (el modelo `BudgetItem` no tiene moneda).
-- **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`). `planned` y `spent` son magnitudes **heterogéneas** (el modelo no tiene moneda): es un límite conocido documentado en la spec.
+- **Notas:** `pct = planned > 0 ? (spent/planned)*100 : 0`; `remaining = planned − spent`; `category`/`categoryEs`/`icon` con los defaults del legacy (`'Unknown'` / `'Unknown'` / `'📦'`). `planned` y `spent` son magnitudes **heterogéneas** (el modelo no tiene moneda): es un límite conocido documentado en la spec. **Ola 3 (spec-first 26-dic-2026, schema listo, código pendiente):** `BudgetItem.currency` da moneda propia al planificado (`SDD.md` §4.4) — pero el wire v1 **no cambia**: `planned` se sigue devolviendo tal cual (contrato congelado; la columna no se proyecta al wire v1). La alineación `spent`→moneda de la partida y el progreso multi-moneda llegan con la implementación (`docs/specs/budgets.md` §6 regla 9 + `docs/specs/fx-rates.md`); el límite de heterogeneidad **sigue vigente en v1** hasta una decisión de contrato aparte.
 - **Errores:** `400 invalid_month` · `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` · `429 rate_limited`.
 - **Estado MCP:** 🚀 expuesta como tool MCP (tool: `budget_progress`).
 - **Verificación:** `src/lib/services/__tests__/analytics-service.db.test.ts` · `scripts/e2e-phase1-services.js` · paridad con la UI (`budgets-view.tsx` usa el mismo `budgetPeriodRange`). · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
@@ -208,7 +209,7 @@
 - **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/route.ts` + `addBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
 - **Entrada:** `{ categoryId: string, plannedAmount: number, alertThresholdPct?: number (def 80, clamp 1..100) }`
 - **Salida:** `201 { id, budgetId, categoryId, plannedAmount, alertThresholdPct, category: {…} }`
-- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. **Incremento B (implementado 16-dic-2026):** «de sistema» es estricto — solo `userId: null` **Y** `isSystem: true` (una `isSystem: true` privada de otro usuario **no** autoriza); y `POST /api/budgets` valida su lote de items igual que aquí (`422 invalid_category`, lote sin escrituras) — `docs/specs/security-hardening.md`. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar. Ruta **interna** (sesión NextAuth), no v1 pública.
+- **Notas:** el presupuesto debe pertenecer al usuario y la categoría debe ser suya o de sistema (`isSystem`) → **no hay escritura cruzada entre usuarios**. **Incremento B (implementado 16-dic-2026):** «de sistema» es estricto — solo `userId: null` **Y** `isSystem: true` (una `isSystem: true` privada de otro usuario **no** autoriza); y `POST /api/budgets` valida su lote de items igual que aquí (`422 invalid_category`, lote sin escrituras) — `docs/specs/security-hardening.md`. Esta skill nació del bug cerrado en 10-U0: el store faktaba la partida con un id `temp_…` y nunca persistía, así que se perdía al recargar. Ruta **interna** (sesión NextAuth), no v1 pública. **Ola 3 (spec-first 26-dic-2026, pendiente de implementación):** la partida gana moneda propia (`currency`, def `USD`) — columna del schema desde la Fase 0 (`SDD.md` §4.4); el servicio la aceptará con el guard canónico (`422 invalid_currency` **propuesto**, aún no emitido — ver `docs/specs/budgets.md` §2/§6 regla 9). El wire v1 no se toca.
 - **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto inexistente o de otro usuario) · `422 invalid_category` (categoría inexistente o de otro usuario) · `422 invalid_amount` (no finito o < 0).
 - **Estado MCP:** 🔧 extraer (servicio ya separado; falta exponerla como tool).
 - **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` · manual en la UI (Presupuestos → añadir partida a un presupuesto existente → recargar → persiste).
@@ -219,7 +220,7 @@
 - **Ubicación Backend:** `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts` + `updateBudgetItemForUser()` en `src/lib/services/budgets-service.ts`.
 - **Entrada:** `{ plannedAmount?: number, alertThresholdPct?: number (1..100) }` — ausente = no tocar.
 - **Salida:** `200 { …partida… }`
-- **Notas:** el presupuesto y la partida deben pertenecer al usuario (ownership primero); `plannedAmount` se valida (finito y ≥ 0) para **no escribir `NaN`**; el umbral se acota a 1..100. Ruta **interna** (sesión NextAuth).
+- **Notas:** el presupuesto y la partida deben pertenecer al usuario (ownership primero); `plannedAmount` se valida (finito y ≥ 0) para **no escribir `NaN`**; el umbral se acota a 1..100. Ruta **interna** (sesión NextAuth). **Ola 3 (spec-first, pendiente):** edición de la moneda de la partida (`currency?` — propuesto, con guard canónico; `docs/specs/budgets.md` §6 regla 9). El wire v1 no se toca.
 - **Errores:** `401 unauthorized` (sin sesión) · `404 not_found` (presupuesto o partida inexistente o ajena) · `422 invalid_amount` (no finito o < 0).
 - **Estado MCP:** 🔧 extraer (servicio ya separado: `updateBudgetItemForUser()`; falta exponerla como tool).
 - **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` (ownership → `not_found`; `plannedAmount` inválido → `invalid_amount`, 0 escrituras).
@@ -235,6 +236,17 @@
 - **Estado MCP:** 🔧 extraer (servicio ya separado: `deleteBudgetItemForUser()`; falta exponerla como tool).
 - **Verificación:** `src/lib/services/__tests__/budgets-service.db.test.ts` · manual en la UI + harness.
 - **Spec:** `docs/specs/budgets.md` · `docs/specs/undo.md`
+
+### `recurring_transactions`
+- **Descripción:** Administra reglas de transacciones recurrentes (suscripciones, salarios, arriendos) y materializa sus vencimientos como asientos reales de forma idempotente.
+- **Ubicación Backend:** *(propuesto — Ola 3, pendiente de implementación)*: el servicio nace en `src/lib/services/` (recurring-service.ts) y el motor puro en `src/lib/finzen/` (recurring.ts); las rutas internas en `src/app/api/` (directorio recurring); los modelos ya están en `prisma/schema.prisma` (Fase 0 — SDD.md §4.4).
+- **Entrada:** *(propuesta)* `{ userId: string, name: string, type: "income"|"expense"|"transfer", amount: number (> 0), currency?: CurrencyCode (def "USD"), categoryId?: string, fromAccountId?: string, toAccountId?: string, description?: string, frequency: "weekly"|"biweekly"|"monthly"|"quarterly"|"yearly", anchorDate: "YYYY-MM-DD", endDate?: "YYYY-MM-DD", status?: "active"|"paused" }` — el motor se dispara solo (carga de datos / acción explícita), sin entrada de usuario.
+- **Salida:** *(propuesta)* regla `{ id, name, type, amount, currency, frequency, anchorDate, nextRunAt, lastRunAt, status, … }` + resumen de pasada del motor `{ processed, created, skipped, nextDueAt }`; cada vencimiento queda como run `created` (con `transactionId` del asiento creado por el executor compartido) o `skipped` (con `reason`).
+- **Notas:** spec-first (Fase 0 Ola 3): schema + migración listos, código pendiente — **ningún contrato existe todavía**. Cuando se implemente: los asientos los escribe SIEMPRE el executor compartido de `transactions-service.ts` (doble entrada real ↔ `x_<categoryId>` garantizada); idempotencia por `@@unique([ruleId, scheduledFor])` + reclamo condicional (patrón dedup del piloto Telegram); motor **perezoso** (no hay cron en serverless) con catch-up acotado; borrar una regla NO borra las transacciones ya materializadas. Estado MCP `⏳ diseñada`: fuera de la biyección R11 hasta su implementación. Ruta interna propuesta — **sin superficie v1** (Q-OLA3-REC-3 de la spec).
+- **Errores:** *(propuestos — el servicio aún no existe; códigos completos en la spec §4)*: `401 unauthorized` · `404 not_found` · `422 invalid_amount` · `422 invalid_frequency` · `422 invalid_date` · `422 invalid_category` · `422 account_not_found` · `422 invalid_type`.
+- **Estado MCP:** ⏳ diseñada (spec-first) — fuera de la biyección R11; no es tool MCP ni helper invocable hoy (su alta llega en el mismo cambio que la implementación).
+- **Verificación:** *(propuesta — spec §8)*: tests del motor puro (clamps de fin de mes, 29-feb), idempotencia con pasadas concurrentes, skipped con 0 escrituras, CRUD con ownership + referencias (BD temporal). La migración de Fase 0 (sección `recurring`) se verifica con `scripts/migrate-ola3.ts` (dry-run/apply/verify/rollback).
+- **Spec:** `docs/specs/recurring.md`
 
 ## 3. Resolución y Helpers
 
@@ -282,16 +294,27 @@
 - **Verificación:** E2E fases 7.5–7.9 ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts`.
 - **Spec:** `docs/specs/api-v1.md` · `docs/specs/accounts-categories.md`
 
+### `get_fx_rates`
+- **Descripción:** Obtiene las tasas de cambio vigentes entre `USD|DOP|EUR|USDT|BTC` (unidades por 1 USD) desde la caché en BD, con renovación desde el proveedor externo solo si la caché del día no existe.
+- **Ubicación Backend:** *(propuesto — Ola 3, pendiente de implementación)*: el servicio nace en `src/lib/services/` (fx-service.ts + fx-providers.ts) y la lectura HTTP en `src/app/api/` (directorio fx-rates); la persistencia vive en el schema (`prisma/schema.prisma`, Fase 0 — tabla de tasas FX, SDD.md §4.4).
+- **Entrada:** *(propuesta)* `{ userId: string, date?: "YYYY-MM-DD" }` (default = hoy UTC; formato inválido ⇒ `400 invalid_date`).
+- **Salida:** *(propuesta)* `{ date, rates: Record<CurrencyCode, number>, source: "er_api"|"coingecko"|"static", fetchedAt, cached }` — best-effort: un proveedor caído degrada `source` (último snapshot ⇒ `static`), nunca responde 5xx.
+- **Notas:** spec-first (Fase 0 Ola 3): schema (`FxRateSnapshot`) + migración listos, código pendiente — **ningún contrato existe todavía**. Cuando se implemente: caché **en BD, nunca en memoria** (serverless: las lambdas no la comparten); 1 snapshot por fecha UTC; la **escritura de transacciones nunca fetchea** (lee caché o deja `Transaction.fxRateUsd` null); proveedores por server env (sin secretos en código); lectura interna de sesión — **sin superficie v1** (Nota Ola 3 de `docs/specs/api-v1.md`). Estado MCP `🌐 requiere fuente externa`: necesita proveedor externo con caché (la implementación llega en los pasos siguientes de la Ola 3).
+- **Errores:** *(propuestos — el servicio aún no existe; códigos completos en la spec §4)*: `401 unauthorized` · `400 invalid_date`. Sin `fx_unavailable` — la lectura es best-effort por diseño.
+- **Estado MCP:** 🌐 requiere fuente externa (tasas en vivo vía proveedores + caché en BD — la implementación llega con la Ola 3; hoy la conversión usa `FX_RATES` estáticas, ver `convert_currency`).
+- **Verificación:** *(propuesta — spec §8)*: política de caché con `fetch` inyectado (cero red real en tests), parseo de proveedores con payloads de ejemplo, upsert idempotente por fecha (BD temporal). La migración de Fase 0 (sección `fx`) se verifica con `scripts/migrate-ola3.ts` (dry-run/apply/verify/rollback).
+- **Spec:** `docs/specs/fx-rates.md`
+
 ### `convert_currency`
 - **Descripción:** Convierte montos entre `USD|DOP|EUR|USDT|BTC` y formatea dinero por locale.
 - **Ubicación Backend:** `convertAmount()` y `formatMoney()` en `src/lib/finzen/currency.ts` (`FX_RATES` estáticas en el mismo fichero).
 - **Entrada:** `{ amount: number, from: CurrencyCode, to: CurrencyCode }` (+ `locale` para `formatMoney`).
 - **Salida:** `number` (convertido) · `string` (formateado).
-- **Notas:** las tasas son **estáticas** (`FX_RATES`): la conversión es una aproximación, no un precio de mercado. La moneda es un enum cerrado con guard canónico en `src/lib/finzen/domain.ts` (re-exportado por `currency.ts`).
+- **Notas:** **Ola 3 (spec-first 26-dic-2026):** las tasas pasan a ser **en vivo** vía fx-service (caché `FxRateSnapshot` en BD; proveedores ER API / CoinGecko) y cada transacción guarda su `fxRateUsd` (tasa al momento del asiento — reportes históricos con tasa guardada, valuaciones corrientes con tasa vigente). `convertAmount` gana un parámetro **opcional** `rates?` (aditivo: sin él, fallback a `FX_RATES` — comportamiento de hoy byte-idéntico); `FX_RATES` queda como fallback offline. La moneda es un enum cerrado con guard canónico en `src/lib/finzen/domain.ts` (re-exportado por `currency.ts`). El Estado MCP pasa de `🌐` a `✅ lista` según el plan de la Ola 3 (la conversión pura ya es función de servidor reutilizable; las tasas en vivo llegan con la implementación — spec `docs/specs/fx-rates.md`).
 - **Errores:** ninguno — función pura y total; una moneda no canónica se evita por el guard (`isCurrencyCode`).
-- **Estado MCP:** 🌐 requiere fuente externa (tasas estáticas hoy — deuda `MEMORY.md` §5.2).
-- **Verificación:** test unitario Vitest (función pura) en `src/lib/finzen/__tests__/currency.test.ts` (10-U4).
-- **Spec:** `docs/specs/client-data-model.md`
+- **Estado MCP:** ✅ lista (Ola 3: tasas en vivo vía fx-service + `fxRateUsd` por transacción; `FX_RATES` estáticas como fallback — la deuda `MEMORY.md` §5.2 se cierra al implementarse).
+- **Verificación:** test unitario Vitest (función pura) en `src/lib/finzen/__tests__/currency.test.ts` (10-U4) · *(propuesto Ola 3)* conversión con tasas inyectadas vs fallback (spec `docs/specs/fx-rates.md` §8).
+- **Spec:** `docs/specs/fx-rates.md` · `docs/specs/client-data-model.md`
 
 ## 4. Ingesta de Datos
 

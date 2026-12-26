@@ -474,6 +474,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       // T1.3: FITID del OFX — la fila autoritativa del servidor lo trae;
       // la optimista refleja lo que el cliente envió (null si no hay).
       fitid: tx.fitid ?? null,
+      // Ola 3 (schema): tasa FX guardada — la optimista no la conoce (la
+      // escritura nunca fetchea la tasa); la fila autoritativa la trae.
+      fxRateUsd: null,
       createdAt: now,
       updatedAt: now,
     };

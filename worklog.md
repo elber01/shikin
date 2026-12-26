@@ -10,6 +10,124 @@
 
 ---
 
+## OLA 3 — FASE 0: SPECS + SCHEMA + MIGRACIÓN — 26-dic-2026
+
+**Task ID:** Ola 3 · Fase 0  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1210/1210 tests)
+
+### Resumen
+
+Base completa para la Ola 3 (Confianza financiera y diferenciación Pro): 5 specs nuevas, schema de Prisma actualizado con 3 modelos + 3 columnas, script de migración con 4 secciones, y documentación actualizada (SDD, skills, orchestrator, AGENTS).
+
+### Lo que se implementó
+
+#### 1. Specs nuevas (5 archivos)
+- `docs/specs/fx-rates.md` — FX en vivo con caché `FxRateSnapshot` en BD
+- `docs/specs/reconciliation.md` — Saldos reconciliables (`openingBalance` + ledger derivado)
+- `docs/specs/pagination.md` — Paginación real (cursor opaco, tope 500)
+- `docs/specs/recurring.md` — Recurrentes/suscripciones (modelos + motor perezoso idempotente)
+- `docs/specs/net-worth-chart.md` — Gráfica interactiva de patrimonio neto
+
+#### 2. Specs actualizadas (3 archivos)
+- `docs/specs/budgets.md` — Moneda en `BudgetItem` + presupuestos multi-mes
+- `docs/specs/client-data-model.md` — Estado paginado
+- `docs/specs/api-v1.md` — Nota Ola 3: v1 no se toca (shapes/lock intactos)
+
+#### 3. Schema de Prisma
+**Modelos nuevos:**
+- `FxRateSnapshot` — Caché de tasas FX (1 fila por fecha UTC)
+- `RecurringRule` — Reglas de transacciones recurrentes
+- `RecurringRun` — Ejecuciones de reglas (dedup idempotente)
+
+**Columnas nuevas:**
+- `Transaction.fxRateUsd Float?` — Tasa guardada al escribir (unidades de `currency` por 1 USD)
+- `BudgetItem.currency String @default("USD")` — Moneda de la partida de presupuesto
+- `Account.openingBalance Float @default(0)` — Saldo antes del primer movimiento
+
+**Relación:** `User.recurringRules` (cascade delete)
+
+#### 4. Script de migración
+`scripts/migrate-ola3.ts` (espejo exacto de `migrate-ofx-fitid.ts`):
+- 4 secciones: `fx`, `budgets`, `accounts`, `recurring`
+- Modos: `dry-run` (default) / `--apply` / `--verify` / `--rollback <manifest>`
+- Gate `--allow-production` **antes** de conectar a `libsql://`
+- Manifest previo en `db/ola3.<ts>.backup` (gitignored, conteos únicamente)
+- Idempotente: `PRAGMA table_info` (local) / `SELECT ... LIMIT 1` (Turso)
+- DDL validado con `prisma migrate diff`
+- Rollback conservador: hijo antes que padre, jamás borra datos
+
+#### 5. Documentación actualizada
+- `SDD.md` — §4.4 (modelos Ola 3), §6.1 (estado Fase 0), §8.8 (índice de specs Ola 3)
+- `skills.md` — Entradas nuevas `get_fx_rates` y `recurring_transactions`; `convert_currency` → `✅ lista`; Notas Ola 3 en `add/update_budget_item`, `list_transactions`, `budget_progress`
+- `agents/orchestrator.md` — 2 filas grupo `interna`: `get_fx_rates` 🌐 + `convert_currency` ✅
+- `AGENTS.md` — §5 subsección "FX en vivo (Ola 3)" + bloque de mapa §6
+
+#### 6. Ripples de código (obligatorios del schema)
+- `src/lib/finzen/dto-normalize.ts` — `optNumber` nuevo; `openingBalance`→default 0, `fxRateUsd`→nullable, `currency`→fallback canónico
+- `src/store/finzen-store.ts` — fila optimista `fxRateUsd: null`
+- `src/lib/finzen/demo-fixtures.ts` — fixtures actualizados
+- `src/lib/services/__tests__/db-types.db.test.ts` — listas R8/R9 + 17 modelos
+- `src/lib/finzen/__tests__/dto-normalize.test.ts` — fixtures + 3 tests nuevos
+- `src/lib/services/__tests__/telegram-migration.db.test.ts` — `NON_TG_TABLES` + 3 tablas Ola 3
+- `db/schema.sql` — **regenerado** (DDL versionado que usan los tests)
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0 (lint 0 errores, typecheck OK, **1210/1210 tests**, build OK)
+- **Migración dry-run local:** estado honesto (todo "NO existe", conteos 0) + DDL completo propuesto
+- **Ciclo de vida completo en SQLite desechable:** 48/48 checks OK
+  - dry-run no escribe
+  - apply crea 3 tablas + 3 columnas + 4 índices + manifest
+  - verify OK
+  - re-apply no-op
+  - rollback **con** datos conserva todo (y elimina `RecurringRun` nueva-y-vacía conservando `RecurringRule` con datos — FK-safe)
+  - rollback **sin** datos elimina todo conservando fixtures
+  - verify post-rollback exit 1
+  - apply final OK
+  - gate `libsql://` aborta antes de conectar **sin filtrar el token**
+- **`--apply` ejecutado en BD local de dev:** `db/custom.db` alineado (manifest: `db/ola3.2026-12-26T05-35-21-271Z.backup`)
+
+### Hallazgos y desviaciones
+
+1. **⚠️ Chequeo de columna prescrito ROTO en SQLite/Turso:** el *Double-Quoted String* misfeature convierte un identificador inexistente entre comillas en **string literal**, así que `SELECT "<col>" FROM "<tabla>" LIMIT 1` TRIUNFA sobre columnas inexistentes. **Solución:** usar `PRAGMA table_info` (mecanismo ya aprobado de `migrate-ofx-fitid.ts`).
+2. **§6.1 checkboxes SIN marcar:** la Fase 0 es base (schema+specs+migración); ninguna feature está terminada — marcarlos sería mentira. Actualizada línea **Estado** de Ola 3 documentando la Fase 0 completada.
+3. **`db/schema.sql` regenerado:** obligatorio (los tests de BD lo usan como fuente de DDL; el path del CLI `execFileSync(prisma.cmd)` falla silenciosamente en Node patched → fallback siempre activo).
+4. **Entrada `get_fx_rates` añadida a `skills.md`:** R5 exige entrada de catálogo para toda fila del orquestador.
+5. **Nuevo estado MCP `⏳ diseñada (spec-first)`:** para `recurring_transactions` — ningún estado existente describe "diseñada, no implementada" honestamente. Fuera de la biyección R11 (14↔14 intacta).
+6. **Ripples de código no listados en el plan:** consecuencia inevitable del schema — R8/R9 y el typecheck lo exigen por diseño.
+
+### Observaciones para el coordinador
+
+- `db/custom.db` local estaba **vieja** (8 tablas: faltan `RateLimitBucket`/Telegram/`PasswordResetToken` — gap preexistente, no lo toqué; el apply solo agregó lo Ola 3)
+- La receta `prisma db push --url=...` de AGENTS.md §4 está **obsoleta** en Prisma 6.19 (`db push` no tiene `--url`) — se usó el propio `migrate-ola3.ts`
+- SDD §4.3 dice que `PasswordResetToken` "aún NO está en el schema" — drift preexistente (sí está; lo cuenta R8), fuera del alcance de la Fase 0
+- El `.env` del sandbox apunta a **Turso de producción** — el gate bloqueó el primer dry-run (correcto); todas las pruebas usaron URLs `file:` explícitas
+- Warning de lint preexistente en `global-error.tsx`
+- `reset-password.test.ts` flakeó una vez bajo carga paralela (pasó aislado y en el run final — no relacionado con los cambios de la Fase 0)
+
+### Pendiente del dueño
+
+Ejecutar la migración contra Turso:
+```bash
+bun run scripts/migrate-ola3.ts --apply --allow-production
+```
+**Coordinar con las migraciones pendientes:** `telegram-agent`, `ofx-fitid`, `ola2-auth` (sesión única con dry-run revisado antes).
+
+### Próximas fases
+
+- **Fase 1:** F1 FX en vivo (1.5–2 días)
+- **Fase 2:** F2 + F7 presupuestos (1.5–2 días)
+- **Fase 3:** F3 reconciliación (1–1.5 días)
+- **Fase 4:** F4 paginación (1–1.5 días)
+- **Fase 5:** F6 gráfica patrimonio (1 día)
+- **Fase 6:** F5 recurrentes (2–2.5 días)
+- **Fase 7:** Integración + E2E (1–1.5 días)
+
+**Total Ola 3: ~10.5–13.5 días de desarrollo ⇒ 2–3 semanas calendario**
+
+---
+
 ## RESOLUCIÓN DE PROBLEMAS — MIGRACIÓN TURSO — 25-dic-2026
 
 **Task ID:** Troubleshooting: Production 500 Error  

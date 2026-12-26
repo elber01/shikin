@@ -49,6 +49,9 @@ model User {
   // Piloto Telegram (C1) — spec: docs/specs/telegram-agent.md §6.6
   telegramConnections TelegramConnection[]
   telegramLinkCodes   TelegramLinkCode[]
+
+  // Ola 3 — recurrentes/suscripciones: spec docs/specs/recurring.md
+  recurringRules RecurringRule[]
 }
 
 model Session {
@@ -94,6 +97,11 @@ model Account {
   subType       String?       // checking|savings|credit_card|cash|crypto_wallet|investment
   currency      String        @default("USD")
   currentBalance Float        @default(0)
+  /// Saldo de apertura del ledger (Ola 3 — spec docs/specs/reconciliation.md).
+  /// El balance derivado = openingBalance + entradas − salidas; `currentBalance`
+  /// sigue siendo el saldo manual/ajustado que proyecta el patrimonio hasta la
+  /// decisión de reconciliación del dueño.
+  openingBalance Float        @default(0)
   institution   String?
   lastFour      String?
   createdAt     DateTime      @default(now())
@@ -148,6 +156,11 @@ model Transaction {
   /// en un unique, así que las filas sin FITID no chocan entre sí.
   /// Spec: SDD.md §4.2.
   fitid         String?
+  /// Tasa FX guardada al escribir el asiento (Ola 3 — spec
+  /// docs/specs/fx-rates.md): unidades de `currency` por 1 USD. Nullable —
+  /// `null` en filas USD o previas a la Ola 3. La escritura NUNCA fetchea la
+  /// tasa: la lee de la caché en BD (`FxRateSnapshot`) o deja `null`.
+  fxRateUsd     Float?
   createdAt     DateTime      @default(now())
   updatedAt     DateTime      @updatedAt
 
@@ -184,6 +197,11 @@ model BudgetItem {
   categoryId         String
   category           Category @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   plannedAmount      Float
+  /// Moneda del planificado (Ola 3 — spec docs/specs/budgets.md): la partida
+  /// pasa a tener moneda propia (def `USD`). El contrato v1
+  /// `GET /api/v1/budget-progress` NO se toca (sigue devolviendo `planned`
+  /// tal cual — contrato congelado); el uso interno/UI llega con la Ola 3.
+  currency           String   @default("USD")
   alertThresholdPct  Int      @default(80)
   createdAt          DateTime @default(now())
 }
@@ -307,4 +325,74 @@ model TelegramDraft {
 
   @@index([userId, status])
   @@index([confirmBy])
+}
+
+// ────────────────────────────────────────────
+// OLA 3 — Confianza financiera (Fase 0: schema + specs + migración)
+// Specs: docs/specs/fx-rates.md · docs/specs/recurring.md ·
+// docs/specs/reconciliation.md. Migración: scripts/migrate-ola3.ts
+// (dry-run/apply/verify/rollback + --allow-production; pendiente de
+// ejecución del dueño contra Turso).
+// ────────────────────────────────────────────
+
+/// Snapshot diario de tasas FX (Ola 3 — spec docs/specs/fx-rates.md).
+/// 1 fila por fecha UTC (`date` unique: YYYY-MM-DD). `rates` es un JSON
+/// { USD, DOP, EUR, USDT, BTC → número (unidades por 1 USD) }. La caché
+/// vive en BD — NUNCA en memoria (las lambdas serverless no la comparten).
+/// `source` registra de dónde salió: 'er_api' | 'coingecko' | 'static'.
+model FxRateSnapshot {
+  id        String   @id @default(cuid())
+  date      String   @unique // YYYY-MM-DD (UTC)
+  rates     String   // JSON
+  source    String   // 'er_api' | 'coingecko' | 'static'
+  fetchedAt DateTime @default(now())
+}
+
+/// Regla de transacción recurrente (Ola 3 — spec docs/specs/recurring.md).
+/// El motor es perezoso (no hay cron en serverless): al cargar datos se
+/// materializan los vencimientos (`nextRunAt <= now`) como RecurringRun +
+/// Transaction vía el executor compartido (doble entrada real ↔ x_<cat>).
+/// `status` active|paused; `frequency` weekly|biweekly|monthly|quarterly|
+/// yearly anclada a `anchorDate` (YYYY-MM-DD).
+model RecurringRule {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  type          String                 // income|expense|transfer
+  amount        Float
+  currency      String    @default("USD")
+  categoryId    String?
+  fromAccountId String?
+  toAccountId   String?
+  description   String?
+  frequency     String                 // weekly|biweekly|monthly|quarterly|yearly
+  anchorDate    String                 // YYYY-MM-DD
+  endDate       String?
+  nextRunAt     DateTime
+  lastRunAt     DateTime?
+  status        String    @default("active")   // active|paused
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  runs          RecurringRun[]
+  @@index([userId, status, nextRunAt])
+}
+
+/// Ejecución de una regla (Ola 3 — spec docs/specs/recurring.md).
+/// `@@unique([ruleId, scheduledFor])` ⇒ idempotencia: un vencimiento se
+/// materializa como mucho una vez (reintentos/concurrencia no duplican).
+/// `status` created|skipped + `reason` (p. ej. cuenta/categoría ya no
+/// existe ⇒ skipped, cero escrituras de Transaction).
+model RecurringRun {
+  id            String   @id @default(cuid())
+  ruleId        String
+  rule          RecurringRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  userId        String
+  scheduledFor  DateTime
+  transactionId String?
+  status        String                // created|skipped
+  reason        String?
+  createdAt     DateTime @default(now())
+  @@unique([ruleId, scheduledFor])
+  @@index([userId])
 }

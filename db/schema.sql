@@ -41,6 +41,7 @@ CREATE TABLE "Account" (
     "subType" TEXT,
     "currency" TEXT NOT NULL DEFAULT 'USD',
     "currentBalance" REAL NOT NULL DEFAULT 0,
+    "openingBalance" REAL NOT NULL DEFAULT 0,
     "institution" TEXT,
     "lastFour" TEXT,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -79,6 +80,7 @@ CREATE TABLE "Transaction" (
     "tags" TEXT NOT NULL DEFAULT '',
     "importSource" TEXT,
     "fitid" TEXT,
+    "fxRateUsd" REAL,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" DATETIME NOT NULL,
     CONSTRAINT "Transaction_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
@@ -103,6 +105,7 @@ CREATE TABLE "BudgetItem" (
     "budgetId" TEXT NOT NULL,
     "categoryId" TEXT NOT NULL,
     "plannedAmount" REAL NOT NULL,
+    "currency" TEXT NOT NULL DEFAULT 'USD',
     "alertThresholdPct" INTEGER NOT NULL DEFAULT 80,
     "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT "BudgetItem_budgetId_fkey" FOREIGN KEY ("budgetId") REFERENCES "Budget" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
@@ -185,6 +188,51 @@ CREATE TABLE "TelegramDraft" (
     CONSTRAINT "TelegramDraft_transactionId_fkey" FOREIGN KEY ("transactionId") REFERENCES "Transaction" ("id") ON DELETE SET NULL ON UPDATE CASCADE
 );
 
+-- CreateTable
+CREATE TABLE "FxRateSnapshot" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "date" TEXT NOT NULL,
+    "rates" TEXT NOT NULL,
+    "source" TEXT NOT NULL,
+    "fetchedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+-- CreateTable
+CREATE TABLE "RecurringRule" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "userId" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "type" TEXT NOT NULL,
+    "amount" REAL NOT NULL,
+    "currency" TEXT NOT NULL DEFAULT 'USD',
+    "categoryId" TEXT,
+    "fromAccountId" TEXT,
+    "toAccountId" TEXT,
+    "description" TEXT,
+    "frequency" TEXT NOT NULL,
+    "anchorDate" TEXT NOT NULL,
+    "endDate" TEXT,
+    "nextRunAt" DATETIME NOT NULL,
+    "lastRunAt" DATETIME,
+    "status" TEXT NOT NULL DEFAULT 'active',
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" DATETIME NOT NULL,
+    CONSTRAINT "RecurringRule_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "RecurringRun" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "ruleId" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "scheduledFor" DATETIME NOT NULL,
+    "transactionId" TEXT,
+    "status" TEXT NOT NULL,
+    "reason" TEXT,
+    "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "RecurringRun_ruleId_fkey" FOREIGN KEY ("ruleId") REFERENCES "RecurringRule" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
 -- CreateIndex
 CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
 
@@ -262,4 +310,16 @@ CREATE INDEX "TelegramDraft_userId_status_idx" ON "TelegramDraft"("userId", "sta
 
 -- CreateIndex
 CREATE INDEX "TelegramDraft_confirmBy_idx" ON "TelegramDraft"("confirmBy");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "FxRateSnapshot_date_key" ON "FxRateSnapshot"("date");
+
+-- CreateIndex
+CREATE INDEX "RecurringRule_userId_status_nextRunAt_idx" ON "RecurringRule"("userId", "status", "nextRunAt");
+
+-- CreateIndex
+CREATE INDEX "RecurringRun_userId_idx" ON "RecurringRun"("userId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "RecurringRun_ruleId_scheduledFor_key" ON "RecurringRun"("ruleId", "scheduledFor");
 

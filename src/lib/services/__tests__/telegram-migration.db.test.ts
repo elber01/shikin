@@ -136,12 +136,19 @@ const LEGACY_TABLES = [
 
 /**
  * Tablas NO Telegram: las 9 originales + `PasswordResetToken` (Ola 2 · Paso 3,
- * añadida DESPUÉS del incremento C1). Es ortogonal a la migración del piloto
- * (la tocó antes y no la toca), así que también vive en el fixture
- * pre-migración — el fixture se construye de `db/schema.sql` menos las 4
- * tablas del piloto.
+ * añadida DESPUÉS del incremento C1) + las 3 de la Ola 3 (`FxRateSnapshot`,
+ * `RecurringRule`, `RecurringRun`, añadidas DESPUÉS del incremento C1). Son
+ * ortogonales a la migración del piloto (no las tocó y no las toca), así que
+ * también viven en el fixture pre-migración — el fixture se construye de
+ * `db/schema.sql` menos las 4 tablas del piloto.
  */
-const NON_TG_TABLES = [...LEGACY_TABLES, 'PasswordResetToken'];
+const NON_TG_TABLES = [
+  ...LEGACY_TABLES,
+  'PasswordResetToken',
+  'FxRateSnapshot',
+  'RecurringRule',
+  'RecurringRun',
+];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Fixture: BD temporal en estado PRE-migración (tablas no-Telegram) + cwd

@@ -290,6 +290,29 @@ recibo HMAC efímero.
 |---|---|---|
 | `PasswordResetToken` | Restablecimiento de contraseña | `tokenHash` unique — **solo hash SHA-256**, nunca el crudo (patrón `TelegramLinkCode`) · `expiresAt` (propuesto: creado + 30 min) · `usedAt` un solo uso · pedir uno nuevo revoca los pendientes del usuario · purga 24 h |
 
+### 4.4 Modelos y columnas aditivos de la Ola 3 (Fase 0 — schema implementado 26-dic-2026; migración preparada, NO ejecutada contra Turso)
+
+> **Estado:** IMPLEMENTADOS en el schema (**17 modelos**) en el Paso 0
+> spec-first de la Ola 3 (specs: `docs/specs/fx-rates.md`,
+> `docs/specs/reconciliation.md`, `docs/specs/pagination.md`,
+> `docs/specs/recurring.md`, `docs/specs/net-worth-chart.md`). El script
+> `scripts/migrate-ola3.ts` (dry-run/apply/verify/rollback +
+> `--allow-production`, patrón `migrate-ofx-fitid.ts`) está **listo pero NO
+> ejecutado contra Turso** (la ejecución la autoriza el dueño). Todo
+> **aditivo**: columnas nuevas con default/nullable (las filas existentes no
+> cambian de forma ni de valores) y tablas nuevas (las rutas actuales no las
+> tocan). El contrato v1 **no se toca** (Nota Ola 3 de
+> `docs/specs/api-v1.md` §1): las columnas nuevas no se proyectan al wire v1.
+
+| Modelo / campo | Rol | Campos / invariantes clave |
+|---|---|---|
+| `FxRateSnapshot` | Tasas FX cacheadas en BD (nunca en memoria — serverless) | `date` unique (`YYYY-MM-DD` UTC) · `rates` JSON (unidades por 1 USD) · `source` `er_api`\|`coingecko`\|`static` · `fetchedAt` · 1 fila por día; la escritura de transacciones **nunca fetchea** (lee caché o deja `null`) |
+| `RecurringRule` | Regla de transacción recurrente (suscripción/salario) | `userId` (cascade) · `type` income\|expense\|transfer · `frequency` weekly\|biweekly\|monthly\|quarterly\|yearly anclada a `anchorDate` (`YYYY-MM-DD`) · `nextRunAt`/`lastRunAt` · `status` active\|paused · índice `[userId, status, nextRunAt]` · el motor es **perezoso** (sin cron en serverless) |
+| `RecurringRun` | Ejecución de una regla | `@@unique([ruleId, scheduledFor])` ⇒ **idempotencia** (un vencimiento se materializa ≤1 vez; dedup a la manera del piloto Telegram) · `status` created\|skipped + `reason` · `transactionId` (la liga al asiento creado por el **executor compartido** — doble entrada garantizada) · índice `[userId]` |
+| `Transaction.fxRateUsd` (`Float?`) | Tasa FX guardada al escribir el asiento | unidades de `currency` por 1 USD; `null` en filas USD/previas a la Ola 3 ⇒ reportes históricos con tasa guardada, valuaciones corrientes con tasa vigente (regla tasa-guardada-vs-actual — `docs/specs/fx-rates.md` §6) |
+| `BudgetItem.currency` (`String @default("USD")`) | Moneda del planificado | presupuestos multi-moneda; el guard canónico (`isCurrencyCode`) llega con el servicio (paso siguiente); el wire v1 `budget-progress` **no cambia** (`planned` sigue tal cual) |
+| `Account.openingBalance` (`Float @default(0)`) | Saldo de apertura del ledger | base del balance derivado (`openingBalance` + entradas − salidas) para la reconciliación (`docs/specs/reconciliation.md`); el net worth **sigue usando `currentBalance`** hasta decisión del dueño (Q-OLA3-REC-1) |
+
 ## 5. Convenciones Transversales (resumen; detalle en `AGENTS.md` §5)
 
 1. Monedas: siempre `CurrencyCode` (`USD|DOP|EUR|USDT|BTC`) + utilidades de `src/lib/finzen/currency.ts`; montos con `tabular-nums`. **Fase 2:** la **fuente canónica** de los enums y sus guards pasa a `src/lib/finzen/domain.ts` (`CURRENCY_CODES`, `TRANSACTION_TYPES`, `isCurrencyCode`, `isTransactionType`); `currency.ts` los **re-exporta** ⇒ los imports existentes no cambian, pero las **copias** de los guards quedan prohibidas (verificable por test: reglas R3/R7 de `skills.md` §7).
@@ -420,7 +443,19 @@ Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es ac
 - [ ] Gráfica interactiva de patrimonio neto
 - [ ] Presupuestos multi-mes
 
-**Estado:** 🚧 **PENDIENTE** (no iniciado)
+**Estado:** 🚧 **FASE 0 (SPEC-FIRST + SCHEMA + MIGRACIÓN) COMPLETADA
+26-dic-2026** — 5 specs nuevas (`docs/specs/fx-rates.md`,
+`docs/specs/reconciliation.md`, `docs/specs/pagination.md`,
+`docs/specs/recurring.md`, `docs/specs/net-worth-chart.md`) + modelo de
+datos (§4.4: `FxRateSnapshot`, `RecurringRule`, `RecurringRun` + columnas
+`Transaction.fxRateUsd`, `BudgetItem.currency`, `Account.openingBalance`) +
+migración `scripts/migrate-ola3.ts` (dry-run/apply/verify/rollback +
+`--allow-production`; **pendiente de ejecución del dueño contra Turso**, como
+las de Telegram y OFX) + altas de catálogo (`get_fx_rates`,
+`recurring_transactions`; `convert_currency` pasa a `✅ lista` según el plan)
++ Nota Ola 3 en `docs/specs/api-v1.md` (**v1 no se toca**). Las 7 features
+siguen **sin implementar** (los checkboxes se marcan al terminar cada
+feature, no al preparar su base).
 
 ---
 
@@ -529,7 +564,22 @@ Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es ac
 | `docs/specs/public-site.md` | Superficie pública: landing (propuesta de valor, capturas reales, tabla Free/Pro/Family, CTAs), demo sin login (Q6 pendiente), legales `/privacy` `/terms` `/support` con contenido real, robots/sitemap | ninguna nueva (features de usuario final); verificación con `verify_quality`, `unit_test`, `error_boundary` | ninguno v1/MCP — páginas estáticas/SSG · política «sin placeholders» (AGENTS.md §5/§7) |
 | `docs/specs/onboarding-profile.md` | Onboarding de 3 pasos (moneda base → primera cuenta → primer gasto/presupuesto) con disparador determinista y «saltar» persistente (flag de UI en localStorage, no financiero); gestión de perfil (nombre editable, email solo-lectura, moneda base) y seguridad (cambiar contraseña, cerrar sesión, `sessionVersion` opcional) | ninguna nueva; verificación con `verify_quality`, `unit_test`, `error_boundary` | `PATCH /api/me` validado (spec de auth-hardening) · doble entrada intacta (el primer gasto usa el flujo normal) |
 
-### 8.8 Reglas del índice
+### 8.8 Ola 3 (confianza financiera y diferenciación Pro — spec-first 26-dic-2026)
+
+> **Estado:** specs APROBADAS por el dueño en el plan de la Ola 3; **Fase 0
+> (specs + schema + migración) completada el 26-dic-2026**; las features
+> siguen pendientes de implementación (los pasos 1+ de cada spec). Las specs
+> nacen en `borrador` y pasarán a `vigente` al implementarse.
+
+| Spec | Feature | Skills cubiertas | Contratos relacionados |
+|---|---|---|---|
+| `docs/specs/fx-rates.md` | FX en vivo con caché en BD (`FxRateSnapshot`) + tasa guardada por transacción (`Transaction.fxRateUsd`); lectura best-effort (proveedor → caché → estático) | `get_fx_rates` (nueva), `convert_currency` (tasas en vivo; Estado MCP `✅ lista`) | ninguno v1/MCP — ruta interna propuesta; conversión pura aditiva (`rates?`) · §4.4 · deuda §7.2 se cierra al implementarse |
+| `docs/specs/reconciliation.md` | Saldos reconciliables: `Account.openingBalance` + balance derivado del ledger vs `currentBalance` manual (delta visible; fuente autoritativa = decisión del dueño Q-OLA3-REC-1) | `get_net_worth`, `update_account` (shapes intactos) | ninguno v1/MCP — proyecciones internas aditivas · §4.4 · doble entrada intacta |
+| `docs/specs/pagination.md` | Paginación real de transacciones (cursor opaco sobre orden estable, acumulación en el store, tope de página); resuelve el truncado silencioso a 1,000 filas | `list_transactions` (v1 congelada: `limit ≤ 200` sin cursor — Q-OLA3-PAG-1) | ninguno v1/MCP — solo ruta interna + store · cliente-data-model |
+| `docs/specs/recurring.md` | Transacciones recurrentes/suscripciones: reglas + motor perezoso idempotente que materializa asientos vía el executor compartido | `recurring_transactions` (nueva; `⏳ diseñada (spec-first)`, fuera de la biyección R11 hasta implementarse) | ninguno v1/MCP (Q-OLA3-REC-3) — CRUD interno · §4.4 · doble entrada por el executor |
+| `docs/specs/net-worth-chart.md` | Gráfica interactiva de patrimonio neto (serie mensual derivada del ledger, accesible, sin modelos nuevos) | `get_net_worth` (shape intacto) | ninguno v1/MCP — cálculo en cliente sobre datos del store · hermanas: fx-rates + reconciliation |
+
+### 8.9 Reglas del índice
 
 1. **Una verdad por hecho:** un payload de wire vive en **un** sitio. Si la spec
    y `skills.md` necesitan el mismo shape, la spec lo referencia y `skills.md`

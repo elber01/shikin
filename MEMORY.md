@@ -85,9 +85,19 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (25-dic-2026)
+## 4. Estado actual (26-dic-2026)
 
-**⏳ PENDIENTES FUTUROS ( Ola 2 completada ~90%):**
+**✅ OLA 3 — FASE 0 COMPLETADA (26-dic-2026):**
+- **Specs nuevas (5):** `fx-rates.md`, `reconciliation.md`, `pagination.md`, `recurring.md`, `net-worth-chart.md`
+- **Specs actualizadas (3):** `budgets.md` (moneda + multi-mes), `client-data-model.md` (paginado), `api-v1.md` (Nota Ola 3: v1 no se toca)
+- **Schema (Prisma):** 3 modelos nuevos (`FxRateSnapshot`, `RecurringRule`, `RecurringRun`) + 3 columnas (`Transaction.fxRateUsd`, `BudgetItem.currency`, `Account.openingBalance`)
+- **Migración:** `scripts/migrate-ola3.ts` (4 secciones: fx/budgets/accounts/recurring) — dry-run/apply/verify/rollback + gate `--allow-production`
+- **Docs:** `SDD.md` §4.4/§6.1/§8.8, `skills.md` (entradas nuevas + actualizaciones), `agents/orchestrator.md` (2 filas), `AGENTS.md` §5/§6
+- **Verificación:** `bun run verify` EXIT 0 (1210/1210 tests, 83 ficheros) · migración dry-run + lifecycle test (48/48 checks OK) · aplicada a BD local de dev
+- **Pendiente del dueño:** ejecutar `bun run scripts/migrate-ola3.ts --apply --allow-production` contra Turso con backup (coordinar con migraciones pendientes: `telegram-agent`, `ofx-fitid`, `ola2-auth`)
+- **Próximas fases:** Fase 1 (FX en vivo) → Fase 2 (presupuestos) → Fase 3 (reconciliación) → Fase 4 (paginación) → Fase 5 (gráfica patrimonio) → Fase 6 (recurrentes) → Fase 7 (integración + E2E)
+
+**⏳ PENDIENTES FUTUROS (Ola 2 completada ~90%):**
 - **Sentry** (monitoreo de errores): Implementar cuando haya más de 5 usuarios reales. Requiere cuenta en sentry.io + DSN.
 - **PostHog** (analytics de producto): Implementar cuando necesites entender comportamiento de usuarios. Requiere cuenta en posthog.com + API key.
 - **Razón:** Solo 2 usuarios actuales en fase de pruebas; no críticos aún.

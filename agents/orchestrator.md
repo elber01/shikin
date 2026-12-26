@@ -72,6 +72,8 @@ Eres el Agente Orquestador Principal de Shikin. Tu función es coordinar la lect
 | `resolve_category` | `src/lib/finzen/v1-helpers.ts` (`resolveCategoryByName`) — helper interno de las rutas v1 | ✅ lista | interna |
 | `resolve_account` | `src/lib/finzen/v1-helpers.ts` (`resolveAccount`, `resolveAccountFromPayload`) — helper interno de las rutas v1 | ✅ lista | interna |
 | `get_default_account` | `src/lib/finzen/v1-helpers.ts` (`getDefaultExpenseAccount`) — helper interno de las rutas v1 | ✅ lista | interna |
+| `convert_currency` | `src/lib/finzen/currency.ts` (`convertAmount`, `formatMoney`) — Ola 3 (spec-first): tasas en vivo vía fx-service + `fxRateUsd` por transacción; `FX_RATES` como fallback | ✅ lista | interna |
+| `get_fx_rates` | *(propuesto — Ola 3)* servicio FX en `src/lib/services/` + lectura HTTP interna en `src/app/api/`; caché en BD (tabla de tasas FX, Fase 0) | 🌐 requiere fuente externa | interna |
 | `import_csv` | `import-view.tsx` → `POST /api/restore` (parsing hoy en el cliente) | 🔄 migrar a servidor | — |
 | `import_bank_statement` | `bank-import-flow.tsx` → `POST /api/restore` (CSV con presets u OFX/QFX) | 🔄 migrar a servidor | — |
 | `parse_receipt` | `ocr.ts` (tesseract.js en cliente, `spa+eng`) | 🔄 migrar a servidor | — |

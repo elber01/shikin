@@ -61,6 +61,11 @@ function reqNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
+/** Número finito opcional (nullable): ausente o mal tipado ⇒ `null`. */
+function optNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 /** Booleano obligatorio. */
 function reqBoolean(value: unknown): boolean | null {
   return typeof value === 'boolean' ? value : null;
@@ -105,6 +110,9 @@ export function normalizeAccount(raw: unknown): AccountDto | null {
     // Fallback canónico: una moneda inválida NUNCA deja de ser una moneda.
     currency: isCurrencyCode(raw.currency) ? raw.currency : 'USD',
     currentBalance,
+    // Ola 3 (schema): saldo de apertura del ledger. No es obligatorio en el
+    // wire: una fila ausente/legacy toma el default del schema (0).
+    openingBalance: reqNumber(raw.openingBalance) ?? 0,
     institution: optString(raw.institution),
     lastFour: optString(raw.lastFour),
     userId,
@@ -230,6 +238,9 @@ export function normalizeTransaction(raw: unknown): TransactionDto | null {
     importSource: optString(raw.importSource),
     // T1.3: FITID del OFX (nullable; ausente en filas no-OFX o legacies).
     fitid: optString(raw.fitid),
+    // Ola 3 (schema): tasa FX guardada al escribir el asiento (nullable;
+    // `null` en filas USD o previas a la Ola 3).
+    fxRateUsd: optNumber(raw.fxRateUsd),
     createdAt,
     updatedAt,
   };
@@ -277,6 +288,10 @@ export function normalizeBudgetItem(raw: unknown): BudgetItemDto | null {
     budgetId,
     categoryId,
     plannedAmount,
+    // Ola 3 (schema): moneda del planificado. Misma política que el resto de
+    // la frontera: una moneda inválida/ausente NUNCA deja de ser una moneda
+    // (fallback canónico 'USD', el default del schema).
+    currency: isCurrencyCode(raw.currency) ? raw.currency : 'USD',
     alertThresholdPct,
     // `createdAt` es opcional: la ruta `/api/budgets/[budgetId]/items` no lo devuelve.
     createdAt: reqString(raw.createdAt) ?? undefined,

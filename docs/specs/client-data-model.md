@@ -11,7 +11,7 @@
 - **Skills:** transversal (store `loadData`, `addTransaction`, `updateTransaction`, `deleteTransaction`, `addAccount`, `addCategory`, `addBudgetItem`, … y el undo)
 - **Rutas:** `src/app/api/transactions/route.ts`, `src/app/api/accounts/route.ts`, `src/app/api/categories/route.ts`, `src/app/api/budgets/route.ts`, `src/app/api/budgets/[budgetId]/items/route.ts` (lectura), `src/app/api/undo/route.ts`
 - **Servicio:** `src/types/db.ts` (DTOs), `src/types/db.assert.ts` (aserciones de compilación), `src/lib/finzen/dto-normalize.ts` (normalización)
-- **Última actualización:** `2026-12-18` (Incremento A implementado — ver `docs/specs/design-system-i18n.md`)
+- **Última actualización:** `2026-12-26` (Ola 3 · Fase 0: columnas derivadas `fxRateUsd`/`openingBalance`/`currency` + estado paginado propuesto — ver `docs/specs/pagination.md`)
 
 ## 1. Objetivo
 
@@ -38,9 +38,15 @@ cómo se verifica.
 
 ### El origen: `prisma/schema.prisma`
 
-9 modelos: `User`, `Session`, `Account`, `Category`, `Transaction`, `Budget`,
-`BudgetItem`, `ApiKey`, `RateLimitBucket`. El schema es la **única** fuente
-de verdad de los datos.
+El schema es la **única** fuente de verdad de los datos — la lista canónica
+de modelos vive ahí (no se reimplementa en este spec). Historia del
+crecimiento: 9 originales (`User`, `Session`, `Account`, `Category`,
+`Transaction`, `Budget`, `BudgetItem`, `ApiKey`, `RateLimitBucket`) + 4 del
+piloto Telegram (C1) + `PasswordResetToken` (Ola 2) + **3 de la Ola 3 · Fase
+0** (`FxRateSnapshot`, `RecurringRule`, `RecurringRun`). De los 3 nuevos,
+**ninguno cruza la frontera cliente en la Fase 0** (son de servidor: tasas
+cacheadas y reglas/motor de recurrencias); lo que sí toca la frontera son
+las **columnas aditivas** de la Ola 3 (tabla siguiente).
 
 ### Los DTOs derivados (`src/types/db.ts`)
 
@@ -51,6 +57,22 @@ de verdad de los datos.
 | `TransactionDto` | `Prisma.TransactionGetPayload<{ include: { category: true } }>` + `Jsonify` | `type → TransactionType`, `currency → CurrencyCode`, `category?` **opcional**, `userId?` **opcional** |
 | `BudgetItemDto` | `BudgetRow['items'][number]` + `Jsonify` | `createdAt?` **opcional**, `category?` **opcional y nullable** |
 | `BudgetDto` | `Prisma.BudgetGetPayload<{ include: { items: { include: { category: true } } } }>` + `Jsonify` | `items: BudgetItemDto[]` |
+
+**Ola 3 · Fase 0 (columnas aditivas — derivación automática, 26-dic-2026):**
+el schema ganó tres columnas que los DTOs **heredan sin tocar este fichero**
+(son `Prisma.XGetPayload`):
+
+| Columna (schema) | DTO que la deriva | Semántica de normalización |
+|---|---|---|
+| `Transaction.fxRateUsd` (`Float?`) | `TransactionDto.fxRateUsd: number \| null` | `null` si ausente/inválida (fila previa a la Ola 3 o USD) — no descarta la fila |
+| `Account.openingBalance` (`Float @default(0)`) | `AccountDto.openingBalance: number` | ausente/inválida ⇒ `0` (default del schema) — no descarta la fila |
+| `BudgetItem.currency` (`String @default("USD")`) | `BudgetItemDto.currency: string` | inválida/ausente ⇒ `'USD'` (fallback canónico, misma política que `AccountDto`/`TransactionDto`) |
+
+La normalización los cubre (`src/lib/finzen/dto-normalize.ts` — `optNumber`
+nuevo para `fxRateUsd`); la fila optimista del store lleva `fxRateUsd: null`
+(el cliente no conoce la tasa; la fila autoritativa del servidor la trae).
+Verificación: `src/lib/finzen/__tests__/dto-normalize.test.ts` + las listas
+de claves de `src/lib/services/__tests__/db-types.db.test.ts` (R8/R9).
 
 Además, los **inputs** del cliente se derivan de los DTOs con `Pick`/`Partial`:
 `TransactionInput`, `TransactionPatch`, `AccountInput`, `AccountPatch`,
@@ -124,6 +146,15 @@ export type Budget = BudgetDto;
 | `loading` | `boolean` (existente: petición de datos en curso) |
 | `hasLoaded` | `boolean` (**A:** al menos una carga completa exitosa) |
 | `loadError` | `'load_failed' \| null` (**A:** error de carga inicial o refresco, sin mensaje crudo) |
+
+**Estado paginado (Ola 3 · spec-first — PROPUESTO, aún no implementado):**
+`loadData` hoy pide `/api/transactions` con `limit` default 1,000 (tope duro:
+historiales más grandes se truncan en silencio). `docs/specs/pagination.md`
+propone cursor opaco + acumulación incremental (`loadMoreTransactions`) y un
+envelope `{ items, nextCursor, hasMore }` en la ruta interna — un cambio
+**interno** (la API v1 no se toca). Cuando se implemente, este spec añade el
+estado del store (cursor pendiente, páginas acumuladas, dedup por `id`) y la
+frontera pasa a documentarse con el envelope real.
 
 ### Los snapshots de undo
 

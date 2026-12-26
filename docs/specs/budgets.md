@@ -10,7 +10,7 @@
 - **Skills:** `budget_progress`, `add_budget_item`, `update_budget_item`, `delete_budget_item`
 - **Rutas:** `src/app/api/budgets/route.ts`, `src/app/api/budgets/[budgetId]/items/route.ts`, `src/app/api/budgets/[budgetId]/items/[itemId]/route.ts`, `src/app/api/v1/budget-progress/route.ts`
 - **Servicio:** `src/lib/services/budgets-service.ts` (partidas), `src/lib/services/analytics-service.ts` (`getBudgetProgressForUser`), `src/lib/finzen/budget-period.ts` (periodo)
-- **Última actualización:** `2026-12-14`
+- **Última actualización:** `2026-12-26` (Ola 3 · Fase 0: `BudgetItem.currency` en el schema — specs de la feature: `docs/specs/fx-rates.md`)
 
 ## 1. Objetivo
 
@@ -41,7 +41,7 @@ Tres cosas hacen que este spec exista:
 | Modelo | Campos |
 |---|---|
 | `Budget` | `id, userId, name, period` (def `monthly`), `startDate, endDate, createdAt` |
-| `BudgetItem` | `id, budgetId, categoryId, plannedAmount, alertThresholdPct` (def 80), `createdAt` |
+| `BudgetItem` | `id, budgetId, categoryId, plannedAmount, currency` (def `USD` — **Ola 3 · Fase 0**: schema implementado, el servicio aún no la acepta; ver §6), `alertThresholdPct` (def 80), `createdAt` |
 
 ### Rutas internas (sesión NextAuth)
 
@@ -49,8 +49,8 @@ Tres cosas hacen que este spec exista:
 |---|---|---|
 | `GET /api/budgets` | — | `200 [Budget con items y category]` (orden `createdAt desc`) |
 | `POST /api/budgets` | `{ name?, period?, startDate?, endDate?, items? }` | `200 Budget` (nombre por defecto según el idioma del usuario) |
-| `POST /api/budgets/:budgetId/items` | `{ categoryId, plannedAmount, alertThresholdPct? }` | `201 BudgetItemPublic` |
-| `PATCH /api/budgets/:budgetId/items/:itemId` | `{ plannedAmount?, alertThresholdPct? }` | `200 BudgetItem` |
+| `POST /api/budgets/:budgetId/items` | `{ categoryId, plannedAmount, alertThresholdPct? }` — **Ola 3 (propuesto, pendiente)**: `currency?` (enum cerrado `USD\|DOP\|EUR\|USDT\|BTC`, def `USD`; inválida ⇒ `422 invalid_currency`) | `201 BudgetItemPublic` |
+| `PATCH /api/budgets/:budgetId/items/:itemId` | `{ plannedAmount?, alertThresholdPct? }` — **Ola 3 (propuesto, pendiente)**: `currency?` | `200 BudgetItem` |
 | `DELETE /api/budgets/:budgetId/items/:itemId` | — | `200 { success, deleted, undoReceipt }` |
 
 - En `POST /api/budgets`, si no hay `startDate`/`endDate`, se usa el **mes
@@ -99,6 +99,15 @@ Tres cosas hacen que este spec exista:
                 "isSystem": false, "sortOrder": 3 } }
 ```
 
+- **Ola 3 (propuesto, pendiente de implementación)**: la partida gana
+  `currency` (def `USD` — columna del schema desde la Fase 0). Cuando el
+  servicio la acepte, este body la incluirá y `BudgetItemPublic` la
+  proyectará; **hoy** el response no la trae (el schema la tiene con default
+  — el DTO cliente `BudgetItemDto.currency` sí la deriva, ver
+  `docs/specs/client-data-model.md`).
+- `GET /api/v1/budget-progress` **no cambia**: `planned` se devuelve tal
+  cual (contrato v1 congelado — la columna nueva no se proyecta al wire v1).
+
 ### `DELETE /api/budgets/:budgetId/items/:itemId` — 200
 
 ```json
@@ -115,6 +124,7 @@ El DELETE **emite recibo de undo** (ver `docs/specs/undo.md`).
 | `not_found` | 404 | el presupuesto no existe **o no es del usuario**; o la partida no pertenece al presupuesto |
 | `invalid_category` | 422 | la categoría no existe, no es del usuario y no es de sistema. **[IMPLEMENTADO — Incremento B]** también en `POST /api/budgets`: un lote con **cualquier** item cuya categoría sea inválida o ajena responde `422 invalid_category` y no escribe **nada** (ni presupuesto ni items) — `docs/specs/security-hardening.md` |
 | `invalid_amount` | 422 | `plannedAmount` no es finito o es `< 0` |
+| `invalid_currency` | 422 | **[PROPUESTO — Ola 3, pendiente]** `currency` de la partida fuera del enum cerrado `USD\|DOP\|EUR\|USDT\|BTC` (el schema la guarda como `String` con def `USD`; el guard canónico es `isCurrencyCode` de `src/lib/finzen/domain.ts`) |
 | `invalid_month` | 400 | `month` con formato distinto de `YYYY-MM` (ruta v1) |
 | `missing_api_key` / `invalid_api_key` | 401 | auth v1 |
 | `forbidden` | 403 | la key v1 no tiene permiso `read` |
@@ -165,6 +175,25 @@ El DELETE **emite recibo de undo** (ver `docs/specs/undo.md`).
    con el rango del periodo mostrado.
 8. **Los agregados compuestos no son clicables**: el total del presupuesto y
    el ratio de ahorro no son destino de drill-down (`AGENTS.md` §5).
+9. **Moneda de la partida (Ola 3 · Fase 0 — schema listo, código pendiente)**:
+   `BudgetItem.currency` (def `USD`) da moneda propia al planificado.
+   Reglas cuando el servicio la acepte (pasos siguientes de la Ola 3):
+   - La moneda debe pasar el guard canónico (`isCurrencyCode` de
+     `src/lib/finzen/domain.ts`) — inválida ⇒ `422 invalid_currency`, 0
+     escrituras (misma disciplina que `invalid_category`).
+   - El progreso (`spent` vs `planned`) sólo es comparable **en la misma
+     moneda**: `spent` se convierte a la moneda de la partida (hoy se
+     convierte a la `baseCurrency` — el paso siguiente alinea ambos al
+     `currency` de la partida; ver `docs/specs/fx-rates.md`).
+   - El contrato v1 `GET /api/v1/budget-progress` **no cambia** (`planned`
+     sigue tal cual — congelado); la conversión vive en la UI/servicio
+     interno hasta una decisión de contrato aparte.
+10. **Presupuestos multi-mes**: el modelo **ya los soporta** — el periodo es
+    `startDate`…`endDate` (puede abarcar varios meses) y
+    `budgetPeriodRange` mide el gasto de todo el periodo (regla 6). La Ola 3
+    **no** cambia eso; lo que añade es la moneda por partida (regla 9) y,
+    como opción futura, objetivos por mes dentro del periodo (decisión
+    pendiente del dueño — fuera de la Fase 0).
 
 ### Límites conocidos (bugs latentes — NO se arreglan aquí)
 
@@ -172,8 +201,8 @@ El DELETE **emite recibo de undo** (ver `docs/specs/undo.md`).
 |---|---|---|
 | **`POST /api/budgets` crea items sin validar** | ruta interna (handler inline) | los `items[].categoryId` se escriben tal cual (**sin** comprobar existencia ni propiedad). **Corregido en el Incremento B** (no en esta spec): validar todo el lote antes de escribir → `422 invalid_category` y 0 escrituras — `docs/specs/security-hardening.md` |
 | **`isSystem: true` ajena pasa la validación de partida** | `addBudgetItemForUser()` | la comprobación es `OR: [{ userId }, { isSystem: true }]` ⇒ una categoría **privada de otro usuario** con `isSystem: true` se acepta. **Corregido en el Incremento B**: la global es solo `userId: null` **Y** `isSystem: true` — `docs/specs/security-hardening.md` |
-| `planned` **sin moneda** | `getBudgetProgressForUser()` | `BudgetItem` no tiene columna de moneda ⇒ `planned` se devuelve tal cual y `spent` sí se convierte a `baseCurrency` ⇒ son magnitudes heterogéneas |
-| `plannedAmount` **sin moneda** en la UI | `BudgetsView` | el número planificado se muestra sin símbolo de moneda mientras el gastado sí se convierte |
+| `planned` **sin moneda** en el wire v1 | `getBudgetProgressForUser()` | `BudgetItem.currency` existe desde la Ola 3 · Fase 0 (schema), pero el contrato v1 está **congelado**: `planned` se sigue devolviendo tal cual y `spent` se convierte a `baseCurrency` ⇒ en v1 siguen siendo magnitudes heterogéneas hasta una decisión de contrato aparte (la columna sí llega al DTO cliente y a la UI interna en los pasos siguientes) |
+| `plannedAmount` **sin moneda** en la UI | `BudgetsView` | el número planificado se muestra sin símbolo de moneda mientras el gastado sí se convierte — la Ola 3 lo alinea con `BudgetItem.currency` (código pendiente) |
 | Un solo presupuesto activo | `findFirst` sin `orderBy` | con varios presupuestos, la analítica siempre usa el primero; el modelo no tiene el flag "activo" |
 | `period` no condiciona el cálculo | `getBudgetProgressForUser()` | `Budget.period` (`monthly`/`yearly`/…) se guarda pero el gasto se mide por el rango de fechas, no por el tipo de periodo |
 
@@ -229,3 +258,7 @@ internas), `alerts` (la regla 1 usa el mismo periodo).
 - `docs/specs/client-data-model.md` — los DTOs de `Budget` y `BudgetItem`.
 - `docs/specs/security-hardening.md` — la validación del lote de
   `POST /api/budgets` y la categoría global estricta (Incremento B, aprobado).
+- `docs/specs/fx-rates.md` — la Ola 3: tasas en vivo que valúan `spent` y
+  (en los pasos siguientes) la moneda por partida; `BudgetItem.currency` nace
+  de ahí.
+- `SDD.md` §4.4 — modelos/columnas aditivos de la Ola 3 (Fase 0).

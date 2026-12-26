@@ -67,6 +67,8 @@ const ACCOUNT_KEYS = [
   'institution',
   'lastFour',
   'name',
+  // Ola 3 (schema): saldo de apertura del ledger (reconciliación).
+  'openingBalance',
   'subType',
   'updatedAt',
   'userId',
@@ -96,6 +98,8 @@ const TRANSACTION_KEYS = [
   // T1.3 (ola 1): FITID del OFX — dedup por usuario (SDD.md §4.2).
   'fitid',
   'fromAccountId',
+  // Ola 3 (schema): tasa FX guardada al escribir el asiento (fx-rates).
+  'fxRateUsd',
   'id',
   'importSource',
   'occurredOn',
@@ -179,15 +183,18 @@ describe('T-DMMF — `prisma/schema.prisma` ↔ cliente generado (regla R8)', ()
   const schemaModels = parseSchemaModels(schemaSrc);
   const dmmfModels = Prisma.dmmf.datamodel.models;
 
-  it('el schema tiene los 14 modelos esperados (9 base + 4 del piloto Telegram, C1 + 1 de reset de contraseña, Ola 2)', () => {
+  it('el schema tiene los 17 modelos esperados (9 base + 4 del piloto Telegram, C1 + 1 de reset de contraseña, Ola 2 + 3 de la Ola 3)', () => {
     expect([...schemaModels.keys()].sort()).toEqual([
       'Account',
       'ApiKey',
       'Budget',
       'BudgetItem',
       'Category',
+      'FxRateSnapshot',
       'PasswordResetToken',
       'RateLimitBucket',
+      'RecurringRule',
+      'RecurringRun',
       'Session',
       'TelegramConnection',
       'TelegramDraft',
@@ -351,6 +358,8 @@ describe('T-DTO-KEYS — rutas internas ↔ DTO derivados (regla R9)', () => {
       'category',
       'categoryId',
       'createdAt',
+      // Ola 3 (schema): moneda del planificado de la partida.
+      'currency',
       'id',
       'plannedAmount',
     ]);

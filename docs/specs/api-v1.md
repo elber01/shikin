@@ -9,7 +9,7 @@
 - **Skills:** `record_expense`, `record_income`, `update_transaction`, `delete_transaction`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `list_categories`, `create_account`, `update_account`, `delete_account`, `list_accounts`
 - **Rutas:** `src/app/api/v1/expenses/route.ts`, `src/app/api/v1/expenses/[id]/route.ts`, `src/app/api/v1/incomes/route.ts`, `src/app/api/v1/incomes/[id]/route.ts`, `src/app/api/v1/summary/route.ts`, `src/app/api/v1/accounts/route.ts`, `src/app/api/v1/accounts/[id]/route.ts`, `src/app/api/v1/net-worth/route.ts`, `src/app/api/v1/budget-progress/route.ts`, `src/app/api/v1/alerts/route.ts`, `src/app/api/v1/categories/route.ts`
 - **Servicio:** `src/lib/services/transactions-service.ts`, `src/lib/services/accounts-service.ts`, `src/lib/services/analytics-service.ts`, `src/lib/services/alerts-service.ts`, `src/lib/services/categories-service.ts`
-- **Última actualización:** `2026-12-23` (Ola 2 · Paso 2: los 4 GET exigen permiso `read`)
+- **Última actualización:** `2026-12-26` (Nota Ola 3 en §1: la Ola 3 no toca el contrato v1 — spec-first)
 
 ## 1. Objetivo
 
@@ -37,6 +37,31 @@ referencias cross-tenant vive en las rutas internas, en el restore y en el
 **legacy** (`400 invalid_transaction` — ver
 `docs/specs/legacy-deprecation.md`), no aquí. Los límites conocidos de §6
 siguen intactos y **fuera de alcance de B**.
+
+**Nota Ola 3 (spec-first 26-dic-2026 — Paso 0 de documentación):** la Ola 3
+(`SDD.md` §6.1: FX en vivo, saldos reconciliables, paginación real,
+recurrentes, gráfica de patrimonio, presupuestos multi-moneda) **no toca este
+contrato**:
+
+- **Sin rutas v1 nuevas** (las tasas FX y las recurrencias nacerían como
+  rutas internas de sesión; sus specs: `docs/specs/fx-rates.md`,
+  `docs/specs/recurring.md`).
+- **Los shapes de salida no cambian**: `GET /api/v1/expenses|incomes`
+  conservan `limit` (def 50, máx 200) **sin cursor** — un cursor v1 sería
+  cambio de contrato congelado ⇒ decisión del dueño aparte
+  (Q-OLA3-PAG-1 de `docs/specs/pagination.md`).
+- **Las columnas aditivas del schema** (`Transaction.fxRateUsd`,
+  `Account.openingBalance`, `BudgetItem.currency` — Fase 0,
+  `SDD.md` §4.4) **no se proyectan al wire v1**: los shapes v1 son
+  proyecciones curadas de los servicios, no filas crudas ⇒ ni se filtran ni
+  cambian (`GET /api/v1/budget-progress` sigue devolviendo `planned` tal
+  cual — `docs/specs/budgets.md` §3).
+- **El lock de 9 códigos (§4.2) no cambia**: la Ola 3 no añade códigos v1.
+
+Cualquier ampliación v1 futura (cursor en listados, `openingBalance` editable
+en `PATCH /api/v1/accounts/:id`, tasas FX públicas) exige decisión explícita
+del dueño + actualización de este spec y de `SDD.md` §2 **antes** de
+codificarse.
 
 ## 2. Contrato de entrada
 
