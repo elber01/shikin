@@ -84,7 +84,7 @@
   key del usuario autentica la API REST y las tools MCP (misma tabla `ApiKey`:
   hash, permisos, `isActive`, `expiresAt`, `lastUsedAt`).
 
-### 3.1 Superficie: 14 tools (biyección 1:1 con las skills)
+### 3.1 Superficie: 16 tools (biyección 1:1 con las skills)
 
 | # | Tool (= skill) | Permiso | Servicio |
 |---|---|---|---|
@@ -102,6 +102,8 @@
 | 12 | `create_account` | `write` | `accounts-service.ts` (`createAccountForUser`) |
 | 13 | `update_account` | `write` | `accounts-service.ts` (`updateAccountForUser`) |
 | 14 | `delete_account` | `write` | `accounts-service.ts` (`deleteAccountForUser`) |
+| 15 | `record_transfer` | `write` | `transactions-service.ts` (`recordTransferForUser`) — **Vía 1**, sin ruta v1 |
+| 16 | `get_fx_rates` | `read` | `fx-service.ts` (`getFxRates`) — **Vía 1**, ruta interna FX |
 
 - **Correspondencia 1:1 con las skills** de `skills.md` §1–§2: el **nombre de
   la tool = el nombre de la skill** (sin traducción ni alias) ⇒ la biyección
@@ -111,9 +113,10 @@
 - **Las 4 helpers** `✅ lista` (`resolve_category`, `resolve_account`,
   `get_default_account`, `normalize_category_color`) **no son tools**: las
   invocan por dentro `record_expense`/`record_income`.
-- **Payload:** el de v1 **byte-idéntico** en 11 tools; **3 envelopes nuevos**
-  (`list_transactions`, `update_transaction`, y el `direction` de
-  `delete_transaction`) donde v1 no tiene equivalente — documentados en
+- **Payload:** el de v1 **byte-idéntico** en 11 tools; **5 envelopes nuevos**
+  (`list_transactions`, `update_transaction`, el `direction` de
+  `delete_transaction`, y los de **Vía 1** `record_transfer` + `get_fx_rates`)
+  donde v1 no tiene equivalente — documentados en
   `docs/specs/mcp-server.md` §3.3.
 - **Fuera de superficie, por diseño** (justificación en la spec §6.6): las
   3 tools de partidas de presupuesto (ruta interna de sesión + recibo de
@@ -125,8 +128,9 @@
 - **El piloto Telegram (Incremento C) no añade tools MCP:** sus 3 skills
   (`telegram_link_connection`, `telegram_transaction_draft`,
   `telegram_transaction_confirmation`) son `🧪 piloto interno` — sesión
-  interna del dueño + webhook propio del bot, sin API key. La biyección R11
-  sigue siendo **14 ↔ 14** y `POST /api/mcp` no cambia (§2 Nota C0).
+  interna del dueño + webhook propio del bot, sin API key. La biyección R11 se
+  mantiene (hoy **16 ↔ 16** tras la Vía 1; Telegram no la altera) y
+  `POST /api/mcp` no cambia (§2 Nota C0).
 
 ### 3.2 Transporte
 
@@ -462,7 +466,9 @@ El contrato v1 **no se tocó** en ninguna fase (Nota Ola 3 de
 `docs/specs/api-v1.md` §1). **Fase 7 (integración + E2E) completada
 31-dic-2026**: harness final verde (1382/1382 tests, 91 ficheros),
 documentación actualizada (`MEMORY.md`, `worklog.md`, `SDD.md`), R11
-(14↔14) intacto. **Ola 3 CERRADA.**
+(14↔14) intacto. **Ola 3 CERRADA.** (La **Vía 1** posterior —extensión MCP
+sin tocar el contrato v1— amplió la biyección R11 a **16↔16** con
+`record_transfer` + `get_fx_rates`; el estado actual vive en §3.1.)
 
 ---
 
@@ -539,7 +545,7 @@ documentación actualizada (`MEMORY.md`, `worklog.md`, `SDD.md`), R11
 
 | Spec | Feature | Skills cubiertas | Contratos relacionados |
 |---|---|---|---|
-| `docs/specs/mcp-server.md` | Servidor MCP: 14 tools, transporte *stateless*, auth, cubeto `mcp:`, errores | las 14 skills expuestas (`list_accounts`, `list_categories`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `record_expense`, `record_income`, `update_transaction`, `delete_transaction`, `create_account`, `update_account`, `delete_account`) | §3 (diseño) · §5 convención 14 · los payloads reutilizados viven en `docs/specs/api-v1.md` |
+| `docs/specs/mcp-server.md` | Servidor MCP: 16 tools, transporte *stateless*, auth, cubeto `mcp:`, errores | las 16 skills expuestas (`list_accounts`, `list_categories`, `list_transactions`, `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`, `get_fx_rates`, `record_expense`, `record_income`, `record_transfer`, `update_transaction`, `delete_transaction`, `create_account`, `update_account`, `delete_account`) | §3 (diseño) · §5 convención 14 · los payloads reutilizados viven en `docs/specs/api-v1.md` |
 
 ### 8.4 Incremento B (hardening de seguridad y dependencias — aprobado 14-dic-2026)
 

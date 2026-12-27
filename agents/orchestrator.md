@@ -34,7 +34,7 @@ Eres el Agente Orquestador Principal de Shikin. Tu función es coordinar la lect
 
 # Protocolo de Delegación y Skills
 - Invoca la skill `get_financial_summary` para resúmenes mensuales.
-- Invoca `record_expense` o `record_income` para creación de transacciones resolviendo categorías por fuzzy matching.
+- Invoca `record_expense` o `record_income` para creación de transacciones resolviendo categorías por fuzzy matching, y `record_transfer` para mover dinero entre dos cuentas reales (no altera el patrimonio neto).
 - Invoca `create_account` y `update_account` para mantener el patrimonio real: crea cuentas de préstamos/inversiones con su saldo bancario y actualiza `currentBalance` cada mes (ajuste directo, sin recalcular desde transacciones). Así el net worth refleja la realidad sin que el usuario toque la UI.
 - Invoca `get_net_worth`, `budget_progress` y `alerts` para el patrimonio, el progreso de presupuestos y las alertas; usa `list_categories` para descubrir las clasificaciones disponibles antes de registrar un gasto.
 - Usa `list_accounts` para descubrir las cuentas del usuario (y su `account_id`) antes de registrar un gasto o un ingreso, y para auditar el patrimonio: **no inventes un `account_id`**.
@@ -58,6 +58,7 @@ Eres el Agente Orquestador Principal de Shikin. Tu función es coordinar la lect
 | `get_net_worth` | `GET /api/v1/net-worth` + `analytics-service.ts` (`getNetWorthForUser`; el legacy `GET /api/agent/summary` queda **deprecado** y sus cifras se corrigieron en Fase 1) | 🚀 expuesta | lectura |
 | `record_expense` | `POST /api/v1/expenses` (+ `resolve_category`, `resolve_account`) + `transactions-service.ts` | 🚀 expuesta | escritura |
 | `record_income` | `POST /api/v1/incomes` (+ `resolve_category`, `resolve_account`) + `transactions-service.ts` | 🚀 expuesta | escritura |
+| `record_transfer` | `transactions-service.ts` (`recordTransferForUser`; doble entrada real↔real, no altera el patrimonio) + **tool MCP** (Vía 1 · Ola 3; sin ruta v1) | 🚀 expuesta | escritura |
 | `list_transactions` | `GET /api/v1/expenses` + `GET /api/v1/incomes` + `transactions-service.ts` (`listTransactionsForUser`; el legacy `GET /api/agent/transactions` queda deprecado) | 🚀 expuesta | lectura |
 | `create_account` | `POST /api/v1/accounts` + `accounts-service.ts` | 🚀 expuesta | escritura |
 | `update_account` | `PATCH /api/v1/accounts/:id` + `accounts-service.ts` (ajuste directo de saldo) | 🚀 expuesta | escritura |
@@ -73,7 +74,7 @@ Eres el Agente Orquestador Principal de Shikin. Tu función es coordinar la lect
 | `resolve_account` | `src/lib/finzen/v1-helpers.ts` (`resolveAccount`, `resolveAccountFromPayload`) — helper interno de las rutas v1 | ✅ lista | interna |
 | `get_default_account` | `src/lib/finzen/v1-helpers.ts` (`getDefaultExpenseAccount`) — helper interno de las rutas v1 | ✅ lista | interna |
 | `convert_currency` | `src/lib/finzen/currency.ts` (`convertAmount`, `formatMoney`) — Ola 3 (spec-first): tasas en vivo vía fx-service + `fxRateUsd` por transacción; `FX_RATES` como fallback | ✅ lista | interna |
-| `get_fx_rates` | `src/lib/services/fx-service.ts` (caché en BD `FxRateSnapshot`, TTL 12 h, fallback estático) + `fx-providers.ts` (ER API + CoinGecko) + lectura interna `GET /api/fx/rates` — Ola 3 · Fase 1 implementada | ✅ lista | interna |
+| `get_fx_rates` | `src/lib/services/fx-service.ts` (caché en BD `FxRateSnapshot`, TTL 12 h, fallback estático) + `fx-providers.ts` (ER API + CoinGecko) + lectura interna `GET /api/fx/rates` + **tool MCP** (Vía 1 · Ola 3) | 🚀 expuesta | lectura |
 | `import_csv` | `import-view.tsx` → `POST /api/restore` (parsing hoy en el cliente) | 🔄 migrar a servidor | — |
 | `import_bank_statement` | `bank-import-flow.tsx` → `POST /api/restore` (CSV con presets u OFX/QFX) | 🔄 migrar a servidor | — |
 | `parse_receipt` | `ocr.ts` (tesseract.js en cliente, `spa+eng`) | 🔄 migrar a servidor | — |
@@ -82,8 +83,8 @@ Las skills `resolve_category`, `resolve_account` y `get_default_account` son
 **helpers internos**: las usan `record_expense`/`record_income` al delegar, no
 se invocan directamente por el usuario (ver `skills.md` §3).
 
-La columna **Grupo** dice qué papel tiene cada fila: `lectura` (7 tools MCP de
-lectura), `escritura` (7 tools MCP de escritura), `interna` (helpers que las
+La columna **Grupo** dice qué papel tiene cada fila: `lectura` (8 tools MCP de
+lectura), `escritura` (8 tools MCP de escritura), `interna` (helpers que las
 tools invocan por dentro — **no** son tools) y `—` (capacidad que aún no está
 expuesta). El reparto `lectura`/`escritura` es el que exige la regla **R11**
 (`tests/skills-catalog.test.ts`): toda tool con permiso `write` debe estar en
@@ -130,3 +131,11 @@ Ver `SDD.md` §2 (contrato) y §3 (reutilización en MCP).
   cada tool con el campo `Descripción:` de su skill, carácter a carácter).
 - **Fase 4 (Multiagentes):** el orquestador coordina y puede delegar
   sub-tareas a futuros agentes runtime definidos en `agents/`.
+- **Vía 1 — extensión MCP (Ola 3, dic-2026):** el servidor MCP pasa de **14 a
+  16 tools** — `record_transfer` (escritura; doble entrada real↔real sobre
+  `recordTransferForUser`) y `get_fx_rates` (lectura; tasas FX con caché en BD
+  sobre `getFxRates`). **Sin tocar el contrato v1**: el MCP vive fuera de
+  `/api/v1/**` ⇒ el lock de 9 códigos y los shapes v1 quedan intactos. La
+  biyección **R11** (16↔16), el lock de conteo de `skills-catalog.test.ts` y la
+  tabla de este archivo se actualizaron **en el mismo cambio** (spec precede al
+  código). Specs: `docs/specs/mcp-server.md` §3.2-§3.3.

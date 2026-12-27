@@ -149,6 +149,17 @@
 - **Verificación:** E2E curl fase 7.9 en producción ✓ · `src/lib/services/__tests__/transactions-service.db.test.ts`. · E2E MCP (`scripts/e2e-*.js` — 24 checks con API key real, cubeto `mcp:<sha256>` propio) · `src/lib/mcp/__tests__/server.test.ts` (transporte in-memory, `structuredContent` validado contra el `outputSchema`)
 - **Spec:** `docs/specs/api-v1.md` · `docs/specs/double-entry.md` · `docs/specs/mcp-server.md`
 
+### `record_transfer`
+- **Descripción:** Registra una transferencia de dinero entre dos cuentas reales del usuario; no altera el patrimonio neto.
+- **Ubicación Backend:** `recordTransferForUser()` en `src/lib/services/transactions-service.ts` + **tool MCP** (Vía 1 · Ola 3, `src/lib/mcp/tools.ts`). **Sin ruta REST v1** (la API pública no tiene endpoint de transferencias): es superficie MCP pura.
+- **Entrada:** `{ amount: number, currency?: "DOP"|"USD", fromAccountId?: string, toAccountId?: string, description?: string, date?: string }` — `fromAccountId` y `toAccountId` son **semánticamente obligatorias** pero opcionales en forma: su ausencia (o una cuenta virtual `x_<cat>` o ajena) la resuelve el **servicio** con `account_not_found` descriptivo, no un error de validación genérico.
+- **Salida:** `{ success, id, transfer: { id, amount, currency, category, merchant, description, date, account: { id, name, currency }, account_source } }` — **envelope propio MCP** (la clave es `transfer`; el shape es el del alta de gasto/ingreso, proyectando la cuenta **origen** como `account`; `category`/`merchant` vienen `null`).
+- **Notas:** doble entrada **real ↔ real por construcción** (ambas cuentas son reales, nunca `x_<categoryId>`): una transferencia **no altera el net worth**. Ownership estricto (`userId` sale de la `ApiKey`, jamás del body); las cuentas se re-leen antes de escribir (0 escrituras si alguna falta/es ajena). Stamp de `fxRateUsd` (lee caché en BD, nunca fetchea). Procedencia `tags/importSource = 'api_v1'` (mismo default que `record_expense`/`record_income`). **Sin snapshot de undo** (igual que v1: el undo es una capacidad de la UI interna).
+- **Errores:** `401 missing_api_key` · `401 invalid_api_key` · `403 forbidden` (key sin `write`) · `422 invalid_amount` · `422 invalid_date` · `422 account_not_found` · `429 rate_limited`.
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `record_transfer`).
+- **Verificación:** `src/lib/services/__tests__/transactions-service.db.test.ts` (doble entrada real↔real, ownership, 0 escrituras en error) + `src/lib/mcp/__tests__/server.test.ts` (la tool valida su `structuredContent` contra el `outputSchema`) + `src/lib/mcp/__tests__/tools.test.ts` (biyección R11, permiso por tool).
+- **Spec:** `docs/specs/mcp-server.md` · `docs/specs/double-entry.md`
+
 ### `update_transaction`
 - **Descripción:** Edita parcialmente un gasto o un ingreso ya registrado (importe, categoría, cuenta, fecha, descripción) — por ejemplo, corregir el importe de un recibo mal leído o mover un gasto a otra cuenta.
 - **Ubicación Backend:** `src/app/api/v1/expenses/[id]/route.ts` · `src/app/api/v1/incomes/[id]/route.ts` + `updateExpenseForUser()` / `updateIncomeForUser()` en `src/lib/services/transactions-service.ts`.
@@ -244,7 +255,7 @@
 - **Salida:** regla = fila plana `RecurringRuleDto` (las referencias viajan como ids; la UI resuelve nombres desde el store). `GET` = array plano. `run-due` = resumen `{ success, created, skipped, rulesProcessed, capped }`. Cada vencimiento queda como `RecurringRun` `created` (+`transactionId` del asiento del executor) o `skipped` (+`reason` saneado).
 - **Notas:** **Implementada (Fase 6, 30-dic-2026).** Doble entrada por construcción (el executor manda: gasto real→`x_<cat>`, ingreso `x_<cat>`→real, transfer real↔real). Idempotencia por `@@unique([ruleId, scheduledFor])` con **reclamo atómico dentro de la tx** que materializa (patrón dedup Telegram; `P2002` ⇒ `duplicate`). Motor **perezoso** con catch-up acotado (`DEFAULT_CATCH_UP_CAP = 24`; el excedente se retoma, no se consume — `capped` en el resumen). Borrar una regla NO borra las transacciones ya materializadas (cascade solo de `runs`). Referencias validadas ANTES de escribir (0 escrituras en error). `fxRateUsd` lo stampea el executor (la escritura nunca fetchea). **Sin superficie v1/MCP** (Q-OLA3-REC-3).
 - **Errores:** `401 unauthorized` (ruta) · `404 not_found` (regla ajena/inexistente) · `422 invalid_payload` (name/status/body) · `422 invalid_amount` · `422 invalid_currency` · `422 invalid_type` (`adjustment` no es recurrencia) · `422 invalid_frequency` · `422 invalid_date` (`endDate < anchorDate`) · `422 invalid_category` · `422 account_not_found`. Razones de run `skipped`: `account_not_found` / `category_not_found` / `internal_error` (tabla completa en spec §4).
-- **Estado MCP:** ✅ interno — fuera de la biyección R11 (no es tool MCP; superficie interna como el piloto Telegram). La biyección 14↔14 del MCP queda intacta.
+- **Estado MCP:** ✅ interno — fuera de la biyección R11 (no es tool MCP; superficie interna como el piloto Telegram). La biyección R11 del MCP (hoy **16↔16** tras la Vía 1) queda intacta.
 - **Verificación:** `src/lib/finzen/__tests__/recurring.test.ts` (motor puro: clamps de fin de mes, 29-feb, catch-up, guards) · `src/lib/services/__tests__/recurring-service.db.test.ts` (idempotencia, skipped con 0 escrituras, CRUD ownership + referencias, doble entrada, DELETE cascade) · `src/lib/services/__tests__/recurring-routes.db.test.ts` (rutas: 401/status/envelope) · migración Fase 0 ejecutada contra Turso (26-dic-2026) · `bun run verify`.
 - **Spec:** `docs/specs/recurring.md`
 
@@ -296,12 +307,12 @@
 
 ### `get_fx_rates`
 - **Descripción:** Obtiene las tasas de cambio vigentes entre `USD|DOP|EUR|USDT|BTC` (unidades por 1 USD) desde la caché en BD, con renovación desde el proveedor externo solo si la caché del día no existe.
-- **Ubicación Backend:** `src/lib/services/fx-service.ts` (servicio con caché en BD) + `src/lib/services/fx-providers.ts` (parsers + fetch con timeout) + `src/app/api/fx/rates/route.ts` (endpoint interno); la persistencia vive en `prisma/schema.prisma` (tabla `FxRateSnapshot`, Fase 0 — SDD.md §4.4).
-- **Entrada:** `{ userId: string }` (sesión interna vía `getSessionUserId`).
+- **Ubicación Backend:** `src/lib/services/fx-service.ts` (servicio con caché en BD) + `src/lib/services/fx-providers.ts` (parsers + fetch con timeout) + `src/app/api/fx/rates/route.ts` (endpoint interno) + **tool MCP** `get_fx_rates` (Vía 1 · Ola 3, `src/lib/mcp/tools.ts`); la persistencia vive en `prisma/schema.prisma` (tabla `FxRateSnapshot`, Fase 0 — SDD.md §4.4).
+- **Entrada:** tool MCP `{}` (sin parámetros; las tasas son globales y la identidad/permiso `read` salen de la `ApiKey`). La ruta interna de sesión usa `{ userId: string }` vía `getSessionUserId`.
 - **Salida:** `{ rates: Record<CurrencyCode, number>, fetchedAt: string, source: "er_api"|"coingecko"|"static", stale: boolean }` — best-effort: un proveedor caído degrada `source`/`stale`, nunca responde 5xx.
-- **Notas:** **Ola 3 · Fase 1 implementada** (26-dic-2026): caché **en BD, nunca en memoria** (serverless: las lambdas no la comparten); 1 snapshot por fecha UTC (TTL 12h); la **escritura de transacciones nunca fetchea** (lee caché o deja `Transaction.fxRateUsd` null); proveedores ER API (fiat) + CoinGecko (BTC) sin API key; lectura interna de sesión — **sin superficie v1** (Nota Ola 3 de `docs/specs/api-v1.md`). Estado MCP `✅ lista`: servicio de servidor reutilizable con tasas en vivo.
+- **Notas:** **Ola 3 · Fase 1 implementada** (26-dic-2026): caché **en BD, nunca en memoria** (serverless: las lambdas no la comparten); 1 snapshot por fecha UTC (TTL 12h); la **escritura de transacciones nunca fetchea** (lee caché o deja `Transaction.fxRateUsd` null); proveedores ER API (fiat) + CoinGecko (BTC) sin API key; lectura interna de sesión y ahora **tool MCP** (Vía 1 · Ola 3) — **sin superficie v1** (el MCP vive fuera de `/api/v1/**`, así que el contrato v1 no se toca; Nota Ola 3 de `docs/specs/api-v1.md`). Estado MCP `🚀 expuesta`: el servicio reutilizable con tasas en vivo ahora se invoca también como tool MCP.
 - **Errores:** `401 unauthorized` (sin sesión). Sin `fx_unavailable` — la lectura es best-effort por diseño.
-- **Estado MCP:** ✅ lista (tasas en vivo vía proveedores + caché en BD — implementado en Ola 3 · Fase 1).
+- **Estado MCP:** 🚀 expuesta como tool MCP (tool: `get_fx_rates`) — Vía 1 · Ola 3 (las tasas en vivo vía proveedores + caché en BD se implementaron en Ola 3 · Fase 1).
 - **Verificación:** `src/lib/services/__tests__/fx-providers.test.ts` (parsers) + `fx-service.db.test.ts` (TTL, stale, fallback, fetch spy) + `transactions-service.db.test.ts` (stamp `fxRateUsd`, shape v1 intacto). `bun run verify` EXIT 0 (1243/1243 tests).
 - **Spec:** `docs/specs/fx-rates.md`
 
@@ -402,7 +413,7 @@
 - **Salida:** `TelegramDraft` en `confirmed` + la única `Transaction` con `tags: 'telegram'` e `importSource: 'telegram'` — mismo shape público del executor de v1; respuesta in-band del bot.
 - **Notas:** confirmación **atómica en una transacción de Prisma** — reclamo condicional del draft, referencias resueltas con el client tx, creación de la única transacción real ↔ `x_<categoryId>`, marcado final de draft/update; **rollback completo si falla — cero escrituras en el camino de error**; dedup por `callbackId`; **concurrentes no duplican**; el preview nunca creó Transaction ni Category. El executor se extiende con options **aditivas** — `client`/`metadata`/`resolved` — con defaults **byte-idénticos** para v1 — `api_v1` — sin tocar v1/agent/mcp/auth.
 - **Errores:** in-band `draft_not_found`, `draft_expired`, `draft_already_used`, `account_not_found`, `category_not_found`, `internal_error`.
-- **Estado MCP:** 🧪 piloto interno — no MCP: las 14 tools del MCP quedan intactas y fuera de superficie.
+- **Estado MCP:** 🧪 piloto interno — no MCP: las 16 tools del MCP quedan intactas y fuera de superficie.
 - **Verificación:** `src/lib/services/__tests__/telegram-confirmation-service.db.test.ts` + `telegram-executor.db.test.ts` + flujo del webhook; criterios manuales 2 y 3 de `docs/specs/telegram-agent.md` §8 pendientes con bot de prueba.
 - **Spec:** `docs/specs/telegram-agent.md`
 

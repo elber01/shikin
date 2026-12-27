@@ -16,7 +16,7 @@
  *   soportada o ausente ⇒ la petición sigue su curso.
  * - Key de sólo lectura que invoca una tool de escritura ⇒ **403** `forbidden`
  *   (nivel transporte, ANTES de ejecutar el handler).
- * - `initialize` + `tools/list` ⇒ **200** con las **14** tools.
+ * - `initialize` + `tools/list` ⇒ **200** con las **16** tools.
  * - `GET`/`DELETE`/`OPTIONS` ⇒ **405** `method_not_allowed`.
  *
  * La BD es la **temporal** de `tests/global-setup.ts` (nunca `db/custom.db`,
@@ -411,7 +411,7 @@ describe('MCP — transporte HTTP: initialize y tools/list', () => {
     expect(result.capabilities?.tools).toBeDefined();
   });
 
-  it('tools/list devuelve las 14 tools con inputSchema y outputSchema', async () => {
+  it('tools/list devuelve las 16 tools con inputSchema y outputSchema', async () => {
     const response = await POST(
       mcpRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })
     );
@@ -426,7 +426,7 @@ describe('MCP — transporte HTTP: initialize y tools/list', () => {
         outputSchema?: { type?: string; additionalProperties?: boolean };
       }>;
     };
-    expect(result.tools).toHaveLength(14);
+    expect(result.tools).toHaveLength(16);
     for (const tool of result.tools ?? []) {
       expect(tool.inputSchema?.type).toBe('object');
       expect(tool.inputSchema?.additionalProperties).toBe(false);

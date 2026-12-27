@@ -154,6 +154,30 @@ export const recordTransactionInputSchema = z.strictObject({
 });
 
 /**
+ * `record_transfer` — mover dinero entre dos cuentas REALES (Vía 1 · Ola 3).
+ *
+ * El schema valida **forma**, no reglas: `amount` es un número (el servicio
+ * exige `> 0`) y las cuentas son cadenas opcionales. `fromAccountId` /
+ * `toAccountId` son **semánticamente obligatorias** pero opcionales en forma a
+ * propósito: así su ausencia la resuelve el **servicio** con un
+ * `account_not_found` descriptivo ("A transfer requires both…") en vez de un
+ * error de validación genérico (mismo criterio que `record_expense`: el
+ * servicio es la autoridad de las reglas). Una cuenta virtual (`x_<cat>`) o
+ * ajena también la rechaza el servicio (`account_not_found`).
+ */
+export const recordTransferInputSchema = z.strictObject({
+  amount: z.number(),
+  currency: z.string().optional(),
+  fromAccountId: z.string().optional(),
+  toAccountId: z.string().optional(),
+  description: z.string().optional(),
+  date: z.string().optional(),
+});
+
+/** `get_fx_rates` — sin parámetros (tasas globales; la identidad sale de la key). */
+export const getFxRatesInputSchema = z.strictObject({});
+
+/**
  * `update_transaction` — la `direction` viaja en la ENTRADA (en v1 la fijaba
  * la ruta). El **valor** del enum lo valida la tool (`invalid_direction`,
  * código propio del MCP); el schema solo exige que sea una cadena.
@@ -338,6 +362,37 @@ export const recordIncomeOutputSchema = z.strictObject({
 });
 
 /**
+ * `record_transfer` — ENVELOPE PROPIO (Vía 1 · Ola 3): la clave es `transfer`
+ * (no `expense`/`income`) porque no existe ruta v1 de transferencia. El shape
+ * del objeto es el mismo ALTA de gasto/ingreso (`ApiTransactionShape`): la
+ * transferencia proyecta la cuenta ORIGEN como `account` (las dos cuentas son
+ * reales; `category`/`merchant` vienen `null`).
+ */
+export const recordTransferOutputSchema = z.strictObject({
+  success: z.literal(true),
+  id: z.string(),
+  transfer: apiTransactionShapeSchema,
+});
+
+/**
+ * `get_fx_rates` — ENVELOPE PROPIO (Vía 1 · Ola 3): las tasas FX son una ruta
+ * **interna** (`GET /api/fx/rates`, sesión), no v1 ⇒ esta tool usa un envelope
+ * propio. `rates` es el mapa moneda → unidades por 1 USD
+ * (`Record<CurrencyCode, number>`; se tipa laxo `Record<string, number>` para
+ * no hardcodear las 5 monedas en el schema). `source`/`stale`/`cached` hacen
+ * visible la procedencia honesta del dato (best-effort: nunca 5xx).
+ */
+export const getFxRatesOutputSchema = z.strictObject({
+  success: z.literal(true),
+  date: z.string(),
+  rates: z.record(z.string(), z.number()),
+  fetchedAt: z.string(),
+  source: z.enum(['er_api', 'coingecko', 'static']),
+  stale: z.boolean(),
+  cached: z.boolean(),
+});
+
+/**
  * `update_transaction` — ENVELOPE PROPIO (spec §3.3.b): la clave es
  * `transaction` (no `expense`/`income`) porque la tool es única y la
  * dirección viaja en la entrada.
@@ -393,6 +448,8 @@ export type BudgetProgressOutput = z.infer<typeof budgetProgressOutputSchema>;
 export type AlertsOutput = z.infer<typeof alertsOutputSchema>;
 export type RecordExpenseOutput = z.infer<typeof recordExpenseOutputSchema>;
 export type RecordIncomeOutput = z.infer<typeof recordIncomeOutputSchema>;
+export type RecordTransferOutput = z.infer<typeof recordTransferOutputSchema>;
+export type GetFxRatesOutput = z.infer<typeof getFxRatesOutputSchema>;
 export type UpdateTransactionOutput = z.infer<typeof updateTransactionOutputSchema>;
 export type DeleteTransactionOutput = z.infer<typeof deleteTransactionOutputSchema>;
 export type CreateAccountOutput = z.infer<typeof createAccountOutputSchema>;

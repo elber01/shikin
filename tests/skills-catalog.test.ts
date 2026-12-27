@@ -450,7 +450,7 @@ describe('R11 — biyección tool ↔ skill (Fase 3)', () => {
 
   it('el conjunto de tools == el conjunto de skills 🚀 expuesta', () => {
     expect([...MCP_TOOLS.map((tool) => tool.name)].sort()).toEqual(exposedSkillNames());
-    expect(exposedSkillNames()).toHaveLength(14);
+    expect(exposedSkillNames()).toHaveLength(16);
   });
 
   it('cada description de tool es IDÉNTICA al campo Descripción: del catálogo', () => {

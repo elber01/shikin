@@ -2,9 +2,9 @@
  * Contratos y errores del servidor MCP (Fase 3 · spec §8.2).
  * ---------------------------------------------------------------------------
  * Cubre:
- * - El registro tiene **14** tools (7 de lectura + 7 de escritura) y los
+ * - El registro tiene **16** tools (8 de lectura + 8 de escritura) y los
  *   nombres no se repiten.
- * - El **permiso por tool**: 7 `read` + 7 `write`; una key sin `write` NO
+ * - El **permiso por tool**: 8 `read` + 8 `write`; una key sin `write` NO
  *   ejecuta una tool de escritura (código `forbidden`).
  * - El **vocabulario de transporte**: status + `data.error` snake_case.
  * - La **sanitización**: una excepción dentro del handler ⇒ `internal_error`
@@ -63,13 +63,13 @@ function firstText(result: { content: Array<{ type: string; text?: string }> }):
 }
 
 describe('MCP — el registro de tools', () => {
-  it('expone exactamente 14 tools (7 de lectura + 7 de escritura)', () => {
-    expect(MCP_TOOLS).toHaveLength(14);
-    expect(MCP_TOOLS.filter((tool) => tool.permission === 'read')).toHaveLength(7);
-    expect(MCP_TOOLS.filter((tool) => tool.permission === 'write')).toHaveLength(7);
+  it('expone exactamente 16 tools (8 de lectura + 8 de escritura)', () => {
+    expect(MCP_TOOLS).toHaveLength(16);
+    expect(MCP_TOOLS.filter((tool) => tool.permission === 'read')).toHaveLength(8);
+    expect(MCP_TOOLS.filter((tool) => tool.permission === 'write')).toHaveLength(8);
   });
   it('los nombres son únicos y son los del catálogo (biyección R11)', () => {
-    expect(new Set(MCP_TOOL_NAMES).size).toBe(14);
+    expect(new Set(MCP_TOOL_NAMES).size).toBe(16);
     expect([...MCP_TOOL_NAMES].sort()).toEqual(
       [
         'alerts',
@@ -78,12 +78,14 @@ describe('MCP — el registro de tools', () => {
         'delete_account',
         'delete_transaction',
         'get_financial_summary',
+        'get_fx_rates',
         'get_net_worth',
         'list_accounts',
         'list_categories',
         'list_transactions',
         'record_expense',
         'record_income',
+        'record_transfer',
         'update_account',
         'update_transaction',
       ].sort()

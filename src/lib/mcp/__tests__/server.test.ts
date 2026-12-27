@@ -13,7 +13,7 @@
  * nunca Turso).
  */
 
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { db } from '@/lib/db';
@@ -71,6 +71,13 @@ function structuredOf(result: unknown): Record<string, unknown> | undefined {
 }
 
 beforeAll(async () => {
+  // get_fx_rates (Vía 1) no debe tocar la red en tests: el `fetch` se stubbkea
+  // con un proveedor caído (`ok: false`) para que fx-service degrade a tasas
+  // estáticas (source: 'static') de forma determinista y veloz — mismo criterio
+  // que el `stubFetchDown` de fx-service.db.test.ts. El resto de tools NO usa
+  // fetch (`getRateForCurrency` sólo lee caché en BD, nunca fetchea).
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })));
+
   await db.user.create({
     data: {
       id: USER_ID,
@@ -100,6 +107,7 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  vi.unstubAllGlobals();
   await client?.close();
   await db.transaction.deleteMany({ where: { userId: USER_ID } });
   await db.account.deleteMany({ where: { userId: USER_ID } });
@@ -125,10 +133,10 @@ describe('MCP — instructions e identidad del servidor', () => {
 });
 
 describe('MCP — tools/list', () => {
-  it('devuelve las 14 tools con el nombre y la descripción del catálogo', async () => {
+  it('devuelve las 16 tools con el nombre y la descripción del catálogo', async () => {
     const { tools } = await client.listTools();
 
-    expect(tools).toHaveLength(14);
+    expect(tools).toHaveLength(16);
     expect(tools.map((tool) => tool.name).sort()).toEqual(
       MCP_TOOLS.map((tool) => tool.name).sort()
     );
@@ -154,8 +162,8 @@ describe('MCP — tools/list', () => {
   });
 });
 
-describe('MCP — tools/call de las 14 tools', () => {
-  it('el cliente oficial valida el structuredContent de las 14', async () => {
+describe('MCP — tools/call de las 16 tools', () => {
+  it('el cliente oficial valida el structuredContent de las 16', async () => {
     // 1. Una tool de escritura real (doble entrada).
     const expense = await client.callTool({
       name: 'record_expense',
@@ -212,6 +220,7 @@ describe('MCP — tools/call de las 14 tools', () => {
         name: 'update_account',
         args: { id: ACCOUNT_ID, currentBalance: 4321, institution: 'Banco MCP' },
       },
+      { name: 'get_fx_rates', args: {} },
     ];
 
     for (const call of calls) {
@@ -220,6 +229,39 @@ describe('MCP — tools/call de las 14 tools', () => {
       expect(result.isError, `${call.name} devolvió error: ${detail}`).toBeUndefined();
       expect(structuredOf(result), `${call.name} sin structuredContent`).toBeDefined();
     }
+
+    // 3b. `record_transfer` (Vía 1): entre DOS cuentas nuevas — NO usa
+    //     ACCOUNT_ID para no alterar el count del test
+    //     `account_has_transactions` (que exige "1 linked transaction").
+    const origin = await client.callTool({
+      name: 'create_account',
+      arguments: { name: 'Transferencia origen MCP', accountType: 'asset', currentBalance: 500 },
+    });
+    const destination = await client.callTool({
+      name: 'create_account',
+      arguments: { name: 'Transferencia destino MCP', accountType: 'asset', currentBalance: 0 },
+    });
+    const originId = String((structuredOf(origin)?.account as { id: string }).id);
+    const destinationId = String((structuredOf(destination)?.account as { id: string }).id);
+
+    const transfer = await client.callTool({
+      name: 'record_transfer',
+      arguments: {
+        amount: 100,
+        currency: 'DOP',
+        fromAccountId: originId,
+        toAccountId: destinationId,
+        description: 'Transferencia de prueba',
+        date: '2026-12-03',
+      },
+    });
+    expect(transfer.isError, textOf(transfer)).toBeUndefined();
+    const transferPayload = structuredOf(transfer);
+    expect(transferPayload?.success).toBe(true);
+    expect((transferPayload?.transfer as { amount: number }).amount).toBe(100);
+    expect((transferPayload?.transfer as { currency: string }).currency).toBe('DOP');
+    // Una transferencia no tiene categoría (doble entrada real ↔ real).
+    expect((transferPayload?.transfer as { category: null }).category).toBeNull();
 
     // 4. `delete_account` sobre una cuenta SIN historial (la secundaria).
     const accounts = await client.callTool({ name: 'list_accounts', arguments: {} });

@@ -2,7 +2,7 @@
  * Servidor MCP de Shikin (Fase 3 · spec §2–§3).
  * ---------------------------------------------------------------------------
  * Este módulo es el **registro**: crea el `McpServer` del SDK y le registra
- * las 14 tools de `tools.ts` (descripción verbatim del catálogo, `inputSchema`
+ * las 16 tools de `tools.ts` (descripción verbatim del catálogo, `inputSchema`
  * estricto y `outputSchema` estricto).
  *
  * El *dispatcher* es un **adaptador delgado**: auth → permiso → validación de
@@ -37,7 +37,7 @@ export const MCP_INSTRUCTIONS = [
   '',
   '# Protocolo de Delegación y Skills',
   '- Invoca la skill `get_financial_summary` para resúmenes mensuales.',
-  '- Invoca `record_expense` o `record_income` para creación de transacciones resolviendo categorías por fuzzy matching.',
+  '- Invoca `record_expense` o `record_income` para creación de transacciones resolviendo categorías por fuzzy matching, y `record_transfer` para mover dinero entre dos cuentas reales (no altera el patrimonio neto).',
   '- Invoca `create_account` y `update_account` para mantener el patrimonio real: crea cuentas de préstamos/inversiones con su saldo bancario y actualiza `currentBalance` cada mes (ajuste directo, sin recalcular desde transacciones). Así el net worth refleja la realidad sin que el usuario toque la UI.',
   '- Invoca `get_net_worth`, `budget_progress` y `alerts` para el patrimonio, el progreso de presupuestos y las alertas; usa `list_categories` para descubrir las clasificaciones disponibles antes de registrar un gasto.',
   '- Usa `list_accounts` para descubrir las cuentas del usuario (y su `account_id`) antes de registrar un gasto o un ingreso, y para auditar el patrimonio: **no inventes un `account_id`**.',
@@ -55,7 +55,7 @@ export const MCP_SERVER_INFO = {
 } as const;
 
 /**
- * Crea el `McpServer` con las 14 tools registradas.
+ * Crea el `McpServer` con las 16 tools registradas.
  *
  * El contexto (`userId` + permisos) viene **siempre** de la `ApiKey`: el
  * cuerpo de una tool no lo puede suplantar.

@@ -10,6 +10,80 @@
 
 ---
 
+## VÍA 1 — EXTENSIÓN MCP: `record_transfer` + `get_fx_rates` — 31-dic-2026
+
+**Task ID:** Vía 1 (extensión del servidor MCP — mejora de la interacción con agentes IA)  
+**Agent:** Coordinador (implementación directa; los subagentes `implementador` fallaban por infraestructura — certificados/429/timeouts)  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1382/1382 tests, 91 ficheros)
+
+### Resumen
+
+Primera mejora de la interacción con agentes IA tras cerrar la Ola 3. El dueño pidió verificar si la superficie de agentes (API v1 + MCP) era mejorable; el análisis detectó huecos (sin transferencias, sin lectura por id, sin paginación, sin CRUD de categorías/presupuestos, sin idempotencia). Se eligió la **Vía 1** (extender el servidor MCP, que vive **fuera** de `/api/v1/**` ⇒ **cero riesgo** para el contrato v1 congelado), con alcance acotado "Transfer + FX" elegido por el dueño.
+
+**Resultado:** el servidor MCP pasa de **14 → 16 tools** (`record_transfer` + `get_fx_rates`), con la biyección R11 (16↔16), la spec, el catálogo y el orquestador actualizados **en el mismo cambio** (spec precede al código). Contrato v1 **intacto**.
+
+### Lo que se implementó
+
+#### 1. `record_transfer` (write)
+- Expone `recordTransferForUser` (servicio ya existente desde Ola 3 F6) como tool MCP.
+- Doble entrada **real ↔ real por construcción**: ambas cuentas son reales (nunca `x_<categoryId>`); **no altera el net worth**.
+- El executor re-lee ambas cuentas con el `userId` de la key (ownership estricto): una cuenta faltante, virtual o ajena ⇒ `account_not_found` **antes** de cualquier escritura (0 escrituras en error).
+- Stamp de `fxRateUsd` (lee caché en BD, nunca fetchea). Procedencia `tags/importSource = 'api_v1'` (mismo default que `record_expense`/`record_income`).
+- **Envelope propio** `{ success, id, transfer }`: la clave es `transfer` (no `expense`/`income`) porque no existe ruta v1 de transferencia. El shape del objeto es el del alta (`ApiTransactionShape`), proyectando la cuenta **origen** como `account`.
+- Decisión de schema: `fromAccountId`/`toAccountId` **opcionales en forma** (aunque semánticamente obligatorias) — su ausencia la resuelve el servicio con `account_not_found` descriptivo, en vez de un error de validación zod genérico (mismo criterio que `record_expense`: el servicio es la autoridad de las reglas).
+
+#### 2. `get_fx_rates` (read)
+- Expone `getFxRates` (servicio ya existente desde Ola 3 F1) como tool MCP.
+- Tasas FX **globales** (no dependen del usuario): el permiso `read` de la key es la única puerta.
+- Best-effort: un proveedor caído degrada `source`/`stale` (a `static`), **nunca lanza** ni produce 5xx.
+- **Envelope propio** `{ success, date, rates, fetchedAt, source, stale, cached }` (las tasas son una ruta interna `GET /api/fx/rates`, no v1). Sin parámetros de entrada.
+
+### Acoplamientos verbatim (spec-first, en el mismo cambio)
+
+La regla R11 y el test de server exigen coincidencia **carácter a carácter**; por eso estos ficheros se actualizaron de forma atómica:
+- **`src/lib/mcp/tool-contracts.ts`:** `recordTransferInputSchema`/`OutputSchema` + `getFxRatesInputSchema`/`OutputSchema` (zod estricto) + tipos inferidos. Sin aserciones `Equals` nuevas (los 2 envelopes son propios de MCP, como los 3 preexistentes — no derivan de un shape v1).
+- **`src/lib/mcp/tools.ts`:** `recordTransferTool` (write) + `getFxRatesTool` (read) + registro en `MCP_TOOLS` (16). La `description` de `get_fx_rates` reutiliza **verbatim** el campo `Descripción:` del catálogo.
+- **`src/lib/mcp/server.ts`:** `MCP_INSTRUCTIONS` (línea de `record_transfer`; el bloque sigue en **21 líneas**).
+- **`agents/orchestrator.md`:** línea de instrucciones (idéntica a `server.ts`) + fila `record_transfer` (grupo `escritura`, lo exige R11) + fila `get_fx_rates` (✅ lista/interna → 🚀 expuesta/lectura) + viñeta Vía 1.
+- **`skills.md`:** entrada nueva `record_transfer` (9 campos, 🚀 expuesta) + `get_fx_rates` actualizado (✅ lista → 🚀 expuesta).
+- **`docs/specs/mcp-server.md`:** §3.2 (tabla 16 tools), §3.3 (**5** envelopes propios: + (d) `record_transfer`, (e) `get_fx_rates`), §2.4 (8 lectura/8 escritura), §9 (lista de 16 skills).
+- **`SDD.md`:** §3.1 (superficie 16 tools + tabla + envelope count), §8 (índice).
+
+### Locks de conteo actualizados (tests)
+
+- **`tests/skills-catalog.test.ts`:** R11 `toHaveLength(14)` → `16`.
+- **`src/lib/mcp/__tests__/tools.test.ts`:** registro 16 (8 read + 8 write) + lista de nombres R11 (+ `get_fx_rates`, + `record_transfer`).
+- **`src/lib/mcp/__tests__/server.test.ts`:** tools/list 16; tools/call 16 + las 2 tools nuevas.
+- **`src/lib/mcp/__tests__/route.test.ts`:** tools/list 16 (comment + título + `toHaveLength`).
+
+### Decisiones de test (clave para no romper aserciones existentes)
+
+- **`get_fx_rates` sin red:** el `fetch` se stubbkea (`vi.stubGlobal`, patrón `stubFetchDown` de `fx-service.db.test.ts`) para que el servicio degrade a tasas estáticas de forma determinista y veloz. Sin esto, el test habría fetcheado proveedores reales (riesgo de lentitud/flakiness bajo `testTimeout: 10s`).
+- **`record_transfer` con cuentas propias:** el test de integración crea **dos cuentas nuevas** (origen/destino) para la transferencia, en vez de usar `ACCOUNT_ID`. Razón: el test `account_has_transactions` afirma `"1 linked transaction"` sobre `ACCOUNT_ID`; una transferencia desde `ACCOUNT_ID` lo habría roto (contaría 2).
+- **Sin `it` nuevos:** las 2 tools se cubren **ampliando los `it` existentes** (el bucle de tools + un paso 3b para la transferencia) ⇒ el harness sigue en 1382 (no hay regresión de conteo, pero sí cobertura de las 16).
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0 (lint 0 errores —1 warning preexistente en `global-error.tsx`—, typecheck OK, **1382/1382 tests**, build OK).
+- **Corridas focales durante la implementación:** typecheck EXIT 0; tests MCP + catálogo 82/82 (tras corregir 2 fallos: R4 por la URL literal `/api/v1/transfers` en la entrada del catálogo —reformulada— y el lock de `route.test.ts`).
+
+### Contrato v1 / MCP / schema: INTACTOS ✅
+
+- **Cero ficheros** bajo `src/app/api/v1/**` modificados. El lock de 9 códigos de `v1-contract.test.ts` no se tocó.
+- `git diff` vacío en `prisma/schema.prisma`, `src/lib/auth/**`, `src/components/ui/**`.
+- **R11 16↔16:** el catálogo y el código no pueden discrepar (test verificado).
+- 0 `as any` nuevos, 0 colores crudos, 0 deps nuevas.
+
+### Pendientes (seguimiento, no bloqueantes — huecos de la Vía 1 no elegidos en este alcance)
+
+- CRUD de **categorías** y **presupuestos** como tools MCP (los servicios existen).
+- `get_transaction` (leer una transacción por id) — requiere función de servicio nueva.
+- **Paginación/cursor** en `list_transactions` (cambio de schema de una tool existente).
+- **Idempotency keys** para escrituras (evitar duplicados en reintentos de red).
+- Decisión **v2** para los bugs congelados del contrato v1 (conversión de moneda en summary, validación de mes, etc.).
+
+---
+
 ## CIERRE DOCUMENTAL — OLAS 1 Y 2 — 31-dic-2026
 
 **Task ID:** Olas 1+2 · cierre  

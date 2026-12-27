@@ -32,9 +32,11 @@ import {
   listTransactionsForUser,
   recordExpenseForUser,
   recordIncomeForUser,
+  recordTransferForUser,
   updateExpenseForUser,
   updateIncomeForUser,
 } from '@/lib/services/transactions-service';
+import { getFxRates } from '@/lib/services/fx-service';
 import { reportError } from '@/lib/finzen/error-report';
 import { McpRateLimitError, internalErrorResult, mcpToolErrorResult } from './errors';
 import {
@@ -50,6 +52,8 @@ import {
   deleteTransactionOutputSchema,
   getFinancialSummaryInputSchema,
   getFinancialSummaryOutputSchema,
+  getFxRatesInputSchema,
+  getFxRatesOutputSchema,
   getNetWorthInputSchema,
   getNetWorthOutputSchema,
   listAccountsInputSchema,
@@ -61,6 +65,8 @@ import {
   recordExpenseOutputSchema,
   recordIncomeOutputSchema,
   recordTransactionInputSchema,
+  recordTransferInputSchema,
+  recordTransferOutputSchema,
   updateAccountInputSchema,
   updateAccountOutputSchema,
   updateTransactionInputSchema,
@@ -539,8 +545,69 @@ const deleteAccountTool = defineTool({
 });
 
 /**
- * El registro de tools: **14** (7 de lectura + 7 de escritura), en el mismo
- * orden que la tabla de la spec (§3.2).
+ * 15. `record_transfer` — escritura (Vía 1 · Ola 3). Doble entrada real ↔ real
+ * POR CONSTRUCCIÓN (el executor `recordTransferForUser` re-lee ambas cuentas
+ * con el `userId` de la key): una transferencia **no** altera el net worth.
+ * No hay ruta v1 de transferencia ⇒ envelope propio (`transfer`).
+ */
+const recordTransferTool = defineTool({
+  name: 'record_transfer',
+  description:
+    'Registra una transferencia de dinero entre dos cuentas reales del usuario; no altera el patrimonio neto.',
+  permission: 'write',
+  inputSchema: recordTransferInputSchema,
+  outputSchema: recordTransferOutputSchema,
+  handler: async (args, ctx) => {
+    const result = await recordTransferForUser(ctx.userId, {
+      amount: args.amount,
+      currency: args.currency,
+      fromAccountId: args.fromAccountId,
+      toAccountId: args.toAccountId,
+      description: args.description,
+      date: args.date,
+    });
+    if (!result.ok) return { ok: false, code: result.code, message: result.message };
+    return {
+      ok: true,
+      value: { success: true as const, id: result.id, transfer: result.transaction },
+    };
+  },
+});
+
+/**
+ * 16. `get_fx_rates` — lectura (Vía 1 · Ola 3). Tasas FX vigentes con caché en
+ * BD (best-effort: un proveedor caído degrada `source`/`stale`, nunca lanza).
+ * Las tasas son **globales** (no dependen del usuario); la `read` permission
+ * de la key es la única puerta. Sin ruta v1 ⇒ envelope propio.
+ */
+const getFxRatesTool = defineTool({
+  name: 'get_fx_rates',
+  description:
+    'Obtiene las tasas de cambio vigentes entre `USD|DOP|EUR|USDT|BTC` (unidades por 1 USD) desde la caché en BD, con renovación desde el proveedor externo solo si la caché del día no existe.',
+  permission: 'read',
+  inputSchema: getFxRatesInputSchema,
+  outputSchema: getFxRatesOutputSchema,
+  handler: async () => {
+    const result = await getFxRates();
+    return {
+      ok: true,
+      value: {
+        success: true as const,
+        date: result.date,
+        rates: result.rates,
+        fetchedAt: result.fetchedAt,
+        source: result.source,
+        stale: result.stale,
+        cached: result.cached,
+      },
+    };
+  },
+});
+
+/**
+ * El registro de tools: **16** (8 de lectura + 8 de escritura), en el mismo
+ * orden que la tabla de la spec (§3.2). Las #15-#16 (`record_transfer`,
+ * `get_fx_rates`) las añadió la Vía 1 (extensión MCP sin tocar el contrato v1).
  */
 export const MCP_TOOLS: readonly McpTool[] = [
   listAccountsTool,
@@ -557,6 +624,8 @@ export const MCP_TOOLS: readonly McpTool[] = [
   createAccountTool,
   updateAccountTool,
   deleteAccountTool,
+  recordTransferTool,
+  getFxRatesTool,
 ];
 
 /** Nombres de las tools (para tests y para el registro del servidor). */

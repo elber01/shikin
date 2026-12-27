@@ -19,14 +19,14 @@
 
 ## 1. Objetivo
 
-Shikin ya tiene **14 capacidades** de negocio implementadas como servicios
+Shikin ya tiene **16 capacidades** de negocio implementadas como servicios
 (`src/lib/services/`), documentadas en el catálogo vivo (`skills.md`) y
 exponidas por la API REST v1. Un agente que habla MCP **no puede usar nada de
 eso**: la API REST exige que el agente haga el trabajo de translations
 manuales (llamar a `/api/v1/expenses`, interpretar `{ success: false, error }`,
 recordar qué endpoint va con qué verbo).
 
-Esta feature expone esas **14 capacidades como tools MCP** sobre la **misma
+Esta feature expone esas **16 capacidades como tools MCP** sobre la **misma
 capa de servicios**, con la **misma `ApiKey` del usuario** y **sin tocar un
 byte del contrato v1**. El objetivo no es "una API más": es que un cliente MCP
 (Claude Code, Cursor, Inspector, n8n) pueda registrar un gasto, auditar el
@@ -42,7 +42,7 @@ Tres decisiones que definen el diseño:
    hablando el mismo idioma que el catálogo.
 2. **El payload de salida es el de v1, byte-idéntico.** El agente recibe
    exactamente lo que recibiría por REST ⇒ **un solo vocabulario** y una sola
-   verdad por hecho. Solo hay **3 envelopes propios** (en §3), donde v1 no
+   verdad por hecho. Solo hay **5 envelopes propios** (en §3), donde v1 no
    tiene equivalente.
 3. **El servidor es *stateless*.** En Vercel (serverless) no hay afinidad de
    lambda ⇒ un servidor con sesiones exigiría un almacén compartido extra y
@@ -133,8 +133,8 @@ oficial (`scripts/e2e-mcp.js`).
   **No existe credencial aparte para agentes.**
 - El **`userId` sale siempre de la key**. El cuerpo de una tool **no acepta
   `userId`** ⇒ no hay superficie de IDOR por parámetro.
-- El **permiso se comprueba por tool**, no por ruta: las 7 de lectura exigen
-  `read`; las 7 de escritura exigen `write`. Una key con `read` que llama a una
+- El **permiso se comprueba por tool**, no por ruta: las 8 de lectura exigen
+  `read`; las 8 de escritura exigen `write`. Una key con `read` que llama a una
   tool de escritura ⇒ **403 `forbidden`**.
 - La key **nunca** se loguea: solo el `keyPrefix` (8 caracteres + `…`). Ni el
   hash del cubeto, ni las cabeceras, ni el body.
@@ -186,7 +186,7 @@ Respuesta **200** con `Content-Type: application/json`:
 Los errores de transporte (§4) usan el **mismo** envelope JSON-RPC con
 `error` en vez de `result` (ver §4).
 
-### 3.2 Las 14 tools
+### 3.2 Las 16 tools
 
 > **El `description` de cada tool es el texto *verbatim* del campo
 > `Descripción:` de su skill** en `skills.md` ⇒ el catálogo es la fuente de
@@ -208,16 +208,20 @@ Los errores de transporte (§4) usan el **mismo** envelope JSON-RPC con
 | 12 | `create_account` | `write` | `{ name, accountType?, subType?, currency?, currentBalance?, institution?, lastFour? }` | `{ success, account }` — **idéntico** a v1 |
 | 13 | `update_account` | `write` | `{ id, name?, currentBalance?, institution?, lastFour?, subType? }` | `{ success, account }` — **idéntico** a v1 |
 | 14 | `delete_account` | `write` | `{ id }` | `{ success, id, deleted }` — **idéntico** a v1 |
+| 15 | `record_transfer` | `write` | `{ amount, currency?, fromAccountId?, toAccountId?, description?, date? }` | **envelope propio** (§3.3.d) — `{ success, id, transfer }` |
+| 16 | `get_fx_rates` | `read` | `{}` | **envelope propio** (§3.3.e) — `{ success, date, rates, fetchedAt, source, stale, cached }` |
 
 Los **11 payloads marcados «idéntico a v1»** **no se reescriben aquí**: su
 forma y sus reglas están en `docs/specs/api-v1.md` (y, para cuentas y
 categorías, en `docs/specs/accounts-categories.md`). Esta spec **los
 referencia**, no los duplica.
 
-### 3.3 Los 3 envelopes propios
+### 3.3 Los 5 envelopes propios
 
-Solo tres tools tienen una forma que **v1 no puede expressar**, porque v1
-separa el gasto y el ingreso en **dos rutas** y fija la dirección en la URL.
+Cinco tools tienen una forma que **v1 no puede expressar**: las tres
+originarias —porque v1 separa el gasto y el ingreso en **dos rutas** y fija la
+dirección en la URL— y las dos de **Vía 1** (`record_transfer` no tiene ruta v1
+de transferencia; `get_fx_rates` es una ruta **interna**, no v1).
 
 **a) `list_transactions`** — una sola tool para ambos sentidos:
 
@@ -263,12 +267,29 @@ pero la **entrada** lleva `direction: 'expense' | 'income'` (obligatoria), que
 en v1 fijaba la ruta. El mismo criterio de `direction` que en (b): fuera del
 enum ⇒ `invalid_direction`.
 
+**d) `record_transfer`** (Vía 1 · Ola 3) — la salida usa la clave **`transfer`**
+(no `expense`/`income`): no existe ruta v1 de transferencia ⇒ superficie MCP
+pura. El shape del objeto es el del **alta** de gasto/ingreso
+(`ApiTransactionShape`), proyectando la cuenta **origen** como `account`
+(`category`/`merchant` vienen `null`). Doble entrada real ↔ real: **no altera
+el net worth**. La entrada valida forma; las reglas (importe > 0, ambas cuentas
+reales y propias) las aplica el servicio (`account_not_found` si falta una o es
+virtual `x_<cat>`/ajena — 0 escrituras en el camino de error).
+
+**e) `get_fx_rates`** (Vía 1 · Ola 3) — las tasas FX son una ruta **interna**
+(`GET /api/fx/rates`, sesión), no v1 ⇒ envelope propio: `{ success, date, rates,
+fetchedAt, source, stale, cached }`. `rates` es el mapa moneda → unidades por
+1 USD (`USD|DOP|EUR|USDT|BTC`). `source`/`stale`/`cached` hacen visible la
+procedencia honesta (best-effort: un proveedor caído degrada a `static`, nunca
+lanza). Sin parámetros de entrada (las tasas son globales; el permiso `read` de
+la key es la única puerta).
+
 ### 3.4 Reglas de forma (no negociables)
 
 1. El `outputSchema` es **estricto**: cada objeto declara sus claves exactas y
    **no acepta claves extra**. El `structuredContent` que devuelve la tool
    debe casar **exactamente** ⇒ el tipo de TypeScript se deriva del schema
-   (error de `tsc` si no) y un test llama a **las 14** validando el resultado.
+   (error de `tsc` si no) y un test llama a **las 16** validando el resultado.
 2. Los **tipos de entrada validan forma, no reglas de negocio**: `amount` es
    un número (no "positivo"), `currency` es una cadena acotada, etc. Las
    **reglas** (importe > 0, cuenta existente, mes con formato) las aplica el
@@ -388,7 +409,7 @@ hay una segunda implementación de la contabilidad.
 1. **Ownership estricto:** el `userId` sale de la key; los servicios filtran
    por `userId` ⇒ una fila de otro usuario responde `not_found` (no "existe
    pero no es tuya"). El body de una tool **no** acepta `userId`.
-2. **Permiso por tool:** 7 de lectura (`read`) y 7 de escritura (`write`). La
+2. **Permiso por tool:** 8 de lectura (`read`) y 8 de escritura (`write`). La
    comprobación ocurre **antes** de ejecutar el handler ⇒ una tool de
    escritura con key de solo lectura **no** escribe nada.
 3. **Sin paginación en dos listados:** `list_accounts` y `list_categories`
@@ -451,7 +472,7 @@ hay una segunda implementación de la contabilidad.
 | Suite | Qué cubre |
 |---|---|
 | `src/lib/mcp/__tests__/` (suite de contratos y errores) | schemas, permisos (7/7), `mcpKeyScope` (nunca la key cruda), mapeo de errores, **sanitización** (una excepción ⇒ `internal_error` sin stack ni SQL) |
-| `src/lib/mcp/__tests__/` (suite de integración) | transporte *in-memory*: `tools/list` = **14** nombres exactos + descripciones exactas + `inputSchema` **y** `outputSchema`; `tools/call` de **las 14**; el `structuredContent` **valida** contra el `outputSchema` |
+| `src/lib/mcp/__tests__/` (suite de integración) | transporte *in-memory*: `tools/list` = **16** nombres exactos + descripciones exactas + `inputSchema` **y** `outputSchema`; `tools/call` de **las 16**; el `structuredContent` **valida** contra el `outputSchema` |
 | `tests/skills-catalog.test.ts` | **R11** (biyección tool↔skill + `description` idéntica) **+ control negativo** (una tool sin skill ⇒ falla) |
 
 Las reglas existentes (R1–R10) **siguen verdes**, y en particular **R7**: los
@@ -461,7 +482,7 @@ exacto actual; capa API: **0**).
 ### 8.3 E2E con API key real — `scripts/e2e-*.js`
 
 24 comprobaciones: credencial ausente / inválida / desactivada / expirada ·
-`initialize` + `tools/list` con las 14 · una tool de lectura real · una tool de
+`initialize` + `tools/list` con las 16 · una tool de lectura real · una tool de
 escritura real (con **doble entrada** verificada en la BD) · `forbidden` con
 key de solo lectura · `account_has_transactions` (la cuenta **sigue**) ·
 **ownership** entre dos usuarios · `invalid_amount` (código de negocio, no un
@@ -481,16 +502,17 @@ con ventana fija anclada al primer hit) · cliente MCP oficial del SDK.
 
 Sin CLI de Vercel ⇒ **por comportamiento** contra el host de producción:
 `POST /api/mcp` sin credencial ⇒ **401** + envelope JSON-RPC; con credencial
-real ⇒ `initialize` ⇒ **14** tools; `tools/call` de `list_accounts` ⇒ datos
+real ⇒ `initialize` ⇒ **16** tools; `tools/call` de `list_accounts` ⇒ datos
 del usuario; **0** respuestas 5xx.
 
 ## 9. Skills y specs relacionadas
 
-**Skills expuestas por esta feature (14, biyección 1:1 con sus tools):**
+**Skills expuestas por esta feature (16, biyección 1:1 con sus tools):**
 `list_accounts`, `list_categories`, `list_transactions`,
 `get_financial_summary`, `get_net_worth`, `budget_progress`, `alerts`,
-`record_expense`, `record_income`, `update_transaction`, `delete_transaction`,
-`create_account`, `update_account`, `delete_account`.
+`get_fx_rates`, `record_expense`, `record_income`, `record_transfer`,
+`update_transaction`, `delete_transaction`, `create_account`,
+`update_account`, `delete_account`.
 
 **Helpers `✅ lista` que NO son tools** (los invocan por dentro
 `record_expense`/`record_income`): `resolve_category`, `resolve_account`,
