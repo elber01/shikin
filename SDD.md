@@ -444,7 +444,7 @@ Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es ac
 - [x] Gráfica interactiva de patrimonio neto *(F5, 30-dic-2026)*
 - [x] Presupuestos multi-mes *(F2/F7, 27-dic-2026)*
 
-**Estado:** ✅ **OLA 3 COMPLETADA (Fases 0–6)** — la base spec-first +
+**Estado:** ✅ **OLA 3 COMPLETADA (Fases 0–7)** — la base spec-first +
 schema + migración (Fase 0, 26-dic-2026: 5 specs, 17 modelos, migración
 `scripts/migrate-ola3.ts` **ejecutada contra Turso**) y las **7 features
 implementadas** una a una, cada una con su harness verde y contrato v1
@@ -455,8 +455,10 @@ presupuestos multi-moneda + multi-mes · **F3** reconciliación
 **F5** gráfica de patrimonio neto · **F6** recurrentes/suscripciones
 (`recurring-service.ts` + motor perezoso idempotente + vista `recurring`).
 El contrato v1 **no se tocó** en ninguna fase (Nota Ola 3 de
-`docs/specs/api-v1.md` §1). Pendiente de la Ola 3: **Fase 7** (integración +
-E2E end-to-end).
+`docs/specs/api-v1.md` §1). **Fase 7 (integración + E2E) completada
+31-dic-2026**: harness final verde (1382/1382 tests, 91 ficheros),
+documentación actualizada (`MEMORY.md`, `worklog.md`, `SDD.md`), R11
+(14↔14) intacto. **Ola 3 CERRADA.**
 
 ---
 

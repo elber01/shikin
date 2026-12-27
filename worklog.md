@@ -10,6 +10,76 @@
 
 ---
 
+## OLA 3 — FASE 7: INTEGRACIÓN + E2E — 31-dic-2026
+
+**Task ID:** Ola 3 · Fase 7  
+**Agent:** Coordinador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1382/1382 tests)
+
+### Resumen
+
+Cierre de la **Ola 3** con verificación final y actualización de documentación. La Ola 3 queda **CERRADA** con las 7 features implementadas (F1–F6) y la fase de integración + E2E (F7).
+
+### Verificación final
+
+- **Harness:** `bun run verify` EXIT 0
+  - Lint: 0 errores (1 warning preexistente en `global-error.tsx`, ajeno a Ola 3)
+  - Typecheck: OK (`tsc --noEmit` strict)
+  - Tests: **1382/1382** (91 ficheros) — baseline 1210/83 al inicio de Ola 3 (Fase 0)
+  - Build: OK (Turbopack, standalone)
+
+### Contrato v1 / MCP / schema: INTACTOS ✅
+
+- `git diff` **vacío** en `src/app/api/v1/**`, `src/lib/auth/v1-api.ts`, `src/lib/auth/api-key.ts`, `src/lib/mcp/**`, `src/app/api/mcp/**`, `prisma/schema.prisma`, `src/components/ui/**`, `v1-contract.test.ts`
+- **R11 (14↔14) intacto** — `recurring_transactions` queda `✅ interno` (fuera de la biyección, como Telegram)
+- 0 `as any` nuevos, 0 colores crudos
+
+### Documentación actualizada
+
+- **`MEMORY.md`:** entrada Fase 7 en §4 Estado actual
+- **`worklog.md`:** esta entrada
+- **`SDD.md` §6.1:** Ola 3 marcada como **CERRADA (Fases 0–7)**
+
+### Ola 3 — Resumen final
+
+**Features implementadas (7):**
+1. **F1 — FX en vivo:** `fx-service.ts` + `Transaction.fxRateUsd` (tasa guardada al escribirse, caché en BD, escritura nunca fetchea)
+2. **F2 — Presupuestos multi-moneda + multi-mes:** `BudgetItem.currency` + periodos multi-mes con presets
+3. **F3 — Reconciliación:** `Account.openingBalance` + balance derivado del ledger + sección Conciliación en accounts-view
+4. **F4 — Paginación real:** `listInternalTransactionsForUser` con limit/offset + `countInternalTransactionsForUser` + UI "Cargar más"
+5. **F5 — Gráfica patrimonio:** `net-worth-chart.tsx` (recharts AreaChart) + `computeNetWorthSeries` (función pura) + integración en dashboard
+6. **F6 — Recurrentes/suscripciones:** `recurring-service.ts` + motor puro `recurring.ts` + vista `recurring-view.tsx` + rutas `/api/recurring` + `recordTransferForUser` (aditivo)
+7. **F7 — Integración + E2E:** harness final verde + documentación actualizada + Ola 3 CERRADA
+
+**Fase 0 (spec-first + schema + migración):**
+- 5 specs nuevas: `fx-rates.md`, `reconciliation.md`, `pagination.md`, `recurring.md`, `net-worth-chart.md`
+- Schema: 3 modelos nuevos (`FxRateSnapshot`, `RecurringRule`, `RecurringRun`) + 3 columnas (`Transaction.fxRateUsd`, `BudgetItem.currency`, `Account.openingBalance`)
+- Migración: `scripts/migrate-ola3.ts` + `scripts/apply-ola3-turso.ts` (ejecutada contra Turso 26-dic-2026)
+
+**Tests:** +172 nuevos (1382/1382 total, 91 ficheros) — baseline 1210/83 al inicio de Ola 3
+
+**Commits:**
+- `e98094c` — Fase 0 (specs + schema + migración)
+- `6b61fd0` — Fase 1 (FX en vivo)
+- `e5c2ba7` — Fase 2 (presupuestos)
+- `6d685d7` — Fase 3 (reconciliación)
+- `528d92d` — Fase 4 (paginación)
+- `906fee6` — Fase 5 (gráfica patrimonio)
+- `c877cb3` — Fase 6 (recurrentes)
+- (este commit) — Fase 7 (integración + E2E)
+
+### Pendientes del dueño
+
+- **Q-OLA3-REC-1:** tope de catch-up N=24 implementado (spec proponía N=3) — parámetro ajustable en `dueDates(rule, now, cap)`
+
+### Huecos conocidos (seguimiento, no bloqueantes)
+
+1. **Tabla alternativa para gráfica patrimonio (spec §7):** el `aria-label` honesto cubre el resumen, la tabla completa queda como seguimiento
+2. **Stamp `fxRateUsd` en rutas UI/legacy:** Fase 1 solo stampé en `recordTransactionForUser` (executor compartido); rutas UI (`createInternalTransactionForUser`) y legacy (`recordRawTransactionForUser`) no stampé — transacciones de UI quedan con `fxRateUsd: null` (válido; reportes las valúan con tasa vigente y las marcan aproximadas)
+3. **`Alt+8` para vista recurrentes (Fase 6):** el handler ya lo soporta; la vista es accesible por sidebar/paleta/móvil/deep-link. Evité churn de docs (AGENTS.md/SDD.md dicen `Alt+1..7`)
+
+---
+
 ## OLA 3 — FASE 6: RECURRENTES/SUSCRIPCIONES — 31-dic-2026
 
 **Task ID:** Ola 3 · Fase 6  

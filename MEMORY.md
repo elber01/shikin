@@ -87,6 +87,16 @@
 
 ## 4. Estado actual (31-dic-2026)
 
+**✅ OLA 3 — FASE 7 COMPLETADA: INTEGRACIÓN + E2E (31-dic-2026):**
+- **Harness final:** `bun run verify` EXIT 0 (1382/1382 tests, 91 ficheros) — lint 0 errores, typecheck OK, tests verdes, build OK
+- **Documentación actualizada:** `MEMORY.md` (entrada Fase 7), `worklog.md` (entrada detallada), `SDD.md` §6.1 (Ola 3 CERRADA, Fases 0–7)
+- **Contrato v1:** INTACTO ✅ — `git diff` vacío en `src/app/api/v1/**`, `src/lib/mcp/**`, `prisma/schema.prisma`
+- **R11 (14↔14):** INTACTO ✅ — `recurring_transactions` queda `✅ interno` (fuera de la biyección, como Telegram)
+- **Ola 3 CERRADA:** 7 features implementadas (F1 FX en vivo, F2 presupuestos multi-moneda + multi-mes, F3 reconciliación, F4 paginación, F5 gráfica patrimonio, F6 recurrentes, F7 integración + E2E), cada una con su harness verde y contrato v1 intacto
+- **Commits:** `c877cb3` (Fase 6) → `origin/main` (31-dic-2026)
+- **Pendiente del dueño:** Q-OLA3-REC-1 (tope de catch-up N=24 implementado; spec proponía N=3 — parámetro ajustable)
+- **Huecos conocidos (seguimiento, no bloqueantes):** tabla alternativa para gráfica patrimonio (spec §7), stamp `fxRateUsd` en rutas UI/legacy (Fase 1), `Alt+8` para vista recurrentes (Fase 6)
+
 **✅ OLA 3 — FASE 6 COMPLETADA: RECURRENTES/SUSCRIPCIONES (31-dic-2026):**
 - **Motor puro:** `src/lib/finzen/recurring.ts` — `nextOccurrence` (clamp a fin de mes: 31-ene⇒28/29-feb; 29-feb+1año⇒28-feb), `dueDates` (cap 24 por defecto), guards (`isRecurrenceFrequency`/`isRecurringType`/`isRecurrenceStatus`)
 - **Servicio:** `src/lib/services/recurring-service.ts` — CRUD + `runDueRecurringForUser(userId, now?)` con reclamo atómico del run dentro de la tx (idempotente); validación de referencias **antes** de escribir (0 escrituras en error)
