@@ -184,3 +184,78 @@ export function computeDelta(current: number, previous: number): number | undefi
   if (previous === 0) return undefined;
   return ((current - previous) / Math.abs(previous)) * 100;
 }
+
+// ────────────────────────────────────────────────────────────────────────
+// Serie completa de patrimonio neto (Ola 3 · F6 — spec
+// `docs/specs/net-worth-chart.md`)
+// ────────────────────────────────────────────────────────────────────────
+
+export interface NetWorthSeriesPoint {
+  /** YYYY-MM */
+  key: string;
+  year: number;
+  /** 0-11 */
+  month: number;
+  /** Patrimonio neto al cierre del mes, en la moneda base. */
+  value: number;
+  /**
+   * El mes está en curso — el punto NO es un cierre y crece con el mes
+   * (spec §6 regla 2: se marca como parcial, nunca se disfraza).
+   */
+  partial: boolean;
+}
+
+/**
+ * Serie COMPLETA de la historia del net worth: desde el mes del primer
+ * movimiento hasta el mes actual (parcial). Es la misma reconstrucción hacia
+ * atrás de `computeNetWorthHistory`, extendida a todo el historial cargado.
+ *
+ * Honestidad (spec §4/§6):
+ * - Sin transacciones ⇒ serie vacía — NUNCA se inventa historia.
+ * - El último punto es `currentNetWorth` verbatim: quien llama pasa la MISMA
+ *   cifra que muestra hoy (paridad estructural con `computeNetWorth`).
+ * - Los meses sin flujos quedan planos (dato real: el net worth no se movió).
+ * - Cada punto se valúa con las `rates` recibidas (tasas vigentes — límite
+ *   declarado de la spec; no hay re-valuación histórica).
+ *
+ * Función pura: `now` se inyecta para que los tests sean deterministas.
+ */
+export function computeNetWorthSeries(
+  transactions: FlowTx[],
+  currentNetWorth: number,
+  baseCurrency: CurrencyCode,
+  rates: Record<CurrencyCode, number>,
+  now: Date
+): NetWorthSeriesPoint[] {
+  if (transactions.length === 0) return [];
+  let earliest = now;
+  for (const tx of transactions) {
+    const d = new Date(tx.occurredOn);
+    if (d.getTime() < earliest.getTime()) earliest = d;
+  }
+  const monthsBack = Math.max(
+    1,
+    (now.getFullYear() - earliest.getFullYear()) * 12 +
+      (now.getMonth() - earliest.getMonth()) +
+      1
+  );
+  const flows = computeMonthlyFlows(
+    transactions,
+    baseCurrency,
+    monthsBack,
+    now.getFullYear(),
+    now.getMonth(),
+    rates
+  );
+  const history = computeNetWorthHistory(currentNetWorth, flows);
+  return flows.map((flow, i) => ({
+    key: flow.key,
+    year: flow.year,
+    month: flow.month,
+    value: history[i],
+    partial:
+      i === flows.length - 1 &&
+      flow.year === now.getFullYear() &&
+      flow.month === now.getMonth(),
+  }));
+}

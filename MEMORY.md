@@ -85,7 +85,16 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (29-dic-2026)
+## 4. Estado actual (30-dic-2026)
+
+**✅ OLA 3 — FASE 5 COMPLETADA: GRÁFICA PATRIMONIO (30-dic-2026):**
+- **Componente nuevo:** `src/components/finzen/net-worth-chart.tsx` — `AreaChart` + `Tooltip` + `ResponsiveContainer` (recharts), presets de rango 3M/6M/1A/Todo como botones reales con `aria-pressed`, contenedor `role="img"` + `aria-label` i18n con resumen honesto (rango + valor actual + delta real), Skeleton si `!hasLoaded`, empty state honesto, un solo punto ⇒ tarjeta de tendencia (nunca línea), mes actual marcado parcial (asterisco + tooltip + nota), `isAnimationActive={false}` (reduced-motion)
+- **Función pura:** `computeNetWorthSeries(transactions, currentNetWorth, baseCurrency, rates, now)` en `finance.ts` — ventana desde el mes del primer movimiento hasta el mes actual, misma reconstrucción hacia atrás de `computeNetWorthHistory`, `now` inyectable para tests deterministas
+- **Dashboard:** sección "Evolución del patrimonio neto" bajo la `StatGrid`; memos del hero/sparkline ahora pasan `fxRates` — **paridad estructural** (el último punto de la serie es el número del hero verbatim)
+- **i18n:** namespace `netWorthChart.*` (es+en, 17 claves): title, rangeGroup, range3m/6m/1y/All, ariaSummary, ariaDeltaUp/Down/Flat/None, partialMonth, currentRatesNote, emptyTitle, emptyHint
+- **Tests:** +8 nuevos (1320/1320 total) — serie vacía, ventana arranca en primer movimiento, paridad último punto == `computeNetWorth`, reconstrucción hacia atrás, meses sin flujos planos, transfers neutras, FX con tasas inyectadas, transacciones futuras no crean historia
+- **Verificación:** `bun run verify` EXIT 0 (1320/1320 tests, 88 ficheros) · contrato v1 **INTACTO** ✅
+- **Huecos conocidos:** tabla alternativa (spec §7) no está en el plan de Fase 5 — el `aria-label` honesto cubre el resumen, la tabla completa queda como seguimiento; spec dice "Dashboard/Reportes" pero el plan acota a Dashboard
 
 **✅ OLA 3 — FASE 4 COMPLETADA: PAGINACIÓN REAL (29-dic-2026):**
 - **Servicio:** `listInternalTransactionsForUser(userId, { limit = 1000, offset = 0 })` con tie-breaker estable `[{ occurredOn: 'desc' }, { id: 'desc' }]` + `countInternalTransactionsForUser(userId)`

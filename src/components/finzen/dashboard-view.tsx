@@ -36,6 +36,7 @@ import {
   computeMonthlyFlows,
   computePreviousMonthlyFlow,
   computeNetWorthHistory,
+  computeNetWorthSeries,
   computeDelta,
   type MonthlyFlow,
 } from '@/lib/finzen/finance';
@@ -47,6 +48,7 @@ import {
   type TransactionFilters,
 } from '@/lib/finzen/transaction-filters';
 import { KpiCard } from '@/components/finzen/kpi-card';
+import { NetWorthChart } from '@/components/finzen/net-worth-chart';
 import { StatGrid } from '@/components/finzen/ui/stat-grid';
 import { EmptyState } from '@/components/finzen/ui/empty-state';
 import { TransactionRow } from '@/components/finzen/transaction-row';
@@ -73,7 +75,7 @@ const ALERT_ICON_COLOR = {
 const ALERT_ICON_BG = 'color-mix(in oklab, currentColor 12%, transparent)';
 
 export function DashboardView() {
-  const { transactions, accounts, categories, locale, baseCurrency, setAddSheetOpen, setEditingTransactionId, loading } =
+  const { transactions, accounts, categories, locale, baseCurrency, fxRates, hasLoaded, setAddSheetOpen, setEditingTransactionId, loading } =
     useFinZenStore();
   const t = translations[locale];
   const alerts = useAlerts();
@@ -147,10 +149,13 @@ export function DashboardView() {
   // eslint-disable-next-line react-hooks/preserve-manual-memoization -- viewDate deriva de new Date() (impuro), el compiler no puede preservar
   }, [transactions, viewYear, viewMonth, baseCurrency]);
 
-  // Net worth = sum of all account balances (converted to base currency)
+  // Net worth = sum of all account balances (converted to base currency).
+  // Con `fxRates` del store (Ola 3 · F1): el hero y la gráfica de evolución
+  // se valúan con las MISMAS tasas — el último punto de la serie es este
+  // número verbatim (paridad estructural, spec net-worth-chart §8).
   const netWorth = useMemo(
-    () => computeNetWorth(accounts, baseCurrency as CurrencyCode),
-    [accounts, baseCurrency]
+    () => computeNetWorth(accounts, baseCurrency as CurrencyCode, fxRates),
+    [accounts, baseCurrency, fxRates]
   );
 
   // ── Historia REAL del net worth (12 meses): reconstruida hacia atrás desde el
@@ -158,11 +163,41 @@ export function DashboardView() {
   // Siempre relativa al mes actual — el monto del hero es el net worth ACTUAL.
   const netWorthHistory = useMemo(() => {
     const now = new Date();
-    const flows = computeMonthlyFlows(transactions, baseCurrency, 12, now.getFullYear(), now.getMonth());
+    const flows = computeMonthlyFlows(transactions, baseCurrency, 12, now.getFullYear(), now.getMonth(), fxRates);
     return computeNetWorthHistory(netWorth, flows);
-  }, [transactions, baseCurrency, netWorth]);
+  }, [transactions, baseCurrency, netWorth, fxRates]);
 
   const netWorthDelta = computeDelta(netWorthHistory[11], netWorthHistory[10]);
+
+  // ── Serie COMPLETA del net worth (Ola 3 · F6 — spec
+  // docs/specs/net-worth-chart.md): la misma reconstrucción del sparkline,
+  // extendida desde el mes del primer movimiento hasta el mes actual (parcial).
+  // Sin placeholders: los meses sin flujos quedan planos (dato real).
+  const netWorthSeries = useMemo(
+    () =>
+      computeNetWorthSeries(
+        transactions,
+        netWorth,
+        baseCurrency as CurrencyCode,
+        fxRates,
+        new Date()
+      ),
+    [transactions, netWorth, baseCurrency, fxRates]
+  );
+
+  // Etiquetas de mes localizadas para la gráfica (mismo patrón que el cash
+  // flow: los flujos se calculan en su propio memo y aquí solo se rotulan).
+  const netWorthPoints = useMemo(() => {
+    const fmt = new Intl.DateTimeFormat(intlLocale(locale), {
+      month: 'short',
+      year: '2-digit',
+    });
+    return netWorthSeries.map((p) => ({
+      label: fmt.format(new Date(p.year, p.month, 1)),
+      value: p.value,
+      partial: p.partial,
+    }));
+  }, [netWorthSeries, locale]);
 
   // ── Deltas reales mes-vs-mes-anterior (undefined si no hay base de comparación)
   const incomeDelta = computeDelta(totals.income, prevTotals.income);
@@ -413,6 +448,17 @@ export function DashboardView() {
               suffix={t['dashboard.savingsTarget']}
             />
           </StatGrid>
+
+          {/* Evolución del patrimonio neto (Ola 3 · F6) — serie REAL del
+              ledger (no un sparkline decorativo) con selector de rango.
+              Spec: docs/specs/net-worth-chart.md. */}
+          <NetWorthChart
+            points={netWorthPoints}
+            currency={baseCurrency}
+            locale={locale}
+            hasLoaded={hasLoaded}
+            onRecordFirst={() => setAddSheetOpen(true)}
+          />
 
           {/* Cash flow chart */}
           <Card className="p-5 shadow-card">

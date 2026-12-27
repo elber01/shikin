@@ -4,11 +4,13 @@ import {
   computeMonthlyFlows,
   computeNetWorth,
   computeNetWorthHistory,
+  computeNetWorthSeries,
   computePreviousMonthlyFlow,
   computeTotalAssets,
   computeTotalEquity,
   computeTotalLiabilities,
 } from '@/lib/finzen/finance';
+import { FX_RATES } from '@/lib/finzen/currency';
 
 /**
  * P1 — Dominio financiero (convención 10-U0).
@@ -259,5 +261,141 @@ describe('computeDelta', () => {
   it('calcula la variación porcentual', () => {
     expect(computeDelta(150, 100)).toBeCloseTo(50, 10);
     expect(computeDelta(50, 100)).toBeCloseTo(-50, 10);
+  });
+});
+
+/**
+ * Ola 3 · F6 — serie completa de patrimonio neto (spec
+ * `docs/specs/net-worth-chart.md` §8): fixtures conocidos, paridad con
+ * `computeNetWorth`, mes parcial, FX inyectada y neutralidad de transfers.
+ */
+describe('computeNetWorthSeries (Ola 3 · F6)', () => {
+  // Fecha FIJA: la serie es determinista en los tests.
+  const now = new Date(2026, 11, 26); // 26-dic-2026
+  const tx = (
+    type: string,
+    amount: number,
+    occurredOn: string,
+    currency = 'USD'
+  ) => ({ type, amount, currency, occurredOn });
+  const account = (accountType: string, currentBalance: number, currency = 'USD') => ({
+    accountType,
+    currentBalance,
+    currency,
+  });
+
+  it('sin transacciones devuelve serie vacía (nunca inventa historia)', () => {
+    expect(computeNetWorthSeries([], 5000, 'USD', FX_RATES, now)).toEqual([]);
+  });
+
+  it('la ventana empieza en el mes del primer movimiento y termina en el mes actual', () => {
+    const series = computeNetWorthSeries(
+      [tx('income', 500, '2026-09-10T12:00:00.000Z')],
+      500,
+      'USD',
+      FX_RATES,
+      now
+    );
+    expect(series.map((p) => p.key)).toEqual(['2026-09', '2026-10', '2026-11', '2026-12']);
+  });
+
+  it('paridad: el último punto == computeNetWorth de hoy y está marcado como parcial', () => {
+    const accounts = [account('asset', 1000), account('liability', 300)];
+    const netWorth = computeNetWorth(accounts, 'USD', FX_RATES);
+    const series = computeNetWorthSeries(
+      [tx('expense', 100, '2026-11-15T12:00:00.000Z')],
+      netWorth,
+      'USD',
+      FX_RATES,
+      now
+    );
+    const last = series[series.length - 1];
+    expect(last.value).toBe(netWorth);
+    expect(last.partial).toBe(true);
+    // Solo el mes en curso es parcial; los cierres anteriores no.
+    expect(series.slice(0, -1).every((p) => !p.partial)).toBe(true);
+  });
+
+  it('reconstruye hacia atrás: un gasto posterior eleva el punto anterior', () => {
+    // Gastos: 100 en octubre (ancla) + 200 en noviembre (evento). Valor
+    // actual 1000. history[mes] = actual − Σ(flujos de meses POSTERIORES):
+    // octubre = 1000 − (nov −200 + dic 0) = 1200; nov = dic = 1000.
+    const series = computeNetWorthSeries(
+      [
+        tx('expense', 100, '2026-10-15T12:00:00.000Z'),
+        tx('expense', 200, '2026-11-15T12:00:00.000Z'),
+      ],
+      1000,
+      'USD',
+      FX_RATES,
+      now
+    );
+    expect(series.map((p) => p.key)).toEqual(['2026-10', '2026-11', '2026-12']);
+    expect(series.find((p) => p.key === '2026-10')?.value).toBe(1200);
+    expect(series.find((p) => p.key === '2026-11')?.value).toBe(1000);
+    expect(series.find((p) => p.key === '2026-12')?.value).toBe(1000);
+  });
+
+  it('los meses sin flujos quedan planos (dato real, no decoración)', () => {
+    // Gastos en octubre (100) y diciembre (50); noviembre SIN flujos ⇒
+    // octubre (1050) == noviembre (1050): sin movimiento no hay delta.
+    const series = computeNetWorthSeries(
+      [
+        tx('expense', 100, '2026-10-15T12:00:00.000Z'),
+        tx('expense', 50, '2026-12-15T12:00:00.000Z'),
+      ],
+      1000,
+      'USD',
+      FX_RATES,
+      now
+    );
+    expect(series.find((p) => p.key === '2026-10')?.value).toBe(1050);
+    expect(series.find((p) => p.key === '2026-11')?.value).toBe(1050);
+    expect(series.find((p) => p.key === '2026-12')?.value).toBe(1000);
+  });
+
+  it('las transferencias no alteran la serie (net worth neutral)', () => {
+    const series = computeNetWorthSeries(
+      [tx('transfer', 500, '2026-11-05T12:00:00.000Z')],
+      1000,
+      'USD',
+      FX_RATES,
+      now
+    );
+    expect(series.length).toBeGreaterThan(0);
+    expect(series.every((p) => p.value === 1000)).toBe(true);
+  });
+
+  it('valúa los montos multi-moneda con las tasas inyectadas (FX vigente)', () => {
+    // Ancla en octubre (100 USD) + evento en noviembre: gasto de 12000 DOP
+    // con tasa inyectada de 50 DOP/USD ⇒ 240 USD. octubre = 1000 − (−240) =
+    // 1240. Con FX_RATES (DOP 60.5) sería ≈1198.35 — afirmar 1240 exacto
+    // prueba que la conversión usó la tasa inyectada, no la estática.
+    const rates = { ...FX_RATES, DOP: 50 };
+    const series = computeNetWorthSeries(
+      [
+        tx('expense', 100, '2026-10-15T12:00:00.000Z'),
+        tx('expense', 12000, '2026-11-15T12:00:00.000Z', 'DOP'),
+      ],
+      1000,
+      'USD',
+      rates,
+      now
+    );
+    expect(series.find((p) => p.key === '2026-10')?.value).toBe(1240);
+    expect(series.find((p) => p.key === '2026-11')?.value).toBe(1000);
+  });
+
+  it('las transacciones futuras no crean historia (ventana acotada al mes actual)', () => {
+    const series = computeNetWorthSeries(
+      [tx('expense', 100, '2027-03-15T12:00:00.000Z')],
+      1000,
+      'USD',
+      FX_RATES,
+      now
+    );
+    expect(series.map((p) => p.key)).toEqual(['2026-12']);
+    expect(series[0].value).toBe(1000);
+    expect(series[0].partial).toBe(true);
   });
 });

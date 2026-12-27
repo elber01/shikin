@@ -887,6 +887,25 @@ const es = {
     'Aproximación — no son precios de mercado en tiempo real.',
   'fx.stale':
     'No pudimos actualizar las tasas. Mostramos la última versión disponible.',
+  // ── Gráfica de patrimonio neto (Ola 3 · F6) — spec docs/specs/net-worth-chart.md
+  'netWorthChart.title': 'Evolución del patrimonio neto',
+  'netWorthChart.rangeGroup': 'Rango de la gráfica de patrimonio',
+  'netWorthChart.range3m': '3M',
+  'netWorthChart.range6m': '6M',
+  'netWorthChart.range1y': '1A',
+  'netWorthChart.rangeAll': 'Todo',
+  'netWorthChart.ariaSummary':
+    'Gráfica de evolución del patrimonio neto. Rango: {range}. Valor actual: {value}. {delta}',
+  'netWorthChart.ariaDeltaUp': 'Subió {delta}% desde el inicio del periodo.',
+  'netWorthChart.ariaDeltaDown': 'Bajó {delta}% desde el inicio del periodo.',
+  'netWorthChart.ariaDeltaFlat': 'Se mantuvo estable durante el periodo.',
+  'netWorthChart.ariaDeltaNone': 'Sin comparación disponible.',
+  'netWorthChart.partialMonth': 'mes parcial',
+  'netWorthChart.currentRatesNote':
+    'Cada mes se valúa con las tasas de cambio vigentes; el historial no usa tasas históricas.',
+  'netWorthChart.emptyTitle': 'Sin historial todavía',
+  'netWorthChart.emptyHint':
+    'Aún no hay movimientos que reconstruyan tu patrimonio. Registra tu primer movimiento para ver su evolución.',
 } satisfies Record<string, string>;
 
 export type TranslationKey = keyof typeof es;
@@ -1766,6 +1785,25 @@ const en: Record<TranslationKey, string> = {
     'Approximation — not real-time market prices.',
   'fx.stale':
     "We couldn't refresh the rates. Showing the latest available version.",
+  // ── Net worth chart (Ola 3 · F6) — spec docs/specs/net-worth-chart.md
+  'netWorthChart.title': 'Net worth evolution',
+  'netWorthChart.rangeGroup': 'Net worth chart range',
+  'netWorthChart.range3m': '3M',
+  'netWorthChart.range6m': '6M',
+  'netWorthChart.range1y': '1Y',
+  'netWorthChart.rangeAll': 'All',
+  'netWorthChart.ariaSummary':
+    'Net worth evolution chart. Range: {range}. Current value: {value}. {delta}',
+  'netWorthChart.ariaDeltaUp': 'Up {delta}% since the start of the period.',
+  'netWorthChart.ariaDeltaDown': 'Down {delta}% since the start of the period.',
+  'netWorthChart.ariaDeltaFlat': 'Held steady over the period.',
+  'netWorthChart.ariaDeltaNone': 'No comparison available.',
+  'netWorthChart.partialMonth': 'partial month',
+  'netWorthChart.currentRatesNote':
+    'Each month is valued at current exchange rates; the history does not use historical rates.',
+  'netWorthChart.emptyTitle': 'No history yet',
+  'netWorthChart.emptyHint':
+    'There are no transactions to rebuild your net worth yet. Record your first transaction to see its evolution.',
 };
 
 export const translations: Record<Locale, Record<TranslationKey, string>> = {

@@ -10,6 +10,73 @@
 
 ---
 
+## OLA 3 — FASE 5: GRÁFICA PATRIMONIO — 30-dic-2026
+
+**Task ID:** Ola 3 · Fase 5  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1320/1320 tests)
+
+### Resumen
+
+Implementación de gráfica interactiva de patrimonio neto con selector de rango (3M/6M/1A/Todo). La gráfica se deriva del ledger real (sin inventar historia), con mes actual marcado parcial y nota de tasas vigentes siempre visible.
+
+### Lo que se implementó
+
+#### 1. Componente nuevo (`src/components/finzen/net-worth-chart.tsx`)
+- recharts `AreaChart` + `Tooltip` + `ResponsiveContainer` (mismo patrón que dashboard/reports)
+- Props `{ points, currency, locale, hasLoaded, onRecordFirst? }`
+- Presets de rango internos 3M/6M/1A/Todo (default 1A) como botones reales `<button type="button">` con `aria-pressed` + `role="group"` y targets `h-11 min-h-11`
+- Contenedor `role="img"` + `aria-label` i18n con resumen honesto (rango + valor actual + delta real del periodo vía `computeDelta`; sin base de comparación ⇒ frase "sin comparación", nunca "+0%" inventado)
+- Skeleton si `!hasLoaded`; empty state honesto (`EmptyState` plain + acción "Registrar transacción") si sin puntos
+- **Un solo punto ⇒ tarjeta de tendencia, nunca línea** (spec §4)
+- Mes actual marcado parcial (asterisco en eje + tooltip + nota al pie); nota de tasas vigentes siempre visible
+- `isAnimationActive={false}` (reduced-motion por construcción)
+- Solo tokens semánticos (`var(--primary)`, `var(--surface)`, `var(--border)`…), `tabular-nums` + `formatMoney` en tooltip/eje/tabla
+
+#### 2. Función pura (`src/lib/finzen/finance.ts`)
+- `NetWorthSeriesPoint` + `computeNetWorthSeries(transactions, currentNetWorth, baseCurrency, rates, now)`
+- Ventana desde el mes del primer movimiento hasta el mes actual
+- Misma reconstrucción hacia atrás de `computeNetWorthHistory` (una sola verdad contable)
+- Sin transacciones ⇒ serie vacía, mes final marcado `partial`
+- `now` inyectable para tests deterministas
+
+#### 3. Integración en dashboard (`src/components/finzen/dashboard-view.tsx`)
+- Destructura `fxRates` + `hasLoaded` del store
+- Memos del hero (`computeNetWorth`) y del sparkline (`computeMonthlyFlows`) ahora pasan `fxRates` — **paridad estructural**: el último punto de la serie es el número del hero verbatim (misma tasa)
+- Nuevos memos `netWorthSeries` (llama a `computeNetWorthSeries`) + `netWorthPoints` (labels con `Intl.DateTimeFormat` + `intlLocale`, patrón del cash flow)
+- Sección "Evolución del patrimonio neto" bajo la `StatGrid`, antes del cash flow. El sparkline de la stat-card se mantiene intacto
+
+#### 4. i18n (`src/lib/finzen/i18n.ts`)
+- Namespace `netWorthChart.*` (es+en, 17 claves): `title`, `rangeGroup`, `range3m/6m/1y/All`, `ariaSummary` (plantilla `{range}{value}{delta}`), `ariaDeltaUp/Down/Flat/None`, `partialMonth`, `currentRatesNote`, `emptyTitle`, `emptyHint`
+- Paridad de placeholders verificada por `i18n-parity.test.ts`
+
+### Tests (+8 nuevos)
+- `computeNetWorthSeries`: serie vacía sin transacciones, ventana arranca en el primer movimiento, **paridad último punto == `computeNetWorth`** + parcial, reconstrucción hacia atrás, meses sin flujos planos, transfers neutras, **FX con tasas inyectadas** (DOP 12000 @50 ⇒ 240 USD exacto, distinto del 60.5 estático), transacciones futuras no crean historia
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0 (lint 0 errores, typecheck OK, **1320/1320 tests**, build OK)
+
+### Contrato v1: INTACTO ✅
+
+- **No se tocó** `src/app/api/v1/**`, `src/lib/mcp/**`, `src/lib/auth/**`, `prisma/schema.prisma` ni ningún shape/código de errores
+- `GET /api/v1/net-worth` y la tool `get_net_worth` quedan byte-idénticos (la serie es una vista de cliente sobre `loadData`, cero endpoints nuevos)
+- Los tests de contrato v1/MCP pasan. Sin double-entry nuevo: la gráfica es proyección pura del ledger
+
+### Desviaciones del plan (justificadas)
+
+1. **Función pura `computeNetWorthSeries` en `finance.ts`** (el plan decía inline en el dashboard): la spec §8 exige "test unitario de la función pura de serie" sobre fixtures conocidos. Extraerla es preservador (mismo cálculo) y habilita los tests
+2. **`fxRates` también en los memos del hero/sparkline** (el plan decía pasársela a la gráfica): necesario para la paridad de la spec §8 — si el hero usara tasas estáticas y la gráfica vivas, el último punto divergiría del número adyacente
+3. **Claves i18n `netWorthChart.*`** (el plan las nombra así; la spec §7 propone `chart.*`): seguí el plan aprovado. Añadí 3 claves más de las mínimas del plan (`partialMonth`, `currentRatesNote`, `rangeGroup`) porque la spec las exige por honestidad
+
+### Huecos conocidos para el Coordinador (no improvisados)
+
+1. **Tabla alternativa (spec §7):** la spec pide tabla visible/conmutable como vía accesible alternativa al SVG. **No está en el plan de Fase 5**. El `aria-label` honesto cubre el resumen, pero la tabla completa queda como seguimiento si el dueño/revisor lo exige
+2. **Spec dice "Dashboard/Reportes":** el plan acota a Dashboard. Implementado solo en Dashboard
+3. **Observación ambiental:** en la primera corrida de tests, 3 tests de `src/lib/mcp/__tests__/route.test.ts` fallaron (503 vs 200, batch >100) y **no se reprodujeron** en dos corridas subsiguientes (1320/1320 verde). Flaky ambiental bajo carga de workers, ajeno a estos cambios
+
+---
+
 ## OLA 3 — FASE 4: PAGINACIÓN REAL — 29-dic-2026
 
 **Task ID:** Ola 3 · Fase 4  
