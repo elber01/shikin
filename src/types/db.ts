@@ -188,3 +188,49 @@ export type CategoryPatch = CategoryInput;
 export type BudgetItemPatch = Partial<
   Pick<BudgetItemDto, 'plannedAmount' | 'alertThresholdPct' | 'currency'>
 >;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RECURRENTES (Ola 3 · F6 — spec `docs/specs/recurring.md`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Fila `RecurringRule` tal cual la devuelve Prisma (sin relaciones). */
+export type RecurringRuleRow = Prisma.RecurringRuleGetPayload<Record<string, never>>;
+
+/**
+ * DTO de regla recurrente para el cliente: la fila plana (las referencias
+ * viajan como ids —`categoryId`/`fromAccountId`/`toAccountId`— y la UI resuelve
+ * los nombres desde el store, que ya carga categorías y cuentas propias).
+ * `currency` se estrecha al enum cerrado del dominio (misma política que
+ * `AccountDto`/`BudgetItemDto`); `type`/`frequency`/`status` quedan como
+ * `string` (los guards del dominio viven en `src/lib/finzen/recurring.ts` y
+ * la normalización los valida en la frontera).
+ */
+export type RecurringRuleDto = Omit<Jsonify<RecurringRuleRow>, 'currency'> & {
+  currency: CurrencyCode;
+};
+
+/** Alta de regla recurrente desde la UI (campos opcionales se omiten). */
+export interface RecurringRuleInput {
+  name: string;
+  /** `income` | `expense` | `transfer` (guard: `isRecurringType`). */
+  type: string;
+  amount: number;
+  /** Default del servidor: `USD`. */
+  currency?: string;
+  categoryId?: string | null;
+  fromAccountId?: string | null;
+  toAccountId?: string | null;
+  description?: string | null;
+  /** `weekly|biweekly|monthly|quarterly|yearly` (guard: `isRecurrenceFrequency`). */
+  frequency: string;
+  /** Ancla del calendario `YYYY-MM-DD`. */
+  anchorDate: string;
+  /** Fin opcional `YYYY-MM-DD` (debe ser >= `anchorDate`). */
+  endDate?: string | null;
+}
+
+/** Edición parcial de una regla recurrente (ausente = no tocar). */
+export type RecurringRulePatch = Partial<RecurringRuleInput> & {
+  /** `active` | `paused` — pausar conserva `nextRunAt` (spec §6 regla 6). */
+  status?: string;
+};

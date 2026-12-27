@@ -923,6 +923,143 @@ export async function recordTransactionForUser(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Registro de TRANSFERENCIAS (executor compartido — aditivo, Ola 3 · F6)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Payload de un asiento de transferencia (cuentas reales explícitas). */
+export interface RecordTransferPayload {
+  amount?: unknown;
+  currency?: unknown;
+  fromAccountId?: unknown;
+  toAccountId?: unknown;
+  description?: unknown;
+  date?: unknown;
+}
+
+/**
+ * Opciones ADITIVAS del registro de transferencias (mismo contrato que
+ * `RecordTransactionOptions`, pero SIN `resolved`: las cuentas viajan en el
+ * payload y el executor las RE-LEE estrictamente con el `client`).
+ */
+export interface RecordTransferOptions {
+  /** Client de una transacción interactiva (default: el `db` global). */
+  client?: Prisma.TransactionClient;
+  /** Procedencia (`tags`/`importSource`); defaults `'api_v1'` (mismo patrón). */
+  metadata?: { tags?: string; importSource?: string };
+}
+
+/**
+ * Registra una TRANSFERENCIA entre dos cuentas REALES del usuario.
+ *
+ * **Aditivo** (Ola 3 · F6 — spec `docs/specs/recurring.md` §5): el executor
+ * compartido hoy (`recordTransactionForUser`) solo materializa `expense` /
+ * `income`; las recurrencias de tipo `transfer` necesitan el mismo guarantees
+ * (doble entrada real ↔ real, validación de propiedad, stamp `fxRateUsd`,
+ * procedencia) SIN tocar las rutas expense/income existentes — su contrato v1
+ * queda byte-idéntico.
+ *
+ * Doble entrada POR CONSTRUCCIÓN: `fromAccountId` y `toAccountId` son cuentas
+ * REALES (nunca `x_<categoryId>`); una transferencia no altera el net worth.
+ * Las cuentas se re-leen estrictamente por `{ id, userId }` con el `client`:
+ * una referencia desaparecida o ajena ⇒ `account_not_found` (0 escrituras).
+ */
+export async function recordTransferForUser(
+  userId: string,
+  payload: RecordTransferPayload,
+  options: RecordTransferOptions = {}
+): Promise<RecordTransactionResult> {
+  const client = options.client ?? db;
+
+  // 1. amount (> 0, finito) — mismo predicado que el camino v1.
+  const amountResult = parseAmount(payload.amount);
+  if (!amountResult.ok) {
+    return { ok: false, code: 'invalid_amount', message: amountResult.message };
+  }
+
+  // 2. currency (misma coerción histórica DOP|USD que el executor).
+  const cur = parseCurrency(payload.currency);
+
+  // 3. date
+  const dateResult = parseDate(payload.date);
+  if (!dateResult.ok) {
+    return { ok: false, code: 'invalid_date', message: dateResult.message };
+  }
+
+  // 4. Cuentas: ambas obligatorias, REALES (no virtuales) y del usuario. Se
+  //    re-leen estrictamente con el `client` (anti-TOCTOU): alguna que falte o
+  //    sea ajena ⇒ `account_not_found` ANTES de cualquier escritura.
+  const fromId = typeof payload.fromAccountId === 'string' ? payload.fromAccountId.trim() : '';
+  const toId = typeof payload.toAccountId === 'string' ? payload.toAccountId.trim() : '';
+  if (!fromId || !toId) {
+    return {
+      ok: false,
+      code: 'account_not_found',
+      message: 'A transfer requires both fromAccountId and toAccountId',
+    };
+  }
+  if (isVirtualAccountId(fromId) || isVirtualAccountId(toId)) {
+    return {
+      ok: false,
+      code: 'account_not_found',
+      message: 'A transfer moves money between two real accounts (never x_<categoryId>)',
+    };
+  }
+
+  const [fromAcc, toAcc] = await Promise.all([
+    findRealAccountForUser({ id: fromId, userId }, client),
+    findRealAccountForUser({ id: toId, userId }, client),
+  ]);
+  if (!fromAcc || !toAcc) {
+    return {
+      ok: false,
+      code: 'account_not_found',
+      message: "One of the accounts doesn't exist or doesn't belong to your user.",
+    };
+  }
+
+  // 5. Tasa FX guardada (lee caché en BD, NUNCA fetchea — spec fx-rates §6).
+  const fxRateUsd =
+    cur !== 'USD' && isCurrencyCode(cur) ? await getRateForCurrency(cur) : null;
+
+  // 6. Descripción (la del payload, o un texto neutro; sin merchant en transfer).
+  const description = textOrEmpty(payload.description) || 'Transfer';
+
+  // 7. Escritura (doble entrada real ↔ real por construcción).
+  const tx = await client.transaction.create({
+    data: {
+      userId,
+      type: 'transfer',
+      amount: amountResult.amount,
+      currency: cur,
+      fromAccountId: fromAcc.id,
+      toAccountId: toAcc.id,
+      categoryId: null,
+      description,
+      occurredOn: dateResult.date,
+      tags: options.metadata?.tags ?? 'api_v1',
+      importSource: options.metadata?.importSource ?? 'api_v1',
+      fxRateUsd,
+    },
+  });
+
+  return {
+    ok: true,
+    id: tx.id,
+    transaction: {
+      id: tx.id,
+      amount: tx.amount,
+      currency: tx.currency,
+      category: null,
+      merchant: null,
+      description: tx.description,
+      date: toDateKey(dateResult.date),
+      account: { id: fromAcc.id, name: fromAcc.name, currency: fromAcc.currency },
+      account_source: 'account_id',
+    },
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Edición / borrado (API v1)
 // ─────────────────────────────────────────────────────────────────────────────
 

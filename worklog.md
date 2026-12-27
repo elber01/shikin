@@ -10,6 +10,97 @@
 
 ---
 
+## OLA 3 — FASE 6: RECURRENTES/SUSCRIPCIONES — 31-dic-2026
+
+**Task ID:** Ola 3 · Fase 6  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1382/1382 tests)
+
+### Resumen
+
+Implementación de reglas de transacciones recurrentes que materializan transacciones reales (doble entrada por construcción vía executor) con ejecución **lazy-on-load** idempotente. El usuario puede crear reglas de recurrencia (semanal, quincenal, mensual, trimestral, anual) que generan transacciones automáticamente al cargar la app.
+
+### Lo que se implementó
+
+#### 1. Motor puro (`src/lib/finzen/recurring.ts`)
+- `nextOccurrence(anchor, frequency, after)` — mensual con clamp a fin de mes (31-ene⇒28/29-feb; 29-feb+1año⇒28-feb)
+- `dueDates(rule, now, cap = 24)` — fechas vencidas hasta el cap
+- `hasMoreDueDates`, `occurrenceAt`, `occurrenceOnOrAfter`
+- Guards: `isRecurrenceFrequency`/`isRecurringType`/`isRecurrenceStatus`
+- `isValidDateKey`, helpers UTC
+- `DEFAULT_CATCH_UP_CAP=24`
+
+#### 2. Servicio (`src/lib/services/recurring-service.ts`)
+- `listRecurringForUser`, `createRecurringForUser`, `updateRecurringForUser` (status pause/resume), `deleteRecurringForUser`
+- `runDueRecurringForUser(userId, now?)`:
+  - Reglas `active` con `nextRunAt <= now` ⇒ por cada fecha vencida (cap 24; excedente se difiere según spec §6 regla 4):
+    - Insert `RecurringRun` (conflicto unique ⇒ skip = idempotente)
+    - Crear transacción con `recordTransactionForUser(..., { metadata: { importSource: 'recurring', tags: 'recurring' } })` — **el executor valida referencias y doble entrada**
+    - Referencia faltante ⇒ run `skipped` con reason saneado y **avanzar nextRunAt igual** (no bloquear la regla)
+    - Actualizar `lastRunAt`/`nextRunAt`
+  - Devuelve `{ created, skipped, rulesProcessed, capped }`
+- Validación de referencias **antes** de escribir (0 escrituras en error)
+- Motor con **reclamo atómico del run dentro de la tx** que materializa (idempotente)
+
+#### 3. Rutas
+- `src/app/api/recurring/route.ts` — `GET` (array plano), `POST` (201). Adaptador delgado
+- `src/app/api/recurring/[id]/route.ts` — `PATCH`, `DELETE` (cascade de runs, **no** de Transaction)
+- `src/app/api/recurring/run-due/route.ts` — `POST` → `{ success, created, skipped, rulesProcessed, capped }`
+
+#### 4. Vista nueva (`src/components/finzen/recurring-view.tsx`)
+- Lista (nombre, monto+moneda, frecuencia, próxima/última fecha, estado)
+- Toggle pausar/reanudar (`aria-pressed`), editar, borrar (confirmación + avisa que no borra transacciones)
+- Diálogo crear/editar (nombre, tipo, monto, moneda, categoría para income/expense, cuenta(s), frecuencia, fecha ancla, fin opcional)
+- Botón «Procesar vencidos»
+
+#### 5. Store (`src/store/finzen-store.ts`)
+- Estado `recurring`, acciones CRUD
+- `runDueRecurring` (fire-and-forget post-`loadData`; refresca transacciones si `created>0`)
+- Resets en demo/logout
+
+#### 6. Executor aditivo (`src/lib/services/transactions-service.ts`)
+- `recordTransferForUser` (aditivo) — real↔real + stamp FX + procedencia `recurring`
+- **137 inserciones, 0 borrados** (puramente aditivo)
+
+#### 7. i18n (`src/lib/finzen/i18n.ts`)
+- `nav.recurring` + namespace `recurring.*` (es+en, paridad verificada)
+
+#### 8. Docs
+- `docs/specs/recurring.md` (`vigente`)
+- `SDD.md` (§4.4/§6.1/§8.8)
+- `skills.md` (`recurring_transactions` ✅ interno — fuera de la biyección R11, como Telegram)
+
+### Tests (+62 nuevos)
+- `recurring.test.ts` (29 tests): clamps, 29-feb, catch-up, guards
+- `recurring-service.db.test.ts` (25 tests): idempotencia, skipped con 0 escrituras, CRUD ownership, doble entrada expense/income/transfer, catch-up, DELETE cascade
+- `recurring-routes.db.test.ts` (8 tests): 401, 201/200/404/422, envelope run-due
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0 (lint 0 errores, typecheck OK, **1382/1382 tests**, build OK)
+
+### Contrato v1 / MCP / schema: INTACTOS ✅
+
+- `git diff` **vacío** en `src/app/api/v1/**`, `src/lib/auth/v1-api.ts`, `src/lib/auth/api-key.ts`, `src/lib/mcp/**`, `src/app/api/mcp/**`, `prisma/schema.prisma`, `src/components/ui/**`, `v1-contract.test.ts`
+- **R11 (14↔14) intacto** — `recurring_transactions` queda `✅ interno` (fuera de la biyección, como Telegram)
+- 0 `as any` nuevos, 0 colores crudos
+
+### Desviaciones del plan (declaradas, con justificación)
+
+1. **Códigos de error:** usé los **granulares de la spec §4** (`invalid_amount`/`invalid_currency`/`invalid_type`/`invalid_frequency`/`invalid_date`/`invalid_category`/`account_not_found`) + `invalid_payload` (name/status, código ya interno), en vez de la lista consolidada del plan (`invalid_rule`/`invalid_account`). *Justificación:* la spec precede al código (agent.md); `account_not_found` es consistente con el executor del repo; códigos granulares = mejor UX
+2. **Excedente del catch-up:** el plan decía «excedente ⇒ run `skipped` reason `capped`». Implementé que el excedente **se difiere** (no se consume) según **spec §6 regla 4** ("deja el resto para la siguiente pasada"); `capped` se expone en el **resumen**, no como run. *Justificación:* crear runs `skipped` para el excedente consumiría fechas (pérdida de datos), violando la regla 4 de la spec
+3. **Transfer:** el plan decía usar `recordTransactionForUser` para todo, pero esa función solo cubre expense/income. Añadí **`recordTransferForUser` (aditivo)** al executor compartido (real↔real + stamp FX + procedencia `recurring`). *Justificación:* la propia tabla de doble entrada del plan incluye transfer; así «el executor manda» es cierto para los 3 tipos sin tocar v1
+4. **Shape de regla:** respuesta = **fila plana** (ids), no objetos anidados `category`/`fromAccount`/`toAccount` (propuesta de la spec). La UI resuelve nombres desde el store. *Justificación:* evita lecturas cross-tenant y mantiene el shape estable
+5. **Resumen run-due:** `{ created, skipped, rulesProcessed }` (del plan) **+ `capped`** (aditivo, honesto). Ruta interna, sin contrato
+6. **Atajos:** no añadí `Alt+8` a la tabla de shortcuts (el handler ya lo soporta; la vista es accesible por sidebar/paleta/móvil/deep-link). *Justificación:* evita churn de docs (AGENTS.md/SDD.md dicen `Alt+1..7`); candidato a follow-up
+
+### Pendientes / notas para el Coordinador
+
+- **Q-OLA3-REC-1** (tope de catch-up): implementado con **N=24** (valor del plan); la spec proponía N=3. Es un parámetro (`dueDates(rule, now, cap)`), ajustable por el dueño
+- La migración Turso de `RecurringRule`/`RecurringRun` ya estaba ejecutada (Fase 0); no toqué el schema
+
+---
+
 ## OLA 3 — FASE 5: GRÁFICA PATRIMONIO — 30-dic-2026
 
 **Task ID:** Ola 3 · Fase 5  

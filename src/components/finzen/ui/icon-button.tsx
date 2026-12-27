@@ -18,6 +18,13 @@ export interface IconButtonProps {
   type?: 'button' | 'submit';
   className?: string;
   disabled?: boolean;
+  /**
+   * Estado de toggle (`aria-pressed`): úsalo en botones que alternan un modo
+   * (p. ej. pausar/reanudar una regla recurrente). `true`/`false` siempre
+   * presente en un toggle real (no un checkbox disfrazado — spec recurrente
+   * §7). Ausente ⇒ el botón no expone `aria-pressed`.
+   */
+  ariaPressed?: boolean;
 }
 
 /**
@@ -37,6 +44,7 @@ export function IconButton({
   type = 'button',
   className,
   disabled,
+  ariaPressed,
 }: IconButtonProps) {
   return (
     <button
@@ -44,6 +52,7 @@ export function IconButton({
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
+      aria-pressed={ariaPressed}
       title={title}
       className={cn(
         'rounded-md min-w-[40px] min-h-[40px] flex items-center justify-center transition-colors',

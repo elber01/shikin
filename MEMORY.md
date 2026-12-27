@@ -85,7 +85,20 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (30-dic-2026)
+## 4. Estado actual (31-dic-2026)
+
+**✅ OLA 3 — FASE 6 COMPLETADA: RECURRENTES/SUSCRIPCIONES (31-dic-2026):**
+- **Motor puro:** `src/lib/finzen/recurring.ts` — `nextOccurrence` (clamp a fin de mes: 31-ene⇒28/29-feb; 29-feb+1año⇒28-feb), `dueDates` (cap 24 por defecto), guards (`isRecurrenceFrequency`/`isRecurringType`/`isRecurrenceStatus`)
+- **Servicio:** `src/lib/services/recurring-service.ts` — CRUD + `runDueRecurringForUser(userId, now?)` con reclamo atómico del run dentro de la tx (idempotente); validación de referencias **antes** de escribir (0 escrituras en error)
+- **Rutas:** `/api/recurring` (GET/POST), `/api/recurring/[id]` (PATCH/DELETE — cascade de runs, **no** de Transaction), `/api/recurring/run-due` (POST → `{ success, created, skipped, rulesProcessed, capped }`)
+- **Vista nueva:** `src/components/finzen/recurring-view.tsx` — lista (nombre, monto+moneda, frecuencia, próxima/última fecha, estado), toggle pausar/reanudar (`aria-pressed`), editar, borrar (confirmación + avisa que no borra transacciones), diálogo crear/editar, botón «Procesar vencidos»
+- **Store:** estado `recurring`, acciones CRUD, `runDueRecurring` (fire-and-forget post-`loadData`; refresca transacciones si `created>0`), resets en demo/logout
+- **Executor aditivo:** `recordTransferForUser` en `transactions-service.ts` (real↔real + stamp FX + procedencia `recurring`) — **137 inserciones, 0 borrados** (puramente aditivo)
+- **i18n:** `nav.recurring` + namespace `recurring.*` (es+en, paridad verificada)
+- **Tests:** +62 nuevos (1382/1382 total, 91 ficheros) — `recurring.test.ts` (29: clamps, 29-feb, catch-up, guards), `recurring-service.db.test.ts` (25: idempotencia, skipped con 0 escrituras, CRUD ownership, doble entrada expense/income/transfer, catch-up, DELETE cascade), `recurring-routes.db.test.ts` (8: 401, 201/200/404/422, envelope run-due)
+- **Verificación:** `bun run verify` EXIT 0 (1382/1382 tests, 91 ficheros) · contrato v1 **INTACTO** ✅ · R11 (14↔14) **INTACTO** ✅
+- **Desviaciones declaradas:** códigos granulares de la spec §4 (en vez de lista consolidada); excedente del catch-up se difiere (no se consume) según spec §6 regla 4; `recordTransferForUser` aditivo; shape de regla = fila plana (ids); resumen run-due + `capped` (aditivo)
+- **Pendiente del dueño:** Q-OLA3-REC-1 (tope de catch-up N=24 implementado; spec proponía N=3 — parámetro ajustable)
 
 **✅ OLA 3 — FASE 5 COMPLETADA: GRÁFICA PATRIMONIO (30-dic-2026):**
 - **Componente nuevo:** `src/components/finzen/net-worth-chart.tsx` — `AreaChart` + `Tooltip` + `ResponsiveContainer` (recharts), presets de rango 3M/6M/1A/Todo como botones reales con `aria-pressed`, contenedor `role="img"` + `aria-label` i18n con resumen honesto (rango + valor actual + delta real), Skeleton si `!hasLoaded`, empty state honesto, un solo punto ⇒ tarjeta de tendencia (nunca línea), mes actual marcado parcial (asterisco + tooltip + nota), `isAnimationActive={false}` (reduced-motion)

@@ -14,8 +14,8 @@ import {
  * `Record<ViewKey, …>` → `tsc` falla si falta una vista.
  */
 describe('views', () => {
-  it('expone exactamente las 7 vistas del shell', () => {
-    expect(VIEW_KEYS).toHaveLength(7);
+  it('expone exactamente las 8 vistas del shell', () => {
+    expect(VIEW_KEYS).toHaveLength(8);
     expect([...VIEW_KEYS]).toEqual([
       'dashboard',
       'transactions',
@@ -24,6 +24,9 @@ describe('views', () => {
       'reports',
       'import',
       'settings',
+      // Ola 3 · F6 — recurrentes/suscripciones (se añade al final para no
+      // desplazar los atajos Alt+1..7 existentes).
+      'recurring',
     ]);
   });
 

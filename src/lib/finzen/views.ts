@@ -16,6 +16,10 @@ export const VIEW_KEYS = [
   'reports',
   'import',
   'settings',
+  // Ola 3 · F6 — recurrentes/suscripciones. Se AÑADE al final para no
+  // desplazar los atajos `Alt+1..7` existentes (la vista N se direcciona por
+  // el orden de este array; ver `use-global-shortcuts.ts`).
+  'recurring',
 ] as const;
 
 export type ViewKey = (typeof VIEW_KEYS)[number];

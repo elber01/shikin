@@ -34,6 +34,7 @@ import type {
   BudgetDto,
   BudgetItemDto,
   CategoryDto,
+  RecurringRuleDto,
   TransactionDto,
 } from '@/types/db';
 
@@ -347,6 +348,83 @@ export function normalizeBudgets(raw: unknown): NormalizeResult<BudgetDto> {
   let discarded = 0;
   for (const entry of asArray(raw)) {
     const normalized = normalizeBudget(entry);
+    if (normalized) items.push(normalized);
+    else discarded++;
+  }
+  return { items, discarded };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RECURRENTES (Ola 3 · F6 — `GET /api/recurring`)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Normaliza una regla recurrente (`GET /api/recurring`). Misma política que el
+ * resto de la frontera: una `currency` inválida NUNCA deja de ser una moneda
+ * (fallback canónico `'USD'`); los campos obligatorios ausentes/mal tipados
+ * descartan la fila (no se fabrican datos). `type`/`frequency`/`status` viajan
+ * como string abierto (los guards canónicos viven en `recurring.ts` y el
+ * servicio los valida al escribir); aquí solo se tip echa la forma JSON.
+ */
+export function normalizeRecurringRule(raw: unknown): RecurringRuleDto | null {
+  if (!isRecord(raw)) return null;
+
+  const id = reqString(raw.id);
+  const userId = reqString(raw.userId);
+  const name = reqString(raw.name);
+  const type = reqString(raw.type);
+  const amount = reqNumber(raw.amount);
+  const frequency = reqString(raw.frequency);
+  const anchorDate = reqString(raw.anchorDate);
+  const nextRunAt = reqString(raw.nextRunAt);
+  const status = reqString(raw.status);
+  const createdAt = reqString(raw.createdAt);
+  const updatedAt = reqString(raw.updatedAt);
+  if (
+    id === null ||
+    userId === null ||
+    name === null ||
+    type === null ||
+    amount === null ||
+    frequency === null ||
+    anchorDate === null ||
+    nextRunAt === null ||
+    status === null ||
+    createdAt === null ||
+    updatedAt === null
+  ) {
+    return null;
+  }
+
+  return {
+    id,
+    userId,
+    name,
+    type,
+    amount,
+    // Fallback canónico: una moneda inválida nunca deja de ser una moneda.
+    currency: isCurrencyCode(raw.currency) ? raw.currency : 'USD',
+    categoryId: optString(raw.categoryId),
+    fromAccountId: optString(raw.fromAccountId),
+    toAccountId: optString(raw.toAccountId),
+    description: optString(raw.description),
+    frequency,
+    anchorDate,
+    endDate: optString(raw.endDate),
+    nextRunAt,
+    lastRunAt: optString(raw.lastRunAt),
+    status,
+    createdAt,
+    updatedAt,
+  };
+}
+
+/** Normaliza la lista de reglas recurrentes. */
+export function normalizeRecurringRules(raw: unknown): NormalizeResult<RecurringRuleDto> {
+  const items: RecurringRuleDto[] = [];
+  let discarded = 0;
+  for (const entry of asArray(raw)) {
+    const normalized = normalizeRecurringRule(entry);
     if (normalized) items.push(normalized);
     else discarded++;
   }

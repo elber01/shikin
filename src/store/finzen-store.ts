@@ -11,6 +11,7 @@ import {
   normalizeBudgets,
   normalizeCategories,
   normalizeFxRates,
+  normalizeRecurringRules,
   normalizeTransactions,
 } from '@/lib/finzen/dto-normalize';
 import type { ViewKey } from '@/lib/finzen/views';
@@ -33,6 +34,9 @@ import type {
   CategoryDto,
   CategoryInput,
   CategoryPatch,
+  RecurringRuleDto,
+  RecurringRuleInput,
+  RecurringRulePatch,
   TransactionDto,
   TransactionInput,
   TransactionPatch,
@@ -68,12 +72,15 @@ export type Account = AccountDto;
 export type Transaction = TransactionDto;
 export type BudgetItem = BudgetItemDto;
 export type Budget = BudgetDto;
+export type RecurringRule = RecurringRuleDto;
 export type {
   AccountInput,
   AccountPatch,
   BudgetItemPatch,
   CategoryInput,
   CategoryPatch,
+  RecurringRuleInput,
+  RecurringRulePatch,
   TransactionInput,
   TransactionPatch,
 };
@@ -102,6 +109,18 @@ export interface FxMeta {
   fetchedAt: string | null;
   source: string;
   stale: boolean;
+}
+
+/**
+ * Resumen de una pasada del motor de recurrencias (Ola 3 · F6). Espeja el
+ * `RunDueSummary` del servicio (definido aquí para no arrastrar tipos de
+ * servidor al bundle del cliente).
+ */
+export interface RecurringRunDueSummary {
+  created: number;
+  skipped: number;
+  rulesProcessed: number;
+  capped: number;
 }
 
 type NormalizedTransactionPatch = Omit<TransactionPatch, 'tags'> & { tags?: string };
@@ -139,6 +158,11 @@ interface FinZenState {
   accounts: Account[];
   categories: Category[];
   budget: Budget | null;
+
+  // Ola 3 · F6 — reglas de transacciones recurrentes (spec
+  // `docs/specs/recurring.md`). `loadData` las carga; el motor perezoso
+  // (`runDueRecurring`) las refresca tras materializar vencimientos.
+  recurring: RecurringRuleDto[];
 
   // Ola 3 · F4 — paginación real (spec `docs/specs/pagination.md`):
   // `transactions` contiene la PRIMERA página (limit 1000) y `loadMoreTransactions`
@@ -207,6 +231,20 @@ interface FinZenState {
     budgetId: string,
     patch: { name?: string; startDate?: string; endDate?: string }
   ) => Promise<void>;
+  // Ola 3 · F6 — CRUD de reglas recurrentes (mutar ⇒ el servidor responde la
+  // fila autoritativa; sin optimismo complejo) + motor perezoso.
+  addRecurringRule: (input: RecurringRuleInput) => Promise<RecurringRuleDto>;
+  updateRecurringRule: (id: string, patch: RecurringRulePatch) => Promise<void>;
+  deleteRecurringRule: (id: string) => Promise<void>;
+  /**
+   * Motor perezoso: materializa los vencimientos atrasados (fire-and-forget
+   * tras `loadData` y bajo demanda). Si materializó asientos (`created > 0`),
+   * refresca transacciones + conteo en silencio; siempre refresca la lista de
+   * reglas (cambiaron `nextRunAt`/`lastRunAt`/`status`). Best-effort: un fallo
+   * NUNCA bloquea la carga de datos. Devuelve el resumen de la pasada (o
+   * `null` en demo / fallo) para que la acción explícita dé feedback honesto.
+   */
+  runDueRecurring: () => Promise<RecurringRunDueSummary | null>;
   addCategory: (cat: CategoryInput) => Promise<Category>;
   updateCategory: (id: string, patch: CategoryPatch) => Promise<void>;
   deleteCategory: (id: string) => Promise<UndoDeletion<CategoryUndoSnapshot>>;
@@ -370,6 +408,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   categories: [],
   budget: null,
 
+  // Ola 3 · F6 — recurrentes: arranca vacío (loadData lo carga).
+  recurring: [],
+
   // Ola 3 · F4 — paginación: sin datos no hay total ni páginas pendientes.
   transactionsTotal: 0,
   transactionsHasMore: false,
@@ -407,6 +448,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: fixtures.accounts,
       categories: fixtures.categories,
       budget: fixtures.budget,
+      // Ola 3 · F6: la demo no tiene reglas recurrentes (empty state honesto).
+      recurring: [],
       // Ola 3 · F4: las fixtures están COMPLETAS en memoria — nada que paginar.
       transactionsTotal: fixtures.transactions.length,
       transactionsHasMore: false,
@@ -431,6 +474,7 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: [],
       categories: [],
       budget: null,
+      recurring: [],
       transactionsTotal: 0,
       transactionsHasMore: false,
       loadingMoreTransactions: false,
@@ -454,6 +498,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         accounts: fixtures.accounts,
         categories: fixtures.categories,
         budget: fixtures.budget,
+        // Ola 3 · F6: la demo no tiene reglas recurrentes.
+        recurring: [],
         // Ola 3: la demo nunca fetchea tasas FX — estáticas (sin fecha).
         fxRates: { ...FX_RATES },
         fxMeta: { fetchedAt: null, source: 'static', stale: true },
@@ -479,6 +525,7 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         me,
         rawFx,
         rawCount,
+        rawRecurring,
       ] = await Promise.all([
         apiFetch<unknown>('/api/accounts'),
         apiFetch<unknown>('/api/transactions'),
@@ -494,6 +541,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         // los datos previos — mismo contrato de refresco que las colecciones,
         // nunca un «todo cargado» falso).
         apiFetch<TransactionsCountResponse>('/api/transactions/count'),
+        // Ola 3 · F6 — reglas recurrentes (colección de primera clase: un
+        // fallo falla la carga, igual que las demás colecciones).
+        apiFetch<unknown>('/api/recurring'),
       ]);
 
       const accounts = normalizeAccounts(rawAccounts);
@@ -501,6 +551,7 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       const categories = normalizeCategories(rawCategories);
       const budgets = normalizeBudgets(rawBudgets);
       const fx = normalizeFxRates(rawFx);
+      const recurring = normalizeRecurringRules(rawRecurring);
       // El conteo se normaliza con guard (no se castea a ciegas): un payload
       // malformado cae al default honesto (total = cargadas, sin más páginas).
       const totalCount =
@@ -521,7 +572,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         accounts.discarded +
         transactions.discarded +
         categories.discarded +
-        budgets.discarded;
+        budgets.discarded +
+        recurring.discarded;
       if (discarded > 0) {
         console.warn('[finzen] Filas descartadas por formato inválido:', discarded);
       }
@@ -531,6 +583,8 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         transactions: transactions.items,
         categories: categories.items,
         budget: budgets.items[0] || null,
+        // Ola 3 · F6 — reglas recurrentes (colección cargada en esta pasada).
+        recurring: recurring.items,
         // Ola 3 · F4 — paginación: total exacto + bandera honesta de páginas
         // pendientes (nunca se afirma «todo cargado» con un count real que
         // diga lo contrario).
@@ -556,6 +610,13 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         hasLoaded: true,
         loadError: null,
       });
+
+      // Ola 3 · F6 — motor perezoso de recurrencias: fire-and-forget tras la
+      // carga exitosa. Materializa los vencimientos atrasados; si creó
+      // asientos, refresca transacciones en silencio. BEST-EFFORT: un fallo
+      // nunca bloquea la carga (el propio `runDueRecurring` la traga).
+      void get().runDueRecurring();
+
       return true;
     } catch (err) {
       console.error(
@@ -858,6 +919,92 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
     }));
   },
 
+  // ── Ola 3 · F6 — Reglas recurrentes (spec docs/specs/recurring.md) ──
+  // Mutar ⇒ el servidor responde la fila autoritativa y se sustituye en el
+  // estado (sin optimismo complejo). El motor perezoso se dispara tras
+  // `loadData` y bajo demanda (`runDueRecurring`).
+  addRecurringRule: async (input) => {
+    assertNotDemoMode();
+    const created = await apiFetch<RecurringRuleDto>('/api/recurring', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+    set((s) => ({ recurring: [...s.recurring, created] }));
+    return created;
+  },
+
+  updateRecurringRule: async (id, patch) => {
+    assertNotDemoMode();
+    const updated = await apiFetch<RecurringRuleDto>(`/api/recurring/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    });
+    set((s) => ({
+      recurring: s.recurring.map((r) => (r.id === id ? updated : r)),
+    }));
+  },
+
+  deleteRecurringRule: async (id) => {
+    assertNotDemoMode();
+    await apiFetch<{ success: true; id: string }>(`/api/recurring/${id}`, {
+      method: 'DELETE',
+    });
+    set((s) => ({ recurring: s.recurring.filter((r) => r.id !== id) }));
+  },
+
+  // Motor perezoso: best-effort. Un fallo (red, 4xx/5xx) NUNCA propaga — la
+  // carga de datos y la UI no dependen de que el motor responda. Devuelve el
+  // resumen (o `null`) para el feedback de la acción explícita.
+  runDueRecurring: async (): Promise<RecurringRunDueSummary | null> => {
+    if (get().demoMode) return null; // T2.3: la demo nunca toca la red.
+    try {
+      const raw = await apiFetch<Partial<RecurringRunDueSummary> & { success?: boolean }>(
+        '/api/recurring/run-due',
+        { method: 'POST' }
+      );
+      const summary: RecurringRunDueSummary = {
+        created: typeof raw.created === 'number' ? raw.created : 0,
+        skipped: typeof raw.skipped === 'number' ? raw.skipped : 0,
+        rulesProcessed: typeof raw.rulesProcessed === 'number' ? raw.rulesProcessed : 0,
+        capped: typeof raw.capped === 'number' ? raw.capped : 0,
+      };
+
+      // El motor pudo haber movido `nextRunAt`/`lastRunAt`/`status`: se
+      // refresca la lista de reglas SOLO si procesó alguna (si no, la lista
+      // que trajo `loadData` sigue siendo la autoritativa — sin fetch extra).
+      if (summary.rulesProcessed > 0) {
+        const rawRules = await apiFetch<unknown>('/api/recurring');
+        const rules = normalizeRecurringRules(rawRules);
+        set({ recurring: rules.items });
+      }
+
+      // Si se materializaron asientos, se refrescan transacciones + conteo en
+      // silencio (el usuario ve el historial llenarse sin recargar a mano).
+      if (summary.created > 0) {
+        const [rawTx, rawCount] = await Promise.all([
+          apiFetch<unknown>('/api/transactions'),
+          apiFetch<TransactionsCountResponse>('/api/transactions/count'),
+        ]);
+        const tx = normalizeTransactions(rawTx);
+        const totalCount =
+          typeof rawCount?.count === 'number' &&
+          Number.isFinite(rawCount.count) &&
+          rawCount.count >= 0
+            ? Math.floor(rawCount.count)
+            : tx.items.length;
+        set({
+          transactions: tx.items,
+          transactionsTotal: totalCount,
+          transactionsHasMore: totalCount > tx.items.length,
+        });
+      }
+      return summary;
+    } catch {
+      // Best-effort por diseño: silencioso (la carga principal ya terminó).
+      return null;
+    }
+  },
+
   // Category CRUD
   addCategory: async (cat) => {
     const created = await apiFetch<Category>('/api/categories', {
@@ -924,6 +1071,7 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: [],
       categories: [],
       budget: null,
+      recurring: [],
       fxRates: { ...FX_RATES },
       fxMeta: { fetchedAt: null, source: 'static', stale: true },
       activeView: 'dashboard',

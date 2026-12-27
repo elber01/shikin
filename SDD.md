@@ -290,25 +290,26 @@ recibo HMAC efímero.
 |---|---|---|
 | `PasswordResetToken` | Restablecimiento de contraseña | `tokenHash` unique — **solo hash SHA-256**, nunca el crudo (patrón `TelegramLinkCode`) · `expiresAt` (propuesto: creado + 30 min) · `usedAt` un solo uso · pedir uno nuevo revoca los pendientes del usuario · purga 24 h |
 
-### 4.4 Modelos y columnas aditivos de la Ola 3 (Fase 0 — schema implementado 26-dic-2026; migración preparada, NO ejecutada contra Turso)
+### 4.4 Modelos y columnas aditivos de la Ola 3 (Fase 0 — schema implementado 26-dic-2026; migración EJECUTADA contra Turso el 26-dic-2026)
 
 > **Estado:** IMPLEMENTADOS en el schema (**17 modelos**) en el Paso 0
 > spec-first de la Ola 3 (specs: `docs/specs/fx-rates.md`,
 > `docs/specs/reconciliation.md`, `docs/specs/pagination.md`,
-> `docs/specs/recurring.md`, `docs/specs/net-worth-chart.md`). El script
-> `scripts/migrate-ola3.ts` (dry-run/apply/verify/rollback +
-> `--allow-production`, patrón `migrate-ofx-fitid.ts`) está **listo pero NO
-> ejecutado contra Turso** (la ejecución la autoriza el dueño). Todo
-> **aditivo**: columnas nuevas con default/nullable (las filas existentes no
-> cambian de forma ni de valores) y tablas nuevas (las rutas actuales no las
-> tocan). El contrato v1 **no se toca** (Nota Ola 3 de
+> `docs/specs/recurring.md`, `docs/specs/net-worth-chart.md`). La migración
+> `scripts/migrate-ola3.ts` (3 tablas + 3 columnas) **fue ejecutada contra
+> Turso el 26-dic-2026** (producción). Todo **aditivo**: columnas nuevas con
+> default/nullable (las filas existentes no cambian de forma ni de valores) y
+> tablas nuevas. El contrato v1 **no se toca** (Nota Ola 3 de
 > `docs/specs/api-v1.md` §1): las columnas nuevas no se proyectan al wire v1.
+> **Implementación por feature:** F1 (FX) ✅ · F2 (presupuestos) ✅ ·
+> F3 (reconciliación) ✅ · F4 (paginación) ✅ · F5 (gráfica patrimonio) ✅ ·
+> **F6 (recurrentes) ✅ (30-dic-2026)**.
 
 | Modelo / campo | Rol | Campos / invariantes clave |
 |---|---|---|
 | `FxRateSnapshot` | Tasas FX cacheadas en BD (nunca en memoria — serverless) | `date` unique (`YYYY-MM-DD` UTC) · `rates` JSON (unidades por 1 USD) · `source` `er_api`\|`coingecko`\|`static` · `fetchedAt` · 1 fila por día; la escritura de transacciones **nunca fetchea** (lee caché o deja `null`) |
-| `RecurringRule` | Regla de transacción recurrente (suscripción/salario) | `userId` (cascade) · `type` income\|expense\|transfer · `frequency` weekly\|biweekly\|monthly\|quarterly\|yearly anclada a `anchorDate` (`YYYY-MM-DD`) · `nextRunAt`/`lastRunAt` · `status` active\|paused · índice `[userId, status, nextRunAt]` · el motor es **perezoso** (sin cron en serverless) |
-| `RecurringRun` | Ejecución de una regla | `@@unique([ruleId, scheduledFor])` ⇒ **idempotencia** (un vencimiento se materializa ≤1 vez; dedup a la manera del piloto Telegram) · `status` created\|skipped + `reason` · `transactionId` (la liga al asiento creado por el **executor compartido** — doble entrada garantizada) · índice `[userId]` |
+| `RecurringRule` | Regla de transacción recurrente (suscripción/salario) — **implementada F6** | `userId` (cascade) · `type` income\|expense\|transfer · `frequency` weekly\|biweekly\|monthly\|quarterly\|yearly anclada a `anchorDate` (`YYYY-MM-DD`) · `nextRunAt`/`lastRunAt` · `status` active\|paused · índice `[userId, status, nextRunAt]` · el motor es **perezoso** (sin cron en serverless): `runDueRecurringForUser` corre en `loadData` + botón explícito (`src/lib/services/recurring-service.ts` + motor puro `src/lib/finzen/recurring.ts`) |
+| `RecurringRun` | Ejecución de una regla — **implementada F6** | `@@unique([ruleId, scheduledFor])` ⇒ **idempotencia** (reclamo atómico DENTRO de la tx que materializa; `P2002` ⇒ `duplicate`) · `status` created\|skipped + `reason` · `transactionId` (la liga al asiento creado por el **executor compartido** — doble entrada garantizada; transfer vía `recordTransferForUser` aditivo) · índice `[userId]` · cascade al borrar la regla (JAMÁS las `Transaction`) |
 | `Transaction.fxRateUsd` (`Float?`) | Tasa FX guardada al escribir el asiento | unidades de `currency` por 1 USD; `null` en filas USD/previas a la Ola 3 ⇒ reportes históricos con tasa guardada, valuaciones corrientes con tasa vigente (regla tasa-guardada-vs-actual — `docs/specs/fx-rates.md` §6) |
 | `BudgetItem.currency` (`String @default("USD")`) | Moneda del planificado | presupuestos multi-moneda; el guard canónico (`isCurrencyCode`) llega con el servicio (paso siguiente); el wire v1 `budget-progress` **no cambia** (`planned` sigue tal cual) |
 | `Account.openingBalance` (`Float @default(0)`) | Saldo de apertura del ledger | base del balance derivado (`openingBalance` + entradas − salidas) para la reconciliación (`docs/specs/reconciliation.md`); el net worth **sigue usando `currentBalance`** hasta decisión del dueño (Q-OLA3-REC-1) |
@@ -435,27 +436,27 @@ Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es ac
 **Objetivo:** Funcionalidades que diferencian de la competencia y aumentan el valor percibido.
 
 **Tareas:**
-- [ ] FX en vivo con caché + tasa guardada por transacción
-- [ ] Moneda en `BudgetItem` (presupuestos multi-moneda)
-- [ ] Saldos reconciliables o derivados del ledger
-- [ ] Paginación real (>1,000 movimientos)
-- [ ] Recurrentes/suscripciones (transacciones automáticas)
-- [ ] Gráfica interactiva de patrimonio neto
-- [ ] Presupuestos multi-mes
+- [x] FX en vivo con caché + tasa guardada por transacción *(F1, 26-dic-2026)*
+- [x] Moneda en `BudgetItem` (presupuestos multi-moneda) *(F2, 27-dic-2026)*
+- [x] Saldos reconciliables o derivados del ledger *(F3, 28-dic-2026)*
+- [x] Paginación real (>1,000 movimientos) *(F4, 29-dic-2026)*
+- [x] Recurrentes/suscripciones (transacciones automáticas) *(F6, 30-dic-2026)*
+- [x] Gráfica interactiva de patrimonio neto *(F5, 30-dic-2026)*
+- [x] Presupuestos multi-mes *(F2/F7, 27-dic-2026)*
 
-**Estado:** 🚧 **FASE 0 (SPEC-FIRST + SCHEMA + MIGRACIÓN) COMPLETADA
-26-dic-2026** — 5 specs nuevas (`docs/specs/fx-rates.md`,
-`docs/specs/reconciliation.md`, `docs/specs/pagination.md`,
-`docs/specs/recurring.md`, `docs/specs/net-worth-chart.md`) + modelo de
-datos (§4.4: `FxRateSnapshot`, `RecurringRule`, `RecurringRun` + columnas
-`Transaction.fxRateUsd`, `BudgetItem.currency`, `Account.openingBalance`) +
-migración `scripts/migrate-ola3.ts` (dry-run/apply/verify/rollback +
-`--allow-production`; **pendiente de ejecución del dueño contra Turso**, como
-las de Telegram y OFX) + altas de catálogo (`get_fx_rates`,
-`recurring_transactions`; `convert_currency` pasa a `✅ lista` según el plan)
-+ Nota Ola 3 en `docs/specs/api-v1.md` (**v1 no se toca**). Las 7 features
-siguen **sin implementar** (los checkboxes se marcan al terminar cada
-feature, no al preparar su base).
+**Estado:** ✅ **OLA 3 COMPLETADA (Fases 0–6)** — la base spec-first +
+schema + migración (Fase 0, 26-dic-2026: 5 specs, 17 modelos, migración
+`scripts/migrate-ola3.ts` **ejecutada contra Turso**) y las **7 features
+implementadas** una a una, cada una con su harness verde y contrato v1
+intacto (detalle por fase en `MEMORY.md` §4):
+**F1** FX en vivo (`fx-service.ts` + `Transaction.fxRateUsd`) · **F2**
+presupuestos multi-moneda + multi-mes · **F3** reconciliación
+(`Account.openingBalance` + balance derivado) · **F4** paginación real ·
+**F5** gráfica de patrimonio neto · **F6** recurrentes/suscripciones
+(`recurring-service.ts` + motor perezoso idempotente + vista `recurring`).
+El contrato v1 **no se tocó** en ninguna fase (Nota Ola 3 de
+`docs/specs/api-v1.md` §1). Pendiente de la Ola 3: **Fase 7** (integración +
+E2E end-to-end).
 
 ---
 
@@ -576,7 +577,7 @@ feature, no al preparar su base).
 | `docs/specs/fx-rates.md` | FX en vivo con caché en BD (`FxRateSnapshot`) + tasa guardada por transacción (`Transaction.fxRateUsd`); lectura best-effort (proveedor → caché → estático) | `get_fx_rates` (nueva), `convert_currency` (tasas en vivo; Estado MCP `✅ lista`) | ninguno v1/MCP — ruta interna propuesta; conversión pura aditiva (`rates?`) · §4.4 · deuda §7.2 se cierra al implementarse |
 | `docs/specs/reconciliation.md` | Saldos reconciliables: `Account.openingBalance` + balance derivado del ledger vs `currentBalance` manual (delta visible; fuente autoritativa = decisión del dueño Q-OLA3-REC-1) | `get_net_worth`, `update_account` (shapes intactos) | ninguno v1/MCP — proyecciones internas aditivas · §4.4 · doble entrada intacta |
 | `docs/specs/pagination.md` | Paginación real de transacciones (cursor opaco sobre orden estable, acumulación en el store, tope de página); resuelve el truncado silencioso a 1,000 filas | `list_transactions` (v1 congelada: `limit ≤ 200` sin cursor — Q-OLA3-PAG-1) | ninguno v1/MCP — solo ruta interna + store · cliente-data-model |
-| `docs/specs/recurring.md` | Transacciones recurrentes/suscripciones: reglas + motor perezoso idempotente que materializa asientos vía el executor compartido | `recurring_transactions` (nueva; `⏳ diseñada (spec-first)`, fuera de la biyección R11 hasta implementarse) | ninguno v1/MCP (Q-OLA3-REC-3) — CRUD interno · §4.4 · doble entrada por el executor |
+| `docs/specs/recurring.md` | Transacciones recurrentes/suscripciones: reglas + motor perezoso idempotente que materializa asientos vía el executor compartido — **`vigente` (F6, 30-dic-2026)** | `recurring_transactions` (`✅ interno`; fuera de la biyección R11 como el piloto Telegram — Q-OLA3-REC-3) | ninguno v1/MCP — CRUD interno + motor (`run-due`) · §4.4 · doble entrada por el executor (+ `recordTransferForUser` aditivo) |
 | `docs/specs/net-worth-chart.md` | Gráfica interactiva de patrimonio neto (serie mensual derivada del ledger, accesible, sin modelos nuevos) | `get_net_worth` (shape intacto) | ninguno v1/MCP — cálculo en cliente sobre datos del store · hermanas: fx-rates + reconciliation |
 
 ### 8.9 Reglas del índice

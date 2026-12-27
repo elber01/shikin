@@ -13,6 +13,7 @@ import { BudgetsView } from './budgets-view';
 import { ReportsView } from './reports-view';
 import { ImportView } from './import-view';
 import { SettingsView } from './settings-view';
+import { RecurringView } from './recurring-view';
 import { ViewTransition } from './view-transition';
 import { ViewRouteSync } from './view-route-sync';
 import { CommandPalette } from './command-palette';
@@ -34,6 +35,7 @@ const VIEWS: Record<ViewKey, ComponentType> = {
   reports: ReportsView,
   import: ImportView,
   settings: SettingsView,
+  recurring: RecurringView,
 };
 
 export function AppShell() {

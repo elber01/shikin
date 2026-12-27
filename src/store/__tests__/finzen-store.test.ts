@@ -71,7 +71,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-/** Simula las seis lecturas internas; ninguna prueba toca una BD real. */
+/**
+ * Simula las lecturas internas de `loadData`; ninguna prueba toca una BD real.
+ * Incluye las de la Ola 3: `/api/fx/rates` (best-effort), el conteo de
+ * paginación y las de recurrencias (`/api/recurring` + el disparo del motor
+ * `/api/recurring/run-due`, fire-and-forget tras la carga).
+ */
 function stubLoadFetch(options?: { populated?: boolean; failUrl?: string }) {
   const populated = options?.populated ?? false;
   const payloads: Record<string, unknown> = {
@@ -81,6 +86,15 @@ function stubLoadFetch(options?: { populated?: boolean; failUrl?: string }) {
     '/api/categories': populated ? [CATEGORY] : [],
     '/api/budgets': populated ? [BUDGET] : [],
     '/api/me': ME,
+    // Ola 3 · F6 — recurrencias: colección vacía + motor sin vencimientos.
+    '/api/recurring': [],
+    '/api/recurring/run-due': {
+      success: true,
+      created: 0,
+      skipped: 0,
+      rulesProcessed: 0,
+      capped: 0,
+    },
   };
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);

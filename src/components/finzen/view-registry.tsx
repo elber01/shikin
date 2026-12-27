@@ -7,6 +7,7 @@ import {
   BarChart3,
   Download,
   Settings,
+  Repeat,
 } from 'lucide-react';
 import type { TranslationKey } from '@/lib/finzen/i18n';
 import type { ViewKey } from '@/lib/finzen/views';
@@ -73,6 +74,17 @@ export const VIEW_REGISTRY: Record<ViewKey, ViewMeta> = {
     labelKey: 'nav.settings',
     paletteKeywords: ['settings', 'ajustes', 'configuracion'],
   },
+  recurring: {
+    icon: Repeat,
+    labelKey: 'nav.recurring',
+    paletteKeywords: [
+      'recurring',
+      'recurrentes',
+      'suscripciones',
+      'subscriptions',
+      'automatizar',
+    ],
+  },
 };
 
 /** Orden de navegación en escritorio (sidebar). */
@@ -84,8 +96,12 @@ export const MOBILE_PRIMARY = ['dashboard', 'transactions'] as const;
 /** Pestaña secundaria de la barra inferior (móvil). */
 export const MOBILE_SECONDARY = ['accounts'] as const;
 
-/** Vistas del sheet "Más" (móvil). */
-export const MOBILE_MORE = ['budgets', 'reports', 'import', 'settings'] as const;
+/**
+ * Vistas del sheet "Más" (móvil). `recurring` vive aquí (no en la barra
+ * inferior): la barra ya ocupa sus 5 ranuras (2 primarias + FAB + 1 secundaria
+ * + "Más") y una 6ª pestaña desbordaría en pantallas de 360px.
+ */
+export const MOBILE_MORE = ['budgets', 'recurring', 'reports', 'import', 'settings'] as const;
 
 /** Vistas cubiertas por la partición móvil. */
 type MobileCovered =
