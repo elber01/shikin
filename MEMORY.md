@@ -649,22 +649,40 @@ pendiente de repoint (§5).
 
 ## 5. Deuda técnica conocida (no apagar la alarma — priorizar)
 
-1. **CERO tests automatizados.** Recomendación: Vitest para `lib/finzen/`
-   (finance, currency, date-utils — funciones puras, baratas de testear) y
-   Playwright para E2E de login + CRUD de transacciones.
-2. **FX estáticas** (`FX_RATES`): convertir DOP/USDT/BTC con tasas fijas.
-   Migrar a una API de tasas con caché si el usuario opera mucho en cripto.
+**📌 ACTUALIZACIÓN 31-dic-2026 — CIERRE OLAS 1+2+3:**
+- **Olas 1, 2 y 3 CERRADAS** (ver §4 Estado actual). El código de las Olas 1+2 ya estaba completo desde `39c7217` (24-dic-2026); el cierre documental fue el 31-dic-2026 (commit `d8da6cb`).
+- **Shikin lista para abrir registro público** (prerequisito de Ola 4 cumplido).
+- **Siguiente paso sugerido:** conseguir usuarios reales antes de construir billing (Ola 4). Dividir Ola 4 en 4a (hogares compartidos, diferenciación) y 4b (monetización) cuando haya datos reales.
+
+**Pendientes del dueño (operación, no código):**
+- **Q-OLA3-REC-1:** tope de catch-up N=24 implementado (spec proponía N=3) — parámetro ajustable en `dueDates(rule, now, cap)`
+- **Rotar token de Turso** (pasó por el chat, deuda #14/#31)
+- **Crear key de demo nueva** en el gestor in-app (la key de prod antigua ya no es recuperable desde los logs, deuda #31)
+- **PostHog diferido** por decisión del dueño (Q4: Sentry solo) — reactivar cuando haya más de 5 usuarios reales
+- **Migración Telegram pendiente:** `scripts/migrate-telegram-agent.ts` verificado con SQLite temporal pero Turso no se tocó (deuda #38a)
+- **Credenciales Telegram pendientes:** bot/token, allowlist, secreto de webhook, `TELEGRAM_*` y `LLM_*` en Vercel (deuda #38b)
+
+**Pendientes de código (seguimiento, no bloqueantes):**
+- **Tabla alternativa para gráfica patrimonio** (spec §7): el `aria-label` honesto cubre el resumen, la tabla completa queda como seguimiento (Fase 5)
+- **Stamp `fxRateUsd` en rutas UI/legacy:** Fase 1 solo stampé en `recordTransactionForUser` (executor compartido); rutas UI (`createInternalTransactionForUser`) y legacy (`recordRawTransactionForUser`) no stampé — transacciones de UI quedan con `fxRateUsd: null` (válido; reportes las valúan con tasa vigente y las marcan aproximadas)
+- **`Alt+8` para vista recurrentes** (Fase 6): el handler ya lo soporta; la vista es accesible por sidebar/paleta/móvil/deep-link. Evité churn de docs (AGENTS.md/SDD.md dicen `Alt+1..7`)
+- **Auditoría de datos históricos cross-tenant:** script `scripts/audit-cross-tenant-references.ts` existe y es RO, pero no se ha ejecutado contra Turso (deuda #36b)
+
+---
+
+1. **CERO tests automatizados.** ~~Recomendación: Vitest para `lib/finzen/`~~ **RESUELTO en 10-U4 (15-nov-2026):** Vitest 5.1.0 sobre Node, `bun run test` integrado en `bun run verify` (lint + typecheck + **test** + build). **1382 tests / 91 ficheros** (31-dic-2026). **Pendiente:** E2E de navegador (Playwright) y cobertura con umbral (deuda #28).
+2. **FX estáticas** (`FX_RATES`): ~~convertir DOP/USDT/BTC con tasas fijas.~~ **RESUELTO en Ola 3 Fase 1 (26-dic-2026):** `fx-service.ts` + `Transaction.fxRateUsd` (tasa guardada al escribirse, caché en BD con TTL 12h, escritura nunca fetchea). Proveedor: open.er-api.com (fiat) + CoinGecko (BTC). **Pendiente menor:** stamp `fxRateUsd` solo en `recordTransactionForUser` (executor compartido); rutas UI/legacy no stampé (transacciones de UI quedan con `fxRateUsd: null`, válido).
 3. **Secreto NextAuth en historial de git:** el fallback antiguo está
    expuesto en commits previos. Verificar que `NEXTAUTH_SECRET` en Vercel
-   sea distinto; rotar si coincide.
+   sea distinto; rotar si coincide. **Pendiente del dueño** (operación Vercel).
 4. **Dominio custom:** `app.getfinzen.com` aún apunta al deploy viejo y
    sigue pendiente de repoint. La URL buena desde la fase 9 es
    **`shikin-elber01s-projects.vercel.app`** (`finzen-zeta.vercel.app` es
    redirect 308 hacia ella). `shikin.vercel.app` está tomado por otra
    cuenta; si Edwin quiere uniformidad total del dominio (p. ej.
-   `getshikin.com`), es compra/DNS aparte.
+   `getshikin.com`), es compra/DNS aparte. **Pendiente del dueño** (DNS/compra).
 5. **Onboarding de saldos iniciales:** crear cuenta con balance ≠ 0 genera
-   un "adjustment"? Flujo manual — mejorar UX de primera carga.
+   un "adjustment"? Flujo manual — mejorar UX de primera carga. **Pendiente** (mejora UX, no bloqueante).
 6. **Rate limit de la API v1:** ~~documentado en worklog 7.5~~ **RESUELTO EN
    CÓDIGO (Fase 0, 15-nov-2026):** limitador compartido sobre Turso
    (`RateLimitBucket`, 1 fila por principal, `INSERT…ON CONFLICT DO UPDATE…
