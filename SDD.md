@@ -375,7 +375,7 @@ recibo HMAC efímero.
 | **B — Hardening de seguridad y dependencias (cerrado 16-dic-2026, secuencia B→A→C)** | Cerrar los hallazgos de la auditoría 13/14-dic-2026 sin tocar contratos: propiedad de referencias (internas + legacy + restore + presupuestos + proyecciones), `ensureDb` en rutas internas con health check honesto y sin autocreación en producción, `DELETE /api/me` atómico vía servicio, y bumps selectivos de dependencias | **ESTADO: ✅ IMPLEMENTADO Y REVISADO (APRUEBA)** · spec `docs/specs/security-hardening.md` vigente + matriz `docs/dependency-audit-2026-12-14.md` · v1/MCP/schema congelados · 0 escrituras en todo camino de error · `bun audit --production`: **72 → 2 high residuales** documentados · `bun run verify`: **531 tests / 42 ficheros** · revisor: 1ª RECHAZA (IDs vacíos + metadatos Category) → correcciones A/B → 2ª **APRUEBA** · **sin commit/push** |
 | **A — UI/UX y estados honestos (cerrado 18-dic-2026)** | Preferencias persistentes, errores de carga diferenciados de empty states, corrección de deltas/formularios y accesibilidad sin rediseño | **ESTADO: ✅ IMPLEMENTADO Y REVISADO (APRUEBA)** · spec `docs/specs/design-system-i18n.md` vigente · store `loading/hasLoaded/loadError` verificado · persistencia con éxito/error en Ajustes/sidebar/móvil/paleta · labels/grupos, DocumentLocale, overlays y targets · `bun run verify`: **569 tests / 47 ficheros** · revisor: 1ª RECHAZA (grupos Ajustes) + 2 avisos (paleta/CommandDialog) → correcciones → 2ª APRUEBA · manual navegador/lector pantalla pendiente · **sin commit/push** |
 | **C — Agente Telegram (piloto; cerrado 20-dic-2026)** | Registrar gastos/ingresos por texto en Telegram DM con borrador LLM y confirmación humana, reutilizando el executor y el rate limit compartido sin tocar v1/MCP | **ESTADO: ✅ IMPLEMENTADO Y REVISADO (APRUEBA)** · spec `docs/specs/telegram-agent.md` vigente + 3 skills 🧪 · 4 modelos aditivos (13 vigentes) · migración preparada pero **no ejecutada** · C2 executor aditivo · C3/C4/C5/C6/C7/C8 implementados · `bun run verify`: **967 tests / 63 ficheros** · E2E simulado **25/25** · revisor APRUEBA (4 avisos no bloqueantes) · **pendiente del dueño:** migración real, credenciales/bot de prueba, setWebhook y verificación manual §8 |
-| **Ola 2 — Auth hardening, sitio público y onboarding (spec-first 22-dic-2026)** | Endurecer la autenticación para SaaS comercial (registro validado con consentimiento, rate limit de auth, recuperación/cambio de contraseña, OAuth Google, permiso `read` en los 4 GET v1) · superficie pública (landing Free/Pro/Family, demo sin login, legales, SEO) · onboarding de 3 pasos y gestión de perfil | **ESTADO: 🚧 PASO 0 (SPEC-FIRST) COMPLETADO 22-dic-2026** — 3 specs nuevas (`docs/specs/auth-hardening.md`, `docs/specs/public-site.md`, `docs/specs/onboarding-profile.md`) + cambios declarados en §2 (Nota Ola 2), §4.3 (`PasswordResetToken`), §8.7 y las Notas de `skills.md`/`AGENTS.md` §5 · **implementación PENDIENTE** (código, migración del modelo, tests) · decisiones pendientes del dueño visibles en las specs (Q6 demo, proveedor de email, política de contraseña, consentimiento OAuth, `sessionVersion`) · `agents/orchestrator.md` **sin cambios** (ninguna skill del orquestador cambia; la biyección R11 14↔14 se preserva) |
+| **Ola 2 — Auth hardening, sitio público y onboarding (spec-first 22-dic-2026)** | Endurecer la autenticación para SaaS comercial (registro validado con consentimiento, rate limit de auth, recuperación/cambio de contraseña, OAuth Google, permiso `read` en los 4 GET v1) · superficie pública (landing Free/Pro/Family, demo sin login, legales, SEO) · onboarding de 3 pasos y gestión de perfil | **ESTADO: ✅ CERRADA 31-dic-2026** — spec-first 22-dic (3 specs: `docs/specs/auth-hardening.md`, `docs/specs/public-site.md`, `docs/specs/onboarding-profile.md`) · implementación 23-dic→24-dic (commits `91234d6`, `0a3b89b`, `73d2d9f`, `39c7217`): auth hardening + landing + onboarding + reset password + OAuth Google + Sentry + perfil + demo sin login + legales · detalle en §6.1 "Ola 2" · PostHog diferido por decisión del dueño (Q4) · `agents/orchestrator.md` **sin cambios** (biyección R11 14↔14 preservada) |
 | **4 — Multiagentes** | Roles definidos en `agent.md` (arquitecto, implementador, verificador, ops) operando con skills + MCP | Un flujo completo ejecutado por agentes con verificación automática |
 
 - Cada fase cierra con: triple verificación ✓ + tests de la fase + `MEMORY.md` actualizado + entrada en `worklog.md`.
@@ -390,20 +390,22 @@ Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es ac
 **Objetivo:** Corregir bugs visibles y deuda técnica antes de abrir a usuarios reales.
 
 **Tareas:**
-- [ ] Corregir `x_undefined` en transacciones (categoría no resuelta)
-- [ ] Moneda en importación CSV (respetar moneda del archivo, no forzar DOP)
-- [ ] Dedup por FITID en OFX (evitar transacciones duplicadas)
-- [ ] BOM + sanitización en export CSV (compatibilidad Excel)
-- [ ] Regex en `date-utils.ts` (mejorar parsing de fechas)
-- [ ] Moneda por defecto = `baseCurrency` del usuario (no hardcodear DOP)
-- [ ] Prefijos `shikin-*` en clases CSS (reemplazar `finzen-*`)
-- [ ] Quitar "Turso + Auth" del footer (texto de debug)
-- [ ] Borrar `/api/route.ts` (ruta de debug no usada)
-- [ ] Agregar cabeceras de seguridad en `next.config.ts` (CSP, X-Frame-Options, etc.)
-- [ ] `manifest.ts` (PWA)
-- [ ] Workflow de GitHub Actions con `bun run verify`
+- [x] Corregir `x_undefined` en transacciones (categoría no resuelta) *(T1.1, 24-dic-2026)*
+- [x] Moneda en importación CSV (respetar moneda del archivo, no forzar DOP) *(T1.2, 24-dic-2026)*
+- [x] Dedup por FITID en OFX (evitar transacciones duplicadas) *(T1.3, 24-dic-2026)*
+- [x] BOM + sanitización en export CSV (compatibilidad Excel) *(T1.4, ya estaba)*
+- [x] Regex en `date-utils.ts` (mejorar parsing de fechas) *(T1.5, ya estaba)*
+- [x] Moneda por defecto = `baseCurrency` del usuario (no hardcodear DOP) *(T1.6, ya estaba)*
+- [x] Prefijos `shikin-*` en clases CSS (reemplazar `finzen-*`) *(verificado 31-dic-2026: 0 clases `finzen-*` en CSS/TSX; los identifiers internos `finzen-store`/`src/lib/finzen/`/`FINZEN_*` conservan el nombre viejo por decisión del dueño — MEMORY.md §1)*
+- [x] Quitar "Turso + Auth" del footer (texto de debug) *(verificado 31-dic-2026: no existe)*
+- [x] Borrar `/api/route.ts` (ruta de debug no usada) *(verificado 31-dic-2026: no existe)*
+- [x] Agregar cabeceras de seguridad en `next.config.ts` (CSP, X-Frame-Options, etc.) *(HSTS, X-Frame-Options DENY, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CSP)*
+- [x] `manifest.ts` (PWA) *(existe)*
+- [x] Workflow de GitHub Actions con `bun run verify` *(`.github/workflows/ci.yml`)*
 
-**Estado:** 🚧 **PENDIENTE** (no iniciado)
+**Estado:** ✅ **OLA 1 CERRADA (24-dic-2026, commit `39c7217`)** — T1.1–T1.6
+implementadas en el commit; el resto verificado presente/ausente el
+31-dic-2026 al hacer el cierre documental. `bun run verify` EXIT 0.
 
 ---
 
@@ -419,15 +421,17 @@ Roadmap de 4 olas para llevar Shikin de MVP a producto comercial. Cada ola es ac
 - [x] Rate limit en login/registro/invalid keys — **COMPLETADO** (23-dic-2026, Paso 2)
 - [x] Validación estricta en rutas internas (zod) — **COMPLETADO** (23-dic-2026, Paso 2)
 - [x] Permiso `read` en los 4 GET `/api/v1/*` — **COMPLETADO** (23-dic-2026, Paso 2)
-- [ ] Sentry/PostHog (observabilidad) — **PENDIENTE**
+- [x] Sentry (observabilidad) — **COMPLETADO** (T2.1, 24-dic-2026, commit `39c7217`): `src/lib/observability/` (init + scrubber de eventos), `instrumentation.ts` + `instrumentation-client.ts`, bridge en `error-report.ts` (`registerErrorBridge`); **solo se activa con `SENTRY_DSN`/`NEXT_PUBLIC_SENTRY_DSN`** — sin DSN es no-op exacto (tests `sentry.test.ts` + `scrub.test.ts`). **PostHog diferido por decisión del dueño (Q4: Sentry solo)** — reactivar cuando haya más de 5 usuarios reales
 - [x] Onboarding de 3 pasos — **COMPLETADO** (24-dic-2026, commit `73d2d9f`)
-- [ ] Editar perfil/contraseña en Ajustes — **PENDIENTE**
-- [ ] Demo en vivo sin login (o cuenta demo read-only) — **PENDIENTE**
-- [ ] Páginas `/privacy`, `/terms`, `/support` — **VERIFICAR** (existen pero pueden necesitar contenido real)
+- [x] Editar perfil/contraseña en Ajustes — **COMPLETADO** (T2.2, 24-dic-2026, commit `39c7217`): nombre editable + cambio de contraseña vía `POST /api/auth/change-password` (rate limit `password-change:`); tests `settings-profile-contract.test.ts` + `session-name-freshness.test.ts`
+- [x] Demo en vivo sin login (o cuenta demo read-only) — **COMPLETADO** (T2.3, 24-dic-2026, commit `39c7217`; Q3 opción A del dueño: fixtures EN CLIENTE, escrituras bloqueadas con `assertNotDemoMode`, cero servidor); CTA "Ver demo" en la landing
+- [x] Páginas `/privacy`, `/terms`, `/support` — **COMPLETADO** (T2.4, 24-dic-2026, commits `39c7217` + `c5a7afd`): contenido bilingüe es/en real (i18n `legal.*`), correcciones de exactitud vs el stack real (Vercel/Turso/Resend/Google), sin promesas de facturación (no hay pasarela)
 
-**Estado:** 🚧 **PARCIALMENTE COMPLETADO** (~70%)
-- **Completado:** Landing, auth robusta, onboarding, reset password, OAuth Google
-- **Pendiente:** Sentry/PostHog, editar perfil, demo sin login, contenido legal
+**Estado:** ✅ **OLA 2 CERRADA (31-dic-2026)** — 23-dic/24-dic-2026 en los
+commits `91234d6`, `0a3b89b`, `73d2d9f` y `39c7217`; cierre documental el
+31-dic-2026. Todos los items hechos; **PostHog diferido por decisión** (no
+bloquea el cierre). `bun run verify` EXIT 0 (1382/1382 tests, 91 ficheros).
+**Shikin está lista para abrir registro público.**
 
 ---
 

@@ -10,6 +10,74 @@
 
 ---
 
+## CIERRE DOCUMENTAL — OLAS 1 Y 2 — 31-dic-2026
+
+**Task ID:** Olas 1+2 · cierre  
+**Agent:** Coordinador  
+**Status:** ✅ Cerradas — `bun run verify` EXIT 0 (1382/1382 tests, 91 ficheros)
+
+### Hallazgo principal
+
+El código de las **Olas 1 y 2 ya estaba completo** desde el commit `39c7217`
+(24-dic-2026, "feat: completar Olas 1 y 2 del roadmap comercial"; verify EXIT 0
+con 1207 tests en ese momento). El problema era **documental**: `SDD.md` §6.1
+seguía marcando Ola 1 como "🚧 PENDIENTE (no iniciado)" y Ola 2 como
+"🚧 PARCIALMENTE COMPLETADO (~70%)", y `MEMORY.md` no tenía entrada del cierre.
+Nadie actualizó las docs después de `39c7217` (las entradas del worklog
+terminaban en la Fase 6 de Ola 2 del 24-dic).
+
+### Verificación item por item (31-dic-2026)
+
+**Ola 1 — 12/12 items:**
+| Item | Estado | Evidencia |
+|---|---|---|
+| Fix `x_undefined` | ✅ | T1.1 en `39c7217` (categoría fallback + script auditoría) |
+| Moneda en importación CSV/OFX | ✅ | T1.2 en `39c7217` (`import-currency.ts` + tests) |
+| Dedup por FITID en OFX | ✅ | T1.3 en `39c7217` (`migrate-ofx-fitid.ts` + tests) |
+| BOM + sanitización export CSV | ✅ | T1.4 (ya estaba; `export.ts`) |
+| Fechas robustas `date-utils.ts` | ✅ | T1.5 (ya estaba) |
+| Moneda por defecto = `baseCurrency` | ✅ | T1.6 (ya estaba; onboarding wizard) |
+| Prefijos `shikin-*` CSS | ✅ | 0 clases `finzen-*` en CSS/TSX (grep 31-dic); identifiers internos conservan nombre viejo por decisión del dueño (MEMORY.md §1) |
+| Quitar "Turso + Auth" del footer | ✅ | No existe (grep 31-dic) |
+| Borrar `/api/route.ts` | ✅ | No existe (Test-Path 31-dic) |
+| Cabeceras de seguridad | ✅ | `next.config.ts`: HSTS, X-Frame-Options DENY, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CSP |
+| `manifest.ts` (PWA) | ✅ | Existe |
+| GitHub Actions `bun run verify` | ✅ | `.github/workflows/ci.yml` |
+
+**Ola 2 — 11/11 items:**
+| Item | Estado | Commit |
+|---|---|---|
+| Landing page pública `/` | ✅ | `73d2d9f` (24-dic) |
+| Reset de contraseña por email | ✅ | `0a3b89b` (23-dic) |
+| OAuth Google | ✅ | `0a3b89b` (23-dic) |
+| Rate limit login/registro + zod estricto + permiso `read` GET v1 | ✅ | `91234d6` (23-dic, Paso 2) |
+| Onboarding 3 pasos | ✅ | `73d2d9f` (24-dic) |
+| Sentry (T2.1) | ✅ | `39c7217`: `src/lib/observability/` (init + scrubber), `instrumentation.ts` + `instrumentation-client.ts`, bridge `registerErrorBridge` en `error-report.ts`; no-op sin DSN (tests `sentry.test.ts` + `scrub.test.ts`). **PostHog diferido por decisión del dueño (Q4: Sentry solo)** |
+| Editar perfil/contraseña (T2.2) | ✅ | `39c7217`: Ajustes con nombre editable + `POST /api/auth/change-password` (cubeto `password-change:`); tests `settings-profile-contract` + `session-name-freshness` |
+| Demo sin login (T2.3) | ✅ | `39c7217`: `/demo` con fixtures EN CLIENTE (Q3 opción A), `assertNotDemoMode` bloquea escrituras, cero servidor; CTA "Ver demo" en landing |
+| Legales `/privacy` `/terms` `/support` (T2.4) | ✅ | `39c7217` + `c5a7afd`: contenido bilingüe es/en real (i18n `legal.*`), correcciones de exactitud vs stack real (Vercel/Turso/Resend/Google), sin mención de facturación (no hay pasarela) |
+
+### Cambios de este cierre (solo documentación)
+
+- `SDD.md` §6: fila "Ola 2" → **✅ CERRADA 31-dic-2026**
+- `SDD.md` §6.1: Ola 1 → **✅ CERRADA** (12 items marcados con evidencia) · Ola 2 → **✅ CERRADA** (11 items, PostHog diferido por decisión)
+- `MEMORY.md`: línea "Última actualización" + entrada de cierre en §4
+- `worklog.md`: esta entrada
+
+### Verificación
+
+- `bun run verify` EXIT 0 (lint 0 errores, typecheck OK, **1382/1382 tests**, build OK)
+
+### Consecuencia
+
+**Shikin está lista para abrir registro público** — el prerequisito de la Ola 4
+("Ola 2 es prerequisito para monetización") está cumplido. Siguiente paso
+sugerido por el coordinador: conseguir usuarios reales antes de construir
+billing; dividir la Ola 4 en 4a (hogares compartidos, diferenciación) y 4b
+(monetización) cuando haya datos reales.
+
+---
+
 ## OLA 3 — FASE 7: INTEGRACIÓN + E2E — 31-dic-2026
 
 **Task ID:** Ola 3 · Fase 7  

@@ -10,7 +10,7 @@
 > Diseño del sistema → `SDD.md` · Protocolo de agentes → `agent.md` ·
 > Catálogo de capacidades → `skills.md`.
 
-**Última actualización:** 20-dic-2026 (**Incremento C — piloto Telegram implementado**: 4 modelos aditivos y migración preparada, executor compartido con defaults v1, runtime LLM de solo lectura, vínculo por código, dedup/preview, confirmación atómica, webhook endurecido y UI en Ajustes; revisor APRUEBA; **967 tests / 63 ficheros** + E2E simulado 25/25; **migración real, bot/credenciales y setWebhook pendientes del dueño**)
+**Última actualización:** 31-dic-2026 (**Ola 3 CERRADA** — 7 features F1–F6 + integración/E2E, 1382 tests; **Olas 1 y 2 CERRADAS** — cierre documental 31-dic: el código ya estaba en `39c7217` (24-dic) y la verificación 31-dic confirmó los 12 items de Ola 1 y los 11 de Ola 2; PostHog diferido por decisión del dueño; **Shikin lista para abrir registro público**)
 
 ---
 
@@ -86,6 +86,14 @@
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
 ## 4. Estado actual (31-dic-2026)
+
+**✅ OLAS 1 Y 2 CERRADAS — CIERRE DOCUMENTAL (31-dic-2026):**
+- **Hallazgo:** el código de ambas olas **ya estaba completo** desde el commit `39c7217` (24-dic-2026, "completar Olas 1 y 2 del roadmap comercial", `bun run verify` EXIT 0 con 1207 tests) — pero `SDD.md` §6.1 y este MEMORY.md nunca se actualizaron después de ese commit (la documentación quedó obsoleta: Ola 1 aparecía "PENDIENTE" y Ola 2 "~70%")
+- **Ola 1 (12/12 items verificados el 31-dic):** T1.1 fix `x_undefined` · T1.2 moneda en importación CSV/OFX (`import-currency.ts`) · T1.3 dedup FITID (`migrate-ofx-fitid.ts`) · T1.4 BOM+sanitización export CSV · T1.5 fechas robustas (`date-utils.ts`) · T1.6 DOP quirúrgico onboarding · prefijos `shikin-*` (0 clases `finzen-*` en CSS/TSX; identifiers internos conservan nombre viejo por decisión del dueño §1) · footer sin "Turso + Auth" · `/api/route.ts` borrado · cabeceras de seguridad en `next.config.ts` (HSTS, X-Frame-Options DENY, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, CSP) · `manifest.ts` (PWA) · `.github/workflows/ci.yml` (bun run verify)
+- **Ola 2 (11/11 items):** landing `/` (`73d2d9f`) · reset password + OAuth Google (`0a3b89b`) · auth hardening Paso 2 (`91234d6`: zod estricto, rate limit auth, permiso `read` en GET v1) · onboarding 3 pasos (`73d2d9f`) · **T2.1 Sentry** (`39c7217`: `src/lib/observability/` init+scrubber, `instrumentation.ts`+`instrumentation-client.ts`, bridge `registerErrorBridge` en `error-report.ts`; no-op sin DSN; **PostHog diferido por decisión del dueño Q4**) · **T2.2 perfil/contraseña** en Ajustes (`39c7217`: `POST /api/auth/change-password` + cubeto `password-change:`) · **T2.3 demo sin login** `/demo` (`39c7217`, Q3 opción A: fixtures EN CLIENTE, `assertNotDemoMode` bloquea escrituras, cero servidor; CTA "Ver demo" en landing) · **T2.4 legales** `/privacy` `/terms` `/support` (`39c7217`+`c5a7afd`: contenido bilingüe es/en real en i18n `legal.*`, exactitud vs stack real Vercel/Turso/Resend/Google)
+- **Verificación 31-dic:** `bun run verify` EXIT 0 (1382/1382 tests, 91 ficheros)
+- **Docs actualizadas:** `SDD.md` §6 (fila Ola 2 → CERRADA) + §6.1 (Ola 1 y Ola 2 → ✅ CERRADAS con items marcados) + este MEMORY.md
+- **Consecuencia:** **Shikin está lista para abrir registro público** (prerequisito de Ola 4 cumplido)
 
 **✅ OLA 3 — FASE 7 COMPLETADA: INTEGRACIÓN + E2E (31-dic-2026):**
 - **Harness final:** `bun run verify` EXIT 0 (1382/1382 tests, 91 ficheros) — lint 0 errores, typecheck OK, tests verdes, build OK
