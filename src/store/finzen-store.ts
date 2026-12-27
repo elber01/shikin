@@ -43,6 +43,9 @@ import type {
 // existentes (`@/store/finzen-store`).
 export type { ViewKey } from '@/lib/finzen/views';
 
+/** Tamaño de página para paginación de transacciones (Ola 3 · F4). */
+const TRANSACTIONS_PAGE_LIMIT = 1000;
+
 /**
  * El tipo de transacción es el enum canónico del dominio
  * (`src/lib/finzen/domain.ts`); se re-exporta para no romper los imports.
@@ -137,6 +140,15 @@ interface FinZenState {
   categories: Category[];
   budget: Budget | null;
 
+  // Ola 3 · F4 — paginación real (spec `docs/specs/pagination.md`):
+  // `transactions` contiene la PRIMERA página (limit 1000) y `loadMoreTransactions`
+  // acumula las siguientes. `transactionsTotal` es el conteo en BD
+  // (`/api/transactions/count`); `transactionsHasMore` es la bandera honesta
+  // del botón «Cargar más»; `loadingMoreTransactions` cubre aria-busy/disable.
+  transactionsTotal: number;
+  transactionsHasMore: boolean;
+  loadingMoreTransactions: boolean;
+
   // Ola 3 — tasas FX (caché en BD vía `/api/fx/rates`; fallback estático
   // `FX_RATES`). `loadData` las fetchea de forma tolerante: un fallo NUNCA
   // bloquea la carga (se conservan las tasas previas / estáticas).
@@ -162,6 +174,8 @@ interface FinZenState {
 
   // Data actions (server-synced)
   loadData: () => Promise<boolean>;
+  /** Ola 3 · F4: pide la página siguiente y la ACUMULA dedupeando por id. */
+  loadMoreTransactions: () => Promise<void>;
   addTransaction: (tx: TransactionInput) => Promise<Transaction>;
   updateTransaction: (id: string, patch: TransactionPatch) => Promise<void>;
   deleteTransaction: (id: string) => Promise<UndoDeletion<TransactionUndoSnapshot>>;
@@ -322,6 +336,11 @@ interface ImportBatchReceiptEnvelope {
   undoReceipt: string;
 }
 
+/** Payload de `GET /api/transactions/count` (Ola 3 · F4). */
+interface TransactionsCountResponse {
+  count: number;
+}
+
 export const useFinZenStore = create<FinZenState>((set, get) => ({
   // Settings
   locale: 'es',
@@ -350,6 +369,11 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
   accounts: [],
   categories: [],
   budget: null,
+
+  // Ola 3 · F4 — paginación: sin datos no hay total ni páginas pendientes.
+  transactionsTotal: 0,
+  transactionsHasMore: false,
+  loadingMoreTransactions: false,
 
   // Ola 3 — tasas FX: arrancan con el fallback estático (sin fecha de
   // actualización real: `fetchedAt: null`, no se inventa).
@@ -383,6 +407,10 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: fixtures.accounts,
       categories: fixtures.categories,
       budget: fixtures.budget,
+      // Ola 3 · F4: las fixtures están COMPLETAS en memoria — nada que paginar.
+      transactionsTotal: fixtures.transactions.length,
+      transactionsHasMore: false,
+      loadingMoreTransactions: false,
       // Ola 3: la demo NUNCA fetchea tasas — siempre estáticas (sin fecha).
       fxRates: { ...FX_RATES },
       fxMeta: { fetchedAt: null, source: 'static', stale: true },
@@ -403,6 +431,9 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       accounts: [],
       categories: [],
       budget: null,
+      transactionsTotal: 0,
+      transactionsHasMore: false,
+      loadingMoreTransactions: false,
       fxRates: { ...FX_RATES },
       fxMeta: { fetchedAt: null, source: 'static', stale: true },
       loading: true,
@@ -440,24 +471,42 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       // los guards canónicos (`src/lib/finzen/domain.ts`) en vez de castear a
       // ciegas. Una `currency` inválida en BD cae a 'USD' (nunca `undefined`
       // ⇒ nunca `NaN` en `formatMoney`).
-      const [rawAccounts, rawTransactions, rawCategories, rawBudgets, me, rawFx] =
-        await Promise.all([
-          apiFetch<unknown>('/api/accounts'),
-          apiFetch<unknown>('/api/transactions'),
-          apiFetch<unknown>('/api/categories'),
-          apiFetch<unknown>('/api/budgets'),
-          apiFetch<MeResponse>('/api/me'),
-          // Ola 3 — tasas FX: best-effort. Un fallo (red, 4xx/5xx) NUNCA
-          // bloquea `loadData`: se degradan a `null` y el estado conserva las
-          // tasas previas / el fallback estático `FX_RATES`.
-          apiFetch<unknown>('/api/fx/rates').catch(() => null),
-        ]);
+      const [
+        rawAccounts,
+        rawTransactions,
+        rawCategories,
+        rawBudgets,
+        me,
+        rawFx,
+        rawCount,
+      ] = await Promise.all([
+        apiFetch<unknown>('/api/accounts'),
+        apiFetch<unknown>('/api/transactions'),
+        apiFetch<unknown>('/api/categories'),
+        apiFetch<unknown>('/api/budgets'),
+        apiFetch<MeResponse>('/api/me'),
+        // Ola 3 — tasas FX: best-effort. Un fallo (red, 4xx/5xx) NUNCA
+        // bloquea `loadData`: se degradan a `null` y el estado conserva las
+        // tasas previas / el fallback estático `FX_RATES`.
+        apiFetch<unknown>('/api/fx/rates').catch(() => null),
+        // Ola 3 · F4 — paginación: conteo total en PARALELO (misma sesión y
+        // misma BD que las demás lecturas; un fallo falla la carga y conserva
+        // los datos previos — mismo contrato de refresco que las colecciones,
+        // nunca un «todo cargado» falso).
+        apiFetch<TransactionsCountResponse>('/api/transactions/count'),
+      ]);
 
       const accounts = normalizeAccounts(rawAccounts);
       const transactions = normalizeTransactions(rawTransactions);
       const categories = normalizeCategories(rawCategories);
       const budgets = normalizeBudgets(rawBudgets);
       const fx = normalizeFxRates(rawFx);
+      // El conteo se normaliza con guard (no se castea a ciegas): un payload
+      // malformado cae al default honesto (total = cargadas, sin más páginas).
+      const totalCount =
+        typeof rawCount?.count === 'number' && Number.isFinite(rawCount.count) && rawCount.count >= 0
+          ? Math.floor(rawCount.count)
+          : transactions.items.length;
 
       // Log SANEADO: solo el número de filas descartadas (sin datos personales).
       //
@@ -482,6 +531,12 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
         transactions: transactions.items,
         categories: categories.items,
         budget: budgets.items[0] || null,
+        // Ola 3 · F4 — paginación: total exacto + bandera honesta de páginas
+        // pendientes (nunca se afirma «todo cargado» con un count real que
+        // diga lo contrario).
+        transactionsTotal: totalCount,
+        transactionsHasMore: totalCount > transactions.items.length,
+        loadingMoreTransactions: false,
         locale: isLocale(me.preferredLang) ? me.preferredLang : 'es',
         baseCurrency: isCurrencyCode(me.baseCurrency) ? me.baseCurrency : 'USD',
         themePref: isTheme(me.theme) ? me.theme : 'system',
@@ -511,6 +566,43 @@ export const useFinZenStore = create<FinZenState>((set, get) => ({
       // siguen siendo la versión válida que debe permanecer visible.
       set({ loading: false, loadError: 'load_failed' });
       return false;
+    }
+  },
+
+  // Ola 3 · F4 — «Cargar más»: pide la página siguiente con offset = filas ya
+  // cargadas y la ACUMULA (sin reemplazar). El dedupe por `id` es obligatorio:
+  // una transacción creada entre páginas puede desplazar el offset y
+  // re-entregar una fila ya cargada (límite documentado en la spec §6.4 —
+  // offset, no cursor). El error se PROPAGA: la vista lo muestra como toast
+  // (acción del usuario — 10-U3), nunca pantalla completa.
+  loadMoreTransactions: async () => {
+    // T2.3: la demo nunca toca la red (sus fixtures están completas).
+    if (get().demoMode) return;
+    const state = get();
+    // Guardas honestas: sin total conocido no hay página siguiente que pedir
+    // (y un doble click no encola dos fetches).
+    if (state.loadingMoreTransactions) return;
+    if (state.transactions.length >= state.transactionsTotal) return;
+
+    set({ loadingMoreTransactions: true });
+    try {
+      const raw = await apiFetch<unknown>(
+        `/api/transactions?offset=${state.transactions.length}&limit=${TRANSACTIONS_PAGE_LIMIT}`
+      );
+      const page = normalizeTransactions(raw);
+      if (page.discarded > 0) {
+        // Log SANEADO: solo el número de filas descartadas (sin datos personales).
+        console.warn('[finzen] Filas descartadas por formato inválido:', page.discarded);
+      }
+      const seen = new Set(state.transactions.map((t) => t.id));
+      const fresh = page.items.filter((t) => !seen.has(t.id));
+      set((s) => ({
+        transactions: [...s.transactions, ...fresh],
+        loadingMoreTransactions: false,
+      }));
+    } catch (err) {
+      set({ loadingMoreTransactions: false });
+      throw err;
     }
   },
 

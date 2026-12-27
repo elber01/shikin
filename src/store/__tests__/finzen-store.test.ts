@@ -71,12 +71,13 @@ function jsonResponse(body: unknown, status = 200): Response {
   });
 }
 
-/** Simula las cinco lecturas internas; ninguna prueba toca una BD real. */
+/** Simula las seis lecturas internas; ninguna prueba toca una BD real. */
 function stubLoadFetch(options?: { populated?: boolean; failUrl?: string }) {
   const populated = options?.populated ?? false;
   const payloads: Record<string, unknown> = {
     '/api/accounts': populated ? [ACCOUNT] : [],
     '/api/transactions': populated ? [TRANSACTION] : [],
+    '/api/transactions/count': { count: populated ? 1 : 0 },
     '/api/categories': populated ? [CATEGORY] : [],
     '/api/budgets': populated ? [BUDGET] : [],
     '/api/me': ME,

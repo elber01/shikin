@@ -327,18 +327,53 @@ function internalReferenceFailure(
 }
 
 /**
+ * Paginación del listado interno (Ola 3 · F4 — spec `docs/specs/pagination.md`).
+ *
+ * La ruta interna clampa `limit` (1..5000) y `offset` (0..1_000_000) ANTES de
+ * llamar; aquí solo se normaliza el caso degenerado (un llamador directo con
+ * `NaN`/negativos cae al default en vez de producir `take: NaN` ⇒ 500 — fix
+ * del latente `parseInt` NaN).
+ */
+export interface ListInternalTransactionsOptions {
+  /** Tamaño de página (default 1000). */
+  limit?: number;
+  /** Desplazamiento sobre el orden estable (default 0). */
+  offset?: number;
+}
+
+/** Default de página del listado interno (el mismo que la ruta aplica). */
+export const INTERNAL_TRANSACTIONS_PAGE_LIMIT = 1000;
+
+/**
  * Lista la forma histórica de `GET /api/transactions` (fila + `category`).
  * Una referencia heredada a una categoría inexistente o ajena se proyecta como
  * `category: null`; sus metadatos nunca se leen fuera del scope del usuario.
+ *
+ * Ola 3 · F4: ORDEN ESTABLE `occurredOn desc, id desc` (spec §6.1) — sin el
+ * desempate determinista, dos filas con el mismo `occurredOn` (la regla en
+ * imports) saltan o se duplican entre páginas de offset. La respuesta sigue
+ * siendo un ARRAY PLANO (shape intacto; la paginación es aditiva).
  */
 export async function listInternalTransactionsForUser(
   userId: string,
-  limit: number
+  options: ListInternalTransactionsOptions = {}
 ): Promise<TransactionRow[]> {
+  const rawLimit = options.limit;
+  const limit =
+    typeof rawLimit === 'number' && Number.isFinite(rawLimit) && rawLimit > 0
+      ? Math.floor(rawLimit)
+      : INTERNAL_TRANSACTIONS_PAGE_LIMIT;
+  const rawOffset = options.offset;
+  const offset =
+    typeof rawOffset === 'number' && Number.isFinite(rawOffset) && rawOffset > 0
+      ? Math.floor(rawOffset)
+      : 0;
+
   const transactions = await db.transaction.findMany({
     where: { userId },
-    orderBy: { occurredOn: 'desc' },
+    orderBy: [{ occurredOn: 'desc' }, { id: 'desc' }],
     take: limit,
+    skip: offset,
   });
   const categoryMap = await availableCategoryMapForUser(
     userId,
@@ -351,6 +386,15 @@ export async function listInternalTransactionsForUser(
       ? categoryMap.get(transaction.categoryId) ?? null
       : null,
   }));
+}
+
+/**
+ * Conteo total de transacciones del usuario (Ola 3 · F4). Alimenta el estado
+ * `transactionsTotal`/`transactionsHasMore` del store («Mostrando X de Y»
+ * honesto + «Cargar más»). Ruta interna: `GET /api/transactions/count`.
+ */
+export async function countInternalTransactionsForUser(userId: string): Promise<number> {
+  return db.transaction.count({ where: { userId } });
 }
 
 /**

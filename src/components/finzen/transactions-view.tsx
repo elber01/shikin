@@ -46,7 +46,7 @@ import { EmptyState } from '@/components/finzen/ui/empty-state';
 const SEARCH_DEBOUNCE_MS = 300;
 
 export function TransactionsView() {
-  const { transactions, categories, accounts, locale, baseCurrency, loading, setAddSheetOpen, setEditingTransactionId } = useFinZenStore();
+  const { transactions, categories, accounts, locale, baseCurrency, loading, setAddSheetOpen, setEditingTransactionId, transactionsTotal, transactionsHasMore, loadMoreTransactions, loadingMoreTransactions } = useFinZenStore();
   const t = translations[locale];
 
   // ── Los filtros viven en la URL (convención 10-U4): no hay estado de
@@ -464,8 +464,34 @@ export function TransactionsView() {
         )}
       </Card>
 
-      <div className="text-xs text-center text-muted-foreground">
-        {t['transactions.showing']} {filtered.length} {t['transactions.of']} {transactions.length}
+      {/* Footer de paginación (Ola 3 · F4) */}
+      <div className="space-y-2">
+        <div className="text-xs text-center text-muted-foreground">
+          {t['transactions.showing']} {filtered.length} {t['transactions.of']} {transactionsTotal || transactions.length}
+        </div>
+        
+        {/* Aviso honesto: si hay filtros activos y no se han cargado todos */}
+        {transactionsHasMore && hasActiveFilters(filters) && (
+          <div role="status" className="text-xs text-center text-muted-foreground">
+            {t['transactions.filteredWarning'].replace('{n}', String(transactions.length))}
+          </div>
+        )}
+        
+        {/* Botón Cargar más */}
+        {transactionsHasMore && (
+          <div className="flex justify-center">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void loadMoreTransactions()}
+              disabled={loadingMoreTransactions}
+              aria-busy={loadingMoreTransactions}
+              className="h-11 min-h-11"
+            >
+              {loadingMoreTransactions ? t['transactions.loadingMore'] : t['transactions.loadMore']}
+            </Button>
+          </div>
+        )}
       </div>
     </div>
   );
