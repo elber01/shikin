@@ -10,6 +10,58 @@
 
 ---
 
+## OLA 3 — FASE 4: PAGINACIÓN REAL — 29-dic-2026
+
+**Task ID:** Ola 3 · Fase 4  
+**Agent:** Coordinador + Implementador  
+**Status:** ✅ Completado y verificado — `bun run verify` EXIT 0 (1312/1312 tests)
+
+### Resumen
+
+Implementación de paginación real para transacciones. La app ya no está limitada a 1,000 movimientos; el usuario puede cargar más con el botón "Cargar más". **v1 SIN cambios** (shape intacto).
+
+### Lo que se implementó
+
+#### 1. Servicio (`src/lib/services/transactions-service.ts`)
+- `listInternalTransactionsForUser(userId, { limit = 1000, offset = 0 })` — `orderBy: [{ occurredOn: 'desc' }, { id: 'desc' }]` (tie-breaker estable para offset)
+- `countInternalTransactionsForUser(userId): Promise<number>`
+
+#### 2. Ruta (`src/app/api/transactions/route.ts`)
+- Parsear `limit` (def 1000, clamp 1..5000) y `offset` (def 0, ≥0, clamp ≤ 1_000_000)
+- **Fix latente:** hoy `parseInt` NaN ⇒ `take: NaN` ⇒ 500 — clampar siempre
+- Respuesta sigue siendo un **array plano** (shape intacto)
+
+#### 3. Nueva ruta count (`src/app/api/transactions/count/route.ts`)
+- **NUEVO** `GET` (sesión) → `{ count: number }`
+
+#### 4. Store (`src/store/finzen-store.ts`)
+- Estado `transactionsTotal`, `transactionsHasMore`, `loadingMoreTransactions`
+- Acción `loadMoreTransactions()`: fetch `?offset=<transactions.length>&limit=1000`, append **dedupeando por id** (una transacción creada entre pages puede desplazar el offset — límite documentado)
+- `loadData` fetchea el count en paralelo
+
+#### 5. UI (`src/components/finzen/transactions-view.tsx`)
+- Footer: "Mostrando X de Y" (`tabular-nums`) + botón "Cargar más" (`aria-busy`, deshabilitado mientras carga, i18n)
+- Aviso `role="status"` si `total > loaded` y hay filtros activos: "Los filtros buscan entre los X movimientos cargados"
+
+#### 6. i18n (`src/lib/finzen/i18n.ts`)
+- Claves es/en: `transactions.loadMore`, `transactions.loadingMore`, `transactions.filteredWarning`
+
+### Tests (+3 nuevos)
+- Fix test `finzen-store.test.ts`: mockear `/api/transactions/count`
+- Service db temporal: pages de 1000 con orden estable
+- Store: `loadMoreTransactions` deduplica
+
+### Verificación
+
+- **Harness:** `bun run verify` EXIT 0 (lint 0 errores, typecheck OK, **1312/1312 tests**, build OK)
+
+### Contrato v1: INTACTO ✅
+
+- **Cero ficheros** bajo `src/app/api/v1/**` modificados
+- Respuesta de `/api/transactions` sigue siendo un array plano (shape intacto)
+
+---
+
 ## OLA 3 — FASE 3: RECONCILIACIÓN — 28-dic-2026
 
 **Task ID:** Ola 3 · Fase 3  

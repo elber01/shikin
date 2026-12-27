@@ -85,7 +85,18 @@
 | **Flujo multiagente coordinador→planificador→implementador→revisor** | El coordinador orquesta y es el único que cierra (harness + memoria); roles materializados como agentes de opencode con permisos (planificador/revisor read-only) | `.opencode/agent/`, `agent.md` §4 |
 | **Consola de agentes: multiusuario y endpoint OpenAI-compatible** (decidido por el dueño 12-nov-2026, **no implementado todavía**) | La clave del proveedor LLM será **por usuario** (cifrada en reposo, con cuotas) → aísla a cada usuario y permite revocar por separado, a costa de duplicar el alcance de la fase de agentes. El cliente será un **endpoint compatible con OpenAI** (`LLM_BASE_URL` configurable) → una sola implementación de streaming + tool-calls cubre Anthropic vía gateway, OpenAI, Groq y modelos locales, sin acoplar el código a un vendor y **sin dependencias nuevas** (`fetch` nativo + `zod` ya instalado) | `MEMORY.md` §4 (sesión 12-nov-2026), `worklog.md` PHASE 10 |
 
-## 4. Estado actual (28-dic-2026)
+## 4. Estado actual (29-dic-2026)
+
+**✅ OLA 3 — FASE 4 COMPLETADA: PAGINACIÓN REAL (29-dic-2026):**
+- **Servicio:** `listInternalTransactionsForUser(userId, { limit = 1000, offset = 0 })` con tie-breaker estable `[{ occurredOn: 'desc' }, { id: 'desc' }]` + `countInternalTransactionsForUser(userId)`
+- **Ruta:** `/api/transactions` parsea `limit` (def 1000, clamp 1..5000) y `offset` (def 0, clamp ≤ 1M) — **fix latente:** `parseInt` NaN ⇒ `take: NaN` ⇒ 500, ahora clampado. Respuesta sigue siendo array plano (shape intacto)
+- **Nueva ruta:** `GET /api/transactions/count` (sesión) → `{ count: number }`
+- **Store:** estado `transactionsTotal`, `transactionsHasMore`, `loadingMoreTransactions`; acción `loadMoreTransactions()` — fetch `?offset=<transactions.length>&limit=1000`, append **dedupeando por id**; `loadData` fetchea el count en paralelo
+- **UI (`transactions-view.tsx`):** footer "Mostrando X de Y" (`tabular-nums`) + botón "Cargar más" (`aria-busy`, deshabilitado mientras carga); aviso `role="status"` si `total > loaded` y hay filtros activos
+- **i18n:** claves es/en `transactions.loadMore`, `transactions.loadingMore`, `transactions.filteredWarning`
+- **Tests:** +3 nuevos (1312/1312 total) — fix test `finzen-store.test.ts` para mockear `/api/transactions/count`
+- **Verificación:** `bun run verify` EXIT 0 (1312/1312 tests, 88 ficheros) · contrato v1 **INTACTO** ✅
+- **Commit + push:** `528d92d` → `origin/main` (29-dic-2026)
 
 **✅ OLA 3 — FASE 3 COMPLETADA: RECONCILIACIÓN (28-dic-2026):**
 - **Módulo puro:** `src/lib/finzen/reconcile.ts` (doble entrada: expense→out en from real, income→in en to real, transfer/adjustment ±; `x_*` ignoradas; filas corruptas fuera del ledger; conversión inyectada)
